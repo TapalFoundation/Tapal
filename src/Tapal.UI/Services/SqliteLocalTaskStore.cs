@@ -573,7 +573,9 @@ public sealed class SqliteLocalTaskStore : ILocalTaskStore
         {
             DataSource = databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Pooling = true
+            // Do not retain keyed SQLCipher handles after an operation. Closing
+            // the final handle also settles WAL work before the call returns.
+            Pooling = !encryptAtRest
         }.ToString());
         try
         {
