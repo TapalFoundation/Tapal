@@ -74,7 +74,7 @@ public static class AppCompositionRoot
         services.AddSingleton(_ =>
             new McpConfigGenerator(
                 new McpConfigGeneratorOptions(
-                    Command: Environment.ProcessPath ?? "Tapal.App",
+                    Command: Environment.ProcessPath ?? "Tapal",
                     Arguments: ["--mcp-stdio"],
                     LoopbackEndpoint: new Uri("http://127.0.0.1:17873/mcp/"))));
         services.AddSingleton(serviceProvider =>

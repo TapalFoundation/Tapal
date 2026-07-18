@@ -3,11 +3,9 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using System.Globalization;
 using System.ComponentModel;
 using System.Windows.Input;
 using Tapal.App.Diagnostics;
@@ -16,16 +14,16 @@ using Tapal.App.ViewModels;
 
 namespace Tapal.App.Views;
 
-public partial class MainWindow : Window
+public partial class MainWindow : UserControl
 {
-    private const string SmokeWindowSizeEnvironmentVariable = "TAPAL_SMOKE_WINDOW_SIZE";
     private const string WindowDragBackgroundTag = "WindowDragBackground";
     private const string AccountRailResizeTag = "AccountRail";
     private const string ConversationListResizeTag = "ConversationList";
     private const string ContextRailResizeTag = "ContextRail";
-    private static readonly Uri AppIconUri = new("avares://Tapal.App/Assets/tapal-bird.png");
     private readonly IBackgroundSyncRuntime? backgroundSyncRuntime;
     private MainWindowViewModel? backgroundRuntimeViewModel;
+    private bool isAttached;
+    private bool hasAppliedSmokeSequence;
     private Control? activePaneResizeHandle;
     private IPointer? activePaneResizePointer;
     private string? activePaneResizeTarget;
@@ -73,54 +71,76 @@ public partial class MainWindow : Window
         AppResourceDiagnostics.WriteSnapshot("main-window-xaml-initialized");
         AddHandler(InputElement.KeyDownEvent, OnGlobalShortcutKeyDown, RoutingStrategies.Tunnel);
         AddHandler(InputElement.KeyDownEvent, OnFirstRunOnboardingShortcutKeyDown, RoutingStrategies.Tunnel);
-        ApplySmokeWindowSizeOverride();
-        SetWindowIcon();
-        AppStartupTrace.Write("MainWindow: icon set.");
-        Opened += async (_, _) =>
+        AttachedToVisualTree += OnAttachedToVisualTree;
+        DetachedFromVisualTree += OnDetachedFromVisualTree;
+    }
+
+    private async void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs args)
+    {
+        if (isAttached)
         {
-            AppStartupTrace.Write("MainWindow.Opened: entered.");
-            if (DataContext is MainWindowViewModel viewModel)
+            return;
+        }
+
+        isAttached = true;
+        AppStartupTrace.Write("MainWindow.Opened: entered.");
+        if (DataContext is MainWindowViewModel viewModel)
+        {
+            try
             {
-                try
+                if (!viewModel.IsInitialized)
                 {
                     await viewModel.InitializeAsync();
-                    AppStartupTrace.Write("MainWindow.Opened: view model initialized.");
-                    if (backgroundSyncRuntime is not null)
-                    {
-                        backgroundSyncRuntime.CycleCompleted += OnBackgroundSyncCycleCompleted;
-                        backgroundRuntimeViewModel = viewModel;
-                        viewModel.PropertyChanged += OnViewModelPropertyChanged;
-                        StartBackgroundRuntimeWhenReady(viewModel);
-                    }
-                    await SmokeWorkspaceSequenceRunner.ApplyIfRequestedAsync(viewModel);
                 }
-                catch (Exception exception)
+
+                AppStartupTrace.Write("MainWindow.Opened: view model initialized.");
+                if (backgroundSyncRuntime is not null)
                 {
-                    AppStartupTrace.WriteException("MainWindow.Opened: view model initialization failed", exception);
-                    throw;
+                    backgroundSyncRuntime.CycleCompleted += OnBackgroundSyncCycleCompleted;
+                    backgroundRuntimeViewModel = viewModel;
+                    viewModel.PropertyChanged += OnViewModelPropertyChanged;
+                    StartBackgroundRuntimeWhenReady(viewModel);
+                }
+
+                if (!hasAppliedSmokeSequence)
+                {
+                    await SmokeWorkspaceSequenceRunner.ApplyIfRequestedAsync(viewModel);
+                    hasAppliedSmokeSequence = true;
                 }
             }
+            catch (Exception exception)
+            {
+                AppStartupTrace.WriteException("MainWindow.Opened: view model initialization failed", exception);
+                throw;
+            }
+        }
 
-            AppResourceDiagnostics.WriteSnapshot("main-window-opened");
-            AppResourceDiagnostics.WriteSnapshot("main-window-opened-after-full-gc", forceFullCollection: true);
-            AppStartupTrace.Write("MainWindow.Opened: completed.");
-        };
-        Closed += async (_, _) =>
+        AppResourceDiagnostics.WriteSnapshot("main-window-opened");
+        AppResourceDiagnostics.WriteSnapshot("main-window-opened-after-full-gc", forceFullCollection: true);
+        AppStartupTrace.Write("MainWindow.Opened: completed.");
+    }
+
+    private async void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs args)
+    {
+        if (!isAttached)
         {
-            if (backgroundSyncRuntime is null)
-            {
-                return;
-            }
+            return;
+        }
 
-            backgroundSyncRuntime.CycleCompleted -= OnBackgroundSyncCycleCompleted;
-            if (backgroundRuntimeViewModel is not null)
-            {
-                backgroundRuntimeViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-                backgroundRuntimeViewModel = null;
-            }
+        isAttached = false;
+        if (backgroundSyncRuntime is null)
+        {
+            return;
+        }
 
-            await backgroundSyncRuntime.StopAsync(CancellationToken.None);
-        };
+        backgroundSyncRuntime.CycleCompleted -= OnBackgroundSyncCycleCompleted;
+        if (backgroundRuntimeViewModel is not null)
+        {
+            backgroundRuntimeViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            backgroundRuntimeViewModel = null;
+        }
+
+        await backgroundSyncRuntime.StopAsync(CancellationToken.None);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
@@ -235,7 +255,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        BeginMoveDrag(e);
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            window.BeginMoveDrag(e);
+        }
     }
 
     private void OnPaneResizePointerPressed(object? sender, PointerPressedEventArgs e)
@@ -361,36 +384,6 @@ public partial class MainWindow : Window
         _ => "Pane"
     };
 
-    private void SetWindowIcon()
-    {
-        using var iconStream = AssetLoader.Open(AppIconUri);
-        Icon = new WindowIcon(iconStream);
-    }
-
-    private void ApplySmokeWindowSizeOverride()
-    {
-        var requestedSize = Environment.GetEnvironmentVariable(SmokeWindowSizeEnvironmentVariable);
-        if (string.IsNullOrWhiteSpace(requestedSize))
-        {
-            return;
-        }
-
-        var parts = requestedSize.Split(
-            ['x', 'X'],
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length != 2 ||
-            !double.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var requestedWidth) ||
-            !double.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var requestedHeight))
-        {
-            AppStartupTrace.Write($"MainWindow: ignored invalid smoke window size '{requestedSize}'.");
-            return;
-        }
-
-        Width = Math.Max(MinWidth, requestedWidth);
-        Height = Math.Max(MinHeight, requestedHeight);
-        AppStartupTrace.Write($"MainWindow: smoke window size override applied {Width:0}x{Height:0}.");
-    }
-
     private void OnOnboardingPromisesPointerEntered(object? sender, PointerEventArgs e)
     {
         if (DataContext is MainWindowViewModel viewModel)
@@ -416,7 +409,14 @@ public partial class MainWindow : Window
 
         try
         {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            var storageProvider = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storageProvider is null)
+            {
+                viewModel.StatusText = "Attachment picker is unavailable on this device.";
+                return;
+            }
+
+            var files = await storageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
                 Title = "Attach files",
                 AllowMultiple = true

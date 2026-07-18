@@ -1,14 +1,19 @@
 # Tapal Avalonia Architecture
 
-Tapal is now desktop-client-first. The Avalonia app, the embedded MCP server,
-and every future provider use the same domain services and local store. The UI
-is not a wrapper over the legacy Node server.
+Tapal is a cross-platform Avalonia application with Mail as its first product
+mode. Desktop, Android, iPhone, and iPad hosts attach the same shared root view;
+layout and native integrations adapt by platform while behavior remains behind
+provider-neutral contracts. The embedded MCP surface and every provider use the
+same domain services and local store as the human UI.
 
 ## Runtime Shape
 
 ```text
-Avalonia UI
-    -> Tapal.Core application services
+Platform host
+    -> Tapal.Bootstrap composition
+    -> Tapal.UI shared Avalonia view
+    -> Tapal.Application use cases
+    -> Tapal.Domain contracts and policy
     -> Tapal.Data local SQLite/FTS store
     -> Tapal.Ai local-first mailbox intelligence
     -> Tapal.Sync operation queue and provider sync
@@ -17,7 +22,7 @@ Avalonia UI
 
 External agents
     -> Tapal.Mcp stdio or loopback HTTP
-    -> same Tapal.Core application services
+    -> same Tapal.Domain/Application behavior
 ```
 
 The important rule is single-path behavior: if a human clicks Archive and an
@@ -26,9 +31,18 @@ service and policy gates.
 
 ## Project Boundaries
 
-- `Tapal.App`: Avalonia desktop shell and MVVM view models.
-- `Tapal.Core`: provider-neutral mail/calendar/contact models, service
-  contracts, product plan, and agent policy.
+- `Tapal.Domain`: provider-neutral mail/calendar/contact models, service
+  contracts, product policy, and agent policy. Historical `Tapal.Core.*`
+  namespaces remain temporarily for source compatibility.
+- `Tapal.Application`: inward-facing use-case boundary; references only Domain.
+- `Tapal.Infrastructure`: aggregate of runtime implementation modules; never
+  references UI or executable platform hosts.
+- `Tapal.UI`: shared Avalonia shell and MVVM view models. Its root is a
+  `UserControl` used by desktop and single-view lifetimes.
+- `Tapal.Bootstrap`: dependency composition and the local MCP executable path.
+- `Tapal.Platform.Desktop`: macOS, Windows, and Linux executable host.
+- `Tapal.Platform.Android`: Android executable host.
+- `Tapal.Platform.iOS`: shared iPhone and iPadOS executable host.
 - `Tapal.Data`: SQLite/FTS local store, migrations, raw MIME/blob storage,
   attachment hashing, contact/calendar repositories, query services, and queued
   operation persistence.
@@ -46,6 +60,10 @@ service and policy gates.
   into Settings > Diagnostics for provider-safe imports.
 - `Tapal.Release`: package target model, alpha/beta/stable gates, performance
   budgets, security checklist, and crash diagnostic sanitization.
+
+The dependency rules and current transitional UI coupling are documented in
+`docs/architecture/repository-structure.md` and enforced by
+`Tapal.ArchitectureTests`.
 
 ## Phase 3 Provider Baseline
 
@@ -283,6 +301,7 @@ those secrets are absent.
 
 ## Legacy Reference
 
-`apple-mail-mcp/` is retained for behavior parity and test/reference mining. Its
-27 MCP tools are frozen as the compatibility baseline for the C# implementation,
-but the TypeScript code is no longer the strategic runtime.
+The former `apple-mail-mcp` TypeScript repository is archived separately for
+behavior-parity research. Its 27-tool catalog remains a compatibility baseline,
+but no legacy source, dependency, or nested Git history is shipped in this
+public App repository.

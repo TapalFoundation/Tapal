@@ -71,13 +71,13 @@ public sealed class McpStdioSmokeTests
     {
         var candidates = new[]
         {
-            Path.Combine(AppContext.BaseDirectory, "Tapal.App.dll"),
-            Path.Combine(RepositoryRoot(), "src", "Tapal.App", "bin", BuildConfiguration(), "net10.0", "Tapal.App.dll")
+            Path.Combine(AppContext.BaseDirectory, "Tapal.dll"),
+            Path.Combine(RepositoryRoot(), "src", "Tapal.Platform.Desktop", "bin", BuildConfiguration(), "net10.0", "Tapal.dll")
         };
 
         return candidates.FirstOrDefault(File.Exists)
             ?? throw new InvalidOperationException(
-                "Could not locate Tapal.App.dll for the MCP stdio smoke. Build Tapal.App before running this test.");
+                "Could not locate Tapal.dll for the MCP stdio smoke. Build Tapal.Platform.Desktop before running this test.");
     }
 
     private static string DotNetHostPath() =>

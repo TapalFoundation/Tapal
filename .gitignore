@@ -15,11 +15,6 @@ artifacts/
 .codex/
 .claude/
 
-# Legacy Node reference repo
-apple-mail-mcp/node_modules/
-apple-mail-mcp/packages/*/dist/
-apple-mail-mcp/coverage/
-
 # Local/private mail data
 *.eml
 *.emlx

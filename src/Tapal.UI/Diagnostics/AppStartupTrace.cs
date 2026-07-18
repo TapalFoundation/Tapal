@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Tapal.App.Diagnostics;
 
-internal static class AppStartupTrace
+public static class AppStartupTrace
 {
     private static readonly object SyncRoot = new();
     private static string? logPath;

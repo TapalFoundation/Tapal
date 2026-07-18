@@ -6,10 +6,11 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using System;
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
-using Tapal.App.Composition;
 using Tapal.App.Diagnostics;
 using Tapal.App.Services;
 using Tapal.App.ViewModels;
@@ -17,9 +18,13 @@ using Tapal.App.Views;
 
 namespace Tapal.App;
 
-public partial class App : Application
+public partial class App : Avalonia.Application
 {
+    private const string SmokeWindowSizeEnvironmentVariable = "TAPAL_SMOKE_WINDOW_SIZE";
+    private static readonly Uri AppIconUri = new("avares://Tapal.App/Assets/tapal-bird.png");
     private ServiceProvider? services;
+
+    public static Func<string?, ServiceProvider>? ServiceProviderFactory { get; set; }
 
     public override void Initialize()
     {
@@ -29,32 +34,40 @@ public partial class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: entered.");
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        DisableAvaloniaDataAnnotationValidation();
+        AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: validation plugins configured.");
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime diagnosticDesktop &&
+            TryShowDiagnosticStartupWindow(diagnosticDesktop))
         {
-            // Avoid duplicate validations from both Avalonia and the CommunityToolkit.
-            // More info: https://docs.avaloniaui.net/docs/guides/development-guides/data-validation#manage-validationplugins
-            DisableAvaloniaDataAnnotationValidation();
-            AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: validation plugins configured.");
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
 
-            if (TryShowDiagnosticStartupWindow(desktop))
+        var serviceProviderFactory = ServiceProviderFactory ??
+            throw new InvalidOperationException("The platform host did not configure Tapal services.");
+        services = serviceProviderFactory(Environment.GetEnvironmentVariable("TAPAL_HOME"));
+        AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: services built.");
+
+        try
+        {
+            AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: constructing main view.");
+            var mainViewModel = services.GetRequiredService<MainWindowViewModel>();
+            var mainView = new MainWindow(
+                services.GetRequiredService<IBackgroundSyncRuntime>())
             {
-                base.OnFrameworkInitializationCompleted();
-                return;
+                DataContext = mainViewModel,
+            };
+            AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: main view constructed.");
+
+            if (ApplicationLifetime is ISingleViewApplicationLifetime singleView)
+            {
+                singleView.MainView = mainView;
+                AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: single view assigned.");
             }
-
-            services = AppCompositionRoot.Build(Environment.GetEnvironmentVariable("TAPAL_HOME"));
-            AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: services built.");
-
-            try
+            else if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
-                AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: constructing main window.");
-                var mainViewModel = services.GetRequiredService<MainWindowViewModel>();
-                var mainWindow = new MainWindow(
-                    services.GetRequiredService<IBackgroundSyncRuntime>())
-                {
-                    DataContext = mainViewModel,
-                };
-                AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: main window constructed.");
+                var mainWindow = CreateDesktopWindow(mainView);
                 desktop.MainWindow = mainWindow;
                 AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: desktop main window assigned.");
                 mainWindow.Show();
@@ -82,31 +95,103 @@ public partial class App : Application
                         mainViewModel);
                 });
             }
-            catch (Exception exception)
+            else
             {
-                AppStartupTrace.WriteException("App.OnFrameworkInitializationCompleted: main window creation failed", exception);
-                var fallback = new Window
-                {
-                    Title = "TAPAL Startup Error",
-                    Width = 720,
-                    Height = 420,
-                    Content = new TextBlock
-                    {
-                        Text = "TAPAL could not open its main window.\n\n" +
-                               $"{MainWindowViewModel.DescribeStartupFailure(exception)}",
-                        TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                        Margin = new Thickness(24)
-                    }
-                };
-                desktop.MainWindow = fallback;
-                fallback.Show();
-                AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: fallback startup window shown.");
+                throw new InvalidOperationException("The platform host did not provide a supported Avalonia lifetime.");
             }
+        }
+        catch (Exception exception)
+        {
+            AppStartupTrace.WriteException("App.OnFrameworkInitializationCompleted: main view creation failed", exception);
+            ShowStartupFailure(exception);
+        }
 
-            desktop.ShutdownRequested += (_, _) => services.Dispose();
+        if (ApplicationLifetime is IControlledApplicationLifetime controlled)
+        {
+            controlled.Exit += (_, _) => services?.Dispose();
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static Window CreateDesktopWindow(MainWindow mainView)
+    {
+        var window = new Window
+        {
+            Title = "Tapal",
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            SystemDecorations = SystemDecorations.Full,
+            ExtendClientAreaToDecorationsHint = true,
+            ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.PreferSystemChrome,
+            ExtendClientAreaTitleBarHeightHint = 34,
+            CanResize = true,
+            Width = 1440,
+            Height = 900,
+            MinWidth = 1180,
+            MinHeight = 760,
+            Content = mainView,
+        };
+
+        using var iconStream = AssetLoader.Open(AppIconUri);
+        window.Icon = new WindowIcon(iconStream);
+        ApplySmokeWindowSizeOverride(window);
+        return window;
+    }
+
+    private static void ApplySmokeWindowSizeOverride(Window window)
+    {
+        var requestedSize = Environment.GetEnvironmentVariable(SmokeWindowSizeEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(requestedSize))
+        {
+            return;
+        }
+
+        var parts = requestedSize.Split(
+            ['x', 'X'],
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 ||
+            !double.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var requestedWidth) ||
+            !double.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var requestedHeight))
+        {
+            AppStartupTrace.Write($"MainWindow: ignored invalid smoke window size '{requestedSize}'.");
+            return;
+        }
+
+        window.Width = Math.Max(window.MinWidth, requestedWidth);
+        window.Height = Math.Max(window.MinHeight, requestedHeight);
+        AppStartupTrace.Write($"MainWindow: smoke window size override applied {window.Width:0}x{window.Height:0}.");
+    }
+
+    private void ShowStartupFailure(Exception exception)
+    {
+        var message = new TextBlock
+        {
+            Text = "Tapal could not open its communication workspace.\n\n" +
+                   MainWindowViewModel.DescribeStartupFailure(exception),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(24),
+        };
+
+        if (ApplicationLifetime is ISingleViewApplicationLifetime singleView)
+        {
+            singleView.MainView = new ScrollViewer { Content = message };
+            AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: fallback single view shown.");
+            return;
+        }
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var fallback = new Window
+            {
+                Title = "Tapal Startup Error",
+                Width = 720,
+                Height = 420,
+                Content = message,
+            };
+            desktop.MainWindow = fallback;
+            fallback.Show();
+            AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: fallback startup window shown.");
+        }
     }
 
     private static bool TryShowDiagnosticStartupWindow(IClassicDesktopStyleApplicationLifetime desktop)
@@ -185,7 +270,7 @@ public partial class App : Application
         return true;
     }
 
-    private void DisableAvaloniaDataAnnotationValidation()
+    private static void DisableAvaloniaDataAnnotationValidation()
     {
         // Get an array of plugins to remove
         var dataValidationPluginsToRemove =

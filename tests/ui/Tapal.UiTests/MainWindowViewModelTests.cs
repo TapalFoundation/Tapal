@@ -87,9 +87,9 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var viewModelSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "ViewModels", "MainWindowViewModel.cs"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var viewModelSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
         Assert.True(viewModel.IsFirstRunOnboardingActive);
         Assert.False(viewModel.IsMailWorkspaceVisible);
@@ -680,8 +680,8 @@ public sealed class MainWindowViewModelTests
     public void First_run_setup_declares_predictable_focus_order_for_every_step()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var mainWindowCodeBehind = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var mainWindowCodeBehind = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml.cs"));
 
         Assert.Contains("Name=\"GetStartedButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("TabIndex=\"20\"", xaml, StringComparison.Ordinal);
@@ -894,8 +894,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_accounts_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var accountsBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsAccountsSection}\"", "IsVisible=\"{Binding IsSettingsGeneralSection}\"");
 
         Assert.Contains("Classes=\"SettingsFormField\"", accountsBlock, StringComparison.Ordinal);
@@ -950,7 +950,7 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("AutomationProperties.Name=\"Use global Focus notifications for selected account\"", accountsBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Use priority-only Focus notifications for selected account\"", accountsBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Quiet selected account during Focus\"", accountsBlock, StringComparison.Ordinal);
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
         Assert.Contains("TapalSetAvaloniaNativeAccessibilityAccountsSettingsVisible", accessibilityBridge, StringComparison.Ordinal);
         Assert.Contains("TapalSetAvaloniaNativeAccessibilityAccountsLifecycleState", accessibilityBridge, StringComparison.Ordinal);
@@ -1028,8 +1028,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_general_and_viewing_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var generalBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsGeneralSection}\"", "IsVisible=\"{Binding IsSettingsViewingSection}\"");
         var viewingBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsViewingSection}\"", "IsVisible=\"{Binding IsSettingsMailSection}\"");
 
@@ -1130,8 +1130,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_privacy_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var privacyBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsPrivacySection}\"", "IsVisible=\"{Binding IsSettingsAgentsSection}\"");
 
         Assert.Contains("AutomationProperties.Name=\"Privacy task guide\"", privacyBlock, StringComparison.Ordinal);
@@ -1275,8 +1275,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
@@ -1646,8 +1646,8 @@ public sealed class MainWindowViewModelTests
         var platform = Assert.IsType<LocalDevelopmentPlatformServices>(
             fixture.Services.GetRequiredService<IPlatformServices>());
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
@@ -1686,8 +1686,8 @@ public sealed class MainWindowViewModelTests
     public void Composer_declares_predictable_keyboard_focus_order_and_control_names()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var composerBlock = XamlSlice(xaml, "Classes=\"FloatingComposer\"", "Classes=\"DestructiveBar\"");
 
         Assert.Contains("AutomationProperties.Name=\"Message composer\"", composerBlock, StringComparison.Ordinal);
@@ -1754,8 +1754,8 @@ public sealed class MainWindowViewModelTests
         var platform = Assert.IsType<LocalDevelopmentPlatformServices>(
             fixture.Services.GetRequiredService<IPlatformServices>());
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
@@ -2036,7 +2036,7 @@ public sealed class MainWindowViewModelTests
         var xaml = File.ReadAllText(Path.Combine(
             RepositoryRoot(),
             "src",
-            "Tapal.App",
+            "Tapal.UI",
             "Views",
             "MainWindow.axaml"));
         Assert.Contains("AutomationProperties.Name=\"Open Tasks panel\"", xaml, StringComparison.Ordinal);
@@ -2147,7 +2147,7 @@ public sealed class MainWindowViewModelTests
         var xaml = File.ReadAllText(Path.Combine(
             RepositoryRoot(),
             "src",
-            "Tapal.App",
+            "Tapal.UI",
             "Views",
             "MainWindow.axaml"));
         Assert.Contains("AutomationProperties.Name=\"Search local tasks\"", xaml, StringComparison.Ordinal);
@@ -2214,7 +2214,7 @@ public sealed class MainWindowViewModelTests
         var xaml = File.ReadAllText(Path.Combine(
             RepositoryRoot(),
             "src",
-            "Tapal.App",
+            "Tapal.UI",
             "Views",
             "MainWindow.axaml"));
         Assert.Contains("AutomationProperties.Name=\"Open Files panel\"", xaml, StringComparison.Ordinal);
@@ -2229,12 +2229,12 @@ public sealed class MainWindowViewModelTests
     public void Tapal_brand_assets_and_fixed_palette_are_registered()
     {
         var root = RepositoryRoot();
-        var assets = Path.Combine(root, "src", "Tapal.App", "Assets");
-        var project = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Tapal.App.csproj"));
-        var program = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Program.cs"));
-        var app = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "App.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var assets = Path.Combine(root, "src", "Tapal.UI", "Assets");
+        var project = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Tapal.UI.csproj"));
+        var program = File.ReadAllText(Path.Combine(root, "src", "Tapal.Platform.Desktop", "Program.cs"));
+        var app = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "App.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var logoSvg = File.ReadAllText(Path.Combine(assets, "tapal-bird-logo.svg"));
         var markSvg = File.ReadAllText(Path.Combine(assets, "tapal-mark.svg"));
         var logoPng = File.ReadAllBytes(Path.Combine(assets, "tapal-bird.png"));
@@ -2291,7 +2291,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var firstMessageId = viewModel.SelectedMessage?.Id;
 
         Assert.Contains("AutomationProperties.Name=\"Open Calendar panel\"", xaml, StringComparison.Ordinal);
@@ -2641,7 +2641,7 @@ public sealed class MainWindowViewModelTests
     [Fact]
     public async Task Contacts_companion_renders_local_contact_photos_and_marks_provider_photo_metadata()
     {
-        var photoPath = Path.Combine(RepositoryRoot(), "src", "Tapal.App", "Assets", "tapal-bird.png");
+        var photoPath = Path.Combine(RepositoryRoot(), "src", "Tapal.UI", "Assets", "tapal-bird.png");
         using var fixture = await ViewModelFixture.CreateAsync(
             seedMailbox: true,
             configureServicesBeforeInitialize: async services =>
@@ -2704,7 +2704,7 @@ public sealed class MainWindowViewModelTests
     [Fact]
     public async Task Contacts_companion_fetches_provider_photo_only_after_explicit_routed_action()
     {
-        var cachedPhotoPath = Path.Combine(RepositoryRoot(), "src", "Tapal.App", "Assets", "tapal-bird.png");
+        var cachedPhotoPath = Path.Combine(RepositoryRoot(), "src", "Tapal.UI", "Assets", "tapal-bird.png");
         var photoService = new RecordingContactProviderPhotoService
         {
             Result = new ContactProviderPhotoResult(
@@ -3238,7 +3238,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains("RecipientSuggestions", xaml, StringComparison.Ordinal);
         Assert.Contains("SelectedRecipientSuggestion", xaml, StringComparison.Ordinal);
@@ -3280,8 +3280,8 @@ public sealed class MainWindowViewModelTests
         var platform = Assert.IsType<LocalDevelopmentPlatformServices>(
             fixture.Services.GetRequiredService<IPlatformServices>());
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var overlayBlock = XamlSlice(xaml, "AutomationProperties.Name=\"Keyboard shortcuts overlay\"", "</Window>");
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var overlayBlock = XamlSlice(xaml, "AutomationProperties.Name=\"Keyboard shortcuts overlay\"", "</UserControl>");
 
         Assert.Contains("AutomationProperties.HelpText=\"Grouped keyboard shortcut reference. Press Escape or Close to return to the mail workspace.\"", overlayBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Keyboard shortcuts reference\"", overlayBlock, StringComparison.Ordinal);
@@ -3324,8 +3324,9 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var mainWindowCodeBehind = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var appCodeBehind = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "App.axaml.cs"));
+        var mainWindowCodeBehind = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml.cs"));
 
         Assert.Contains("Ctrl+K", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Ctrl+OemQuestion", xaml, StringComparison.Ordinal);
@@ -3348,8 +3349,8 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("FocusWhenTrueProperty", mainWindowCodeBehind, StringComparison.Ordinal);
         Assert.Contains("Dispatcher.UIThread.Post", mainWindowCodeBehind, StringComparison.Ordinal);
         Assert.Contains("textBox.SelectAll()", mainWindowCodeBehind, StringComparison.Ordinal);
-        Assert.Contains("TAPAL_SMOKE_WINDOW_SIZE", mainWindowCodeBehind, StringComparison.Ordinal);
-        Assert.Contains("ApplySmokeWindowSizeOverride", mainWindowCodeBehind, StringComparison.Ordinal);
+        Assert.Contains("TAPAL_SMOKE_WINDOW_SIZE", appCodeBehind, StringComparison.Ordinal);
+        Assert.Contains("ApplySmokeWindowSizeOverride", appCodeBehind, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Keyboard shortcuts\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Opens the grouped keyboard shortcut overlay", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Commands\"", xaml, StringComparison.Ordinal);
@@ -3668,7 +3669,7 @@ public sealed class MainWindowViewModelTests
     public void Companion_inspector_uses_reserved_layout_column_instead_of_overlaying_reading_pane()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var marker = "Classes=\"CompanionInspector ";
         var railMarker = "Classes=\"AppleCompanionRail ";
         var markerIndex = xaml.IndexOf(marker, StringComparison.Ordinal);
@@ -3723,8 +3724,8 @@ public sealed class MainWindowViewModelTests
     public void Right_rail_tool_panels_start_with_finished_summary_cards()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var viewModel = new MainWindowViewModel();
 
         Assert.Contains("CalendarCompanionSummary", xaml, StringComparison.Ordinal);
@@ -3995,8 +3996,8 @@ public sealed class MainWindowViewModelTests
     public void Companion_inspector_contents_expose_accessible_regions_controls_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var inspectorBlock = XamlSlice(xaml, "Classes=\"CompanionInspector ", "Classes=\"AuditWorkspace\"");
 
         Assert.Contains("AutomationProperties.Name=\"{Binding CompanionInspectorTitle}\"", inspectorBlock, StringComparison.Ordinal);
@@ -4323,8 +4324,8 @@ public sealed class MainWindowViewModelTests
     public async Task Audit_workspace_starts_with_human_readable_review_board()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
         Assert.Contains("Classes=\"AuditWorkspace\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Classes=\"AuditReviewBoard\"", xaml, StringComparison.Ordinal);
@@ -4418,7 +4419,7 @@ public sealed class MainWindowViewModelTests
     public void Normal_user_shell_omits_developer_release_and_import_labels()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var normalShellBlock = XamlSlice(xaml, "Classes=\"ExecutiveHomeSurface\"", "IsVisible=\"{Binding IsInboxMailLayoutVisible}\"");
 
         Assert.DoesNotContain("Desktop email client + local MCP", xaml, StringComparison.Ordinal);
@@ -4446,8 +4447,9 @@ public sealed class MainWindowViewModelTests
     public void Communication_shell_uses_named_resizable_regions_and_a_persistent_command_bar()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var appSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "App.axaml.cs"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var toolbarBlock = XamlSlice(xaml, "Classes=\"AppleMailToolbar ", "Classes=\"ExecutiveHomeSurface\"");
         var executiveHomeBlock = XamlSlice(xaml, "Classes=\"ExecutiveHomeSurface\"", "IsVisible=\"{Binding IsInboxMailLayoutVisible}\"");
         var inboxShellBlock = XamlSlice(xaml, "ColumnDefinitions=\"Auto,Auto,Auto,Auto,*\"", "Classes=\"AppleReadingPane\"");
@@ -4458,7 +4460,9 @@ public sealed class MainWindowViewModelTests
         var rightRailBlock = XamlSlice(xaml, "Classes=\"AppleCompanionRail ", "Classes=\"CompanionInspector ");
 
         Assert.Contains("AppleMailToolbar", xaml, StringComparison.Ordinal);
-        Assert.Contains("CanResize=\"True\"", xaml, StringComparison.Ordinal);
+        Assert.StartsWith("<UserControl", xaml, StringComparison.Ordinal);
+        Assert.Contains("CanResize = true", appSource, StringComparison.Ordinal);
+        Assert.Contains("ISingleViewApplicationLifetime", appSource, StringComparison.Ordinal);
         Assert.DoesNotContain("Choose where the middle pane starts.", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("IsVisible=\"{Binding IsMailToolbarVisible}\"", toolbarBlock, StringComparison.Ordinal);
         Assert.Contains("Grid.ColumnSpan=\"4\"", xaml, StringComparison.Ordinal);
@@ -4819,8 +4823,8 @@ public sealed class MainWindowViewModelTests
         Assert.Equal("Clear filters to return to the broader brief, or refresh if you expect new mail.", viewModel.ConnectedDailyBriefNextAction);
 
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         Assert.Contains("ConnectedDailyBriefAccessibilityLabel", xaml, StringComparison.Ordinal);
         Assert.Contains("ConnectedDailyBriefUnreadAccessibilityLabel", xaml, StringComparison.Ordinal);
         Assert.Contains("ConnectedDailyBriefCleanupAccessibilityLabel", xaml, StringComparison.Ordinal);
@@ -4895,7 +4899,7 @@ public sealed class MainWindowViewModelTests
             Assert.False(afterUndo.ViewModel.CanUndoDailyBriefCorrection);
 
             var repositoryRoot = RepositoryRoot();
-            var xaml = File.ReadAllText(Path.Combine(repositoryRoot, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+            var xaml = File.ReadAllText(Path.Combine(repositoryRoot, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
             Assert.Contains("ConnectedDailyBriefLaneSummary", xaml, StringComparison.Ordinal);
             Assert.Contains("ConnectedDailyBriefPriorityRationale", xaml, StringComparison.Ordinal);
             Assert.Contains("Correct top Daily Brief priority", xaml, StringComparison.Ordinal);
@@ -4958,7 +4962,7 @@ public sealed class MainWindowViewModelTests
         var workAccount = Assert.Single(viewModel.Accounts, account => account.Id == "fixture-work");
         var unifiedAccount = Assert.Single(viewModel.Accounts, account => account.IsUnified);
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains("OpenMailboxAccountRecoveryCommand", xaml, StringComparison.Ordinal);
         Assert.Contains("MailboxOperationalRecoveryActionLabel", xaml, StringComparison.Ordinal);
@@ -5417,7 +5421,7 @@ public sealed class MainWindowViewModelTests
     public void Theme_static_resources_resolve_at_startup()
     {
         var root = RepositoryRoot();
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var definedKeys = Regex.Matches(theme, "x:Key=\"([^\"]+)\"")
             .Select(match => match.Groups[1].Value)
             .ToHashSet(StringComparer.Ordinal);
@@ -5437,8 +5441,8 @@ public sealed class MainWindowViewModelTests
     public void Theme_defines_production_design_tokens_and_core_shell_uses_them()
     {
         var root = RepositoryRoot();
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var requiredTokens = new[]
         {
             "TapalBrushBrandWhite",
@@ -5771,7 +5775,7 @@ public sealed class MainWindowViewModelTests
     public void Daily_mail_lists_expose_focus_states_and_accessible_row_summaries()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var inboxShellBlock = XamlSlice(xaml, "ColumnDefinitions=\"Auto,Auto,Auto,Auto,*\"", "Classes=\"AppleReadingPane\"");
 
         Assert.Contains("AutomationProperties.HelpText=\"Choose All Inboxes or one connected account. Use arrow keys to move between accounts.\"", inboxShellBlock, StringComparison.Ordinal);
@@ -5854,7 +5858,7 @@ public sealed class MainWindowViewModelTests
     public void Icon_only_buttons_have_names_help_and_tooltips()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var iconOnlyButtons = Regex.Matches(
                 xaml,
                 @"<Button\b(?:(?!</Button>).)*<Path\b(?:(?!</Button>).)*</Button>",
@@ -5880,7 +5884,7 @@ public sealed class MainWindowViewModelTests
     public void Reading_pane_actions_expose_keyboard_order_shortcuts_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var readerBlock = XamlSlice(xaml, "Classes=\"AppleReadingPane\"", "Classes=\"AppleCompanionRail ");
         var readerActionBlock = XamlSlice(
             readerBlock,
@@ -6066,8 +6070,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var providersBlock = XamlSlice(xaml, "Classes=\"ProvidersWorkspace\"", "Classes=\"AuditWorkspace\"");
 
         viewModel.OpenProvidersWorkspaceCommand.Execute(null);
@@ -6262,8 +6266,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "ViewModels", "MainWindowViewModel.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
         var actions = viewModel.ToolbarActions.ToDictionary(action => action.IconKey);
         var toolbarBlock = XamlSlice(xaml, "Classes=\"AppleMailToolbar ", "Classes=\"ExecutiveHomeSurface\"");
         var inboxShellBlock = XamlSlice(xaml, "ColumnDefinitions=\"Auto,Auto,Auto,Auto,*\"", "Classes=\"AppleReadingPane\"");
@@ -6420,8 +6424,8 @@ public sealed class MainWindowViewModelTests
     public void App_wide_menus_live_only_in_right_rail_with_companion_destinations()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "ViewModels", "MainWindowViewModel.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
         var toolbarBlock = XamlSlice(xaml, "Classes=\"AppleMailToolbar ", "Classes=\"ExecutiveHomeSurface\"");
         var accountRailBlock = XamlSlice(xaml, "Classes=\"AppleSourceList ", "Classes=\"AppleMessageListPane ");
         var messageListBlock = XamlSlice(xaml, "Classes=\"AppleMessageListPane ", "Classes=\"AppleReadingPane\"");
@@ -6568,7 +6572,7 @@ public sealed class MainWindowViewModelTests
         var platform = Assert.IsType<LocalDevelopmentPlatformServices>(
             fixture.Services.GetRequiredService<IPlatformServices>());
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         var message = new MailMessage(
             Summary: new MailMessageSummary(
@@ -6782,13 +6786,13 @@ public sealed class MainWindowViewModelTests
     public async Task Reader_remote_images_require_choice_persist_sender_trust_and_keep_trackers_blocked()
     {
         var contentService = new RecordingRemoteMessageContentService(
-            File.ReadAllBytes(Path.Combine(RepositoryRoot(), "src", "Tapal.App", "Assets", "tapal-bird.png")));
+            File.ReadAllBytes(Path.Combine(RepositoryRoot(), "src", "Tapal.UI", "Assets", "tapal-bird.png")));
         using var fixture = await ViewModelFixture.CreateAsync(
             seedMailbox: true,
             remoteMessageContentService: contentService);
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
-        var xaml = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var message = new MailMessage(
             Summary: new MailMessageSummary(
                 Id: "fixture-remote-content",
@@ -6924,8 +6928,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var attachmentBlock = XamlSlice(
             xaml,
             "AutomationProperties.Name=\"Selected message attachments\"",
@@ -7169,7 +7173,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         var message = new MailMessage(
             Summary: new MailMessageSummary(
@@ -7362,7 +7366,7 @@ public sealed class MainWindowViewModelTests
             "preview.png",
             "image/png",
             new MemoryStream(await File.ReadAllBytesAsync(
-                Path.Combine(root, "src", "Tapal.App", "Assets", "tapal-bird.png"))),
+                Path.Combine(root, "src", "Tapal.UI", "Assets", "tapal-bird.png"))),
             CancellationToken.None);
 
         viewModel.SearchText = "Image attachment preview";
@@ -7454,7 +7458,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         var message = new MailMessage(
             Summary: new MailMessageSummary(
@@ -7534,8 +7538,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
         Assert.Contains("SearchFilterSummary", xaml, StringComparison.Ordinal);
         Assert.Contains("ActiveSearchChips", xaml, StringComparison.Ordinal);
@@ -7954,7 +7958,7 @@ public sealed class MainWindowViewModelTests
         var xaml = File.ReadAllText(Path.Combine(
             RepositoryRoot(),
             "src",
-            "Tapal.App",
+            "Tapal.UI",
             "Views",
             "MainWindow.axaml"));
         Assert.Contains("<VirtualizingStackPanel/>", xaml, StringComparison.Ordinal);
@@ -8171,7 +8175,7 @@ public sealed class MainWindowViewModelTests
                     CancellationToken.None);
             });
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains("IsMailLoadingState", xaml, StringComparison.Ordinal);
         Assert.Contains("IsMailErrorState", xaml, StringComparison.Ordinal);
@@ -8298,7 +8302,7 @@ public sealed class MainWindowViewModelTests
     public void Hidden_loading_states_do_not_keep_indeterminate_animations_running()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.DoesNotContain("IsIndeterminate=\"True\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsIndeterminate=\"{Binding IsMailLoadingState}\"", xaml, StringComparison.Ordinal);
@@ -8498,10 +8502,10 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var cleaningBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsCleanSection}\"", "Classes=\"ProvidersWorkspace\"");
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
-        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "ViewModels", "MainWindowViewModel.cs"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
+        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
         using var oneClickReceiver = LoopbackOneClickUnsubscribeReceiver.Start();
 
         var cleanupMessage = new MailMessage(
@@ -9868,7 +9872,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         viewModel.ComposeNewCommand.Execute(null);
 
@@ -9972,8 +9976,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var largePath = Path.Combine(fixture.RootDirectory, "board-deck.pdf");
         var oversizedPath = Path.Combine(fixture.RootDirectory, "raw-archive.zip");
 
@@ -10018,8 +10022,8 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var attachmentPath = Path.Combine(fixture.RootDirectory, "board-note.txt");
         await File.WriteAllTextAsync(attachmentPath, "Reviewed board note.", CancellationToken.None);
 
@@ -10180,7 +10184,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         viewModel.ComposeNewCommand.Execute(null);
         viewModel.Composer.To = "friend@example.com";
@@ -10277,7 +10281,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         viewModel.ComposeNewCommand.Execute(null);
         viewModel.Composer.To = "friend@example.com";
@@ -10348,7 +10352,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var configurationStore = fixture.Services.GetRequiredService<AccountConfigurationStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         viewModel.SelectedAccount = Assert.Single(viewModel.Accounts, account => account.Id == "fixture-work");
         await WaitUntilAsync(() => viewModel.ClientSettings.SignatureHtml.Contains("Regards", StringComparison.Ordinal));
@@ -10385,7 +10389,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains(viewModel.ComposerTemplates, template => template.IsBuiltIn && template.Name == "Thanks");
 
@@ -10431,8 +10435,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_composing_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var composingBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsComposingSection}\"", "IsVisible=\"{Binding IsSettingsRulesSection}\"");
 
         Assert.Contains("Classes=\"SettingsFormField\"", composingBlock, StringComparison.Ordinal);
@@ -10541,8 +10545,8 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var configurationStore = fixture.Services.GetRequiredService<AccountConfigurationStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
@@ -10638,7 +10642,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var toolbarBlock = XamlSlice(xaml, "Classes=\"ComposerFormatToolbar\"", "Classes=\"ComposerBody\"");
 
         Assert.False(viewModel.InsertComposerBoldCommand.CanExecute(null));
@@ -10685,8 +10689,8 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("Keyboard shortcut: Ctrl+Shift+Q.", toolbarBlock, StringComparison.Ordinal);
         Assert.Contains("Name=\"ComposerBodyTextBox\"", xaml, StringComparison.Ordinal);
         Assert.Contains("KeyDown=\"OnComposerBodyKeyDown\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("OnComposerBoldClicked", File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml.cs")), StringComparison.Ordinal);
-        Assert.Contains("ApplyComposerSelectionFormatting", File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml.cs")), StringComparison.Ordinal);
+        Assert.Contains("OnComposerBoldClicked", File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml.cs")), StringComparison.Ordinal);
+        Assert.Contains("ApplyComposerSelectionFormatting", File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml.cs")), StringComparison.Ordinal);
         Assert.Contains("Gesture=\"Ctrl+B\" Command=\"{Binding InsertComposerBoldCommand}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Gesture=\"Ctrl+I\" Command=\"{Binding InsertComposerItalicCommand}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Gesture=\"Ctrl+Shift+D8\" Command=\"{Binding InsertComposerBulletListCommand}\"", xaml, StringComparison.Ordinal);
@@ -10766,8 +10770,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
         Assert.False(viewModel.HasComposerFormattedPreview);
         Assert.Contains("Start writing", viewModel.ComposerFormattedPreviewStatus, StringComparison.OrdinalIgnoreCase);
@@ -10820,7 +10824,7 @@ public sealed class MainWindowViewModelTests
             });
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         Assert.False(viewModel.IsComposerOpen);
@@ -10863,7 +10867,7 @@ public sealed class MainWindowViewModelTests
         var platform = Assert.IsType<LocalDevelopmentPlatformServices>(
             fixture.Services.GetRequiredService<IPlatformServices>());
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.NotNull(viewModel.SelectedMessage);
 
@@ -12129,7 +12133,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         viewModel.ReminderDelayDays = "6";
         viewModel.FollowUpDelayDays = "9";
@@ -12186,7 +12190,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var messageId = viewModel.SelectedMessage!.Id;
         var senderEmail = SenderPreferenceService.NormalizeEmail(viewModel.SelectedMessage.Sender);
 
@@ -12256,7 +12260,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         viewModel.ComposeNewCommand.Execute(null);
 
@@ -12282,8 +12286,8 @@ public sealed class MainWindowViewModelTests
     public void Composer_visual_surface_has_dark_and_high_contrast_theme_overrides()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
         Assert.Contains("Border.FloatingComposer", theme, StringComparison.Ordinal);
         Assert.Contains("Height\" Value=\"650\"", StyleBlock(theme, "Border.FloatingComposer"), StringComparison.Ordinal);
@@ -12320,7 +12324,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         viewModel.ComposeNewCommand.Execute(null);
 
@@ -12380,7 +12384,7 @@ public sealed class MainWindowViewModelTests
         var root = Directory.CreateTempSubdirectory("tapal-ui-composer-recovery-").FullName;
         var recoveryPath = Path.Combine(root, "config", "composer-recovery.json");
         var repositoryRoot = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(repositoryRoot, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(repositoryRoot, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         try
         {
@@ -13245,7 +13249,7 @@ public sealed class MainWindowViewModelTests
         var platform = Assert.IsType<LocalDevelopmentPlatformServices>(
             fixture.Services.GetRequiredService<IPlatformServices>());
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains("CalendarCompanionSummary", xaml, StringComparison.Ordinal);
         Assert.Contains("CalendarCompanionTitle", xaml, StringComparison.Ordinal);
@@ -13839,7 +13843,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var before = viewModel.Messages
             .Select(message => (message.Id, message.FolderId, message.IsUnread, message.IsFlagged))
             .ToArray();
@@ -13985,7 +13989,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains("AssistantSetupTitle", xaml, StringComparison.Ordinal);
         Assert.Contains("AssistantSetupDetail", xaml, StringComparison.Ordinal);
@@ -14224,7 +14228,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains("BulkActionStatus", xaml, StringComparison.Ordinal);
         Assert.Contains("BulkActionProgress", xaml, StringComparison.Ordinal);
@@ -14349,8 +14353,8 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var viewModelSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "ViewModels", "MainWindowViewModel.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var viewModelSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
 
         Assert.Contains("Labels &amp; Categories", xaml, StringComparison.Ordinal);
         Assert.Contains("LabelTargets", xaml, StringComparison.Ordinal);
@@ -14435,8 +14439,8 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var account = viewModel.Accounts.First(account => !account.IsUnified);
 
         viewModel.ShowSettingsSectionCommand.Execute("mail");
@@ -14506,8 +14510,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_mail_behavior_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var mailBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsMailSection}\"", "IsVisible=\"{Binding IsSettingsComposingSection}\"");
 
         Assert.Contains("Classes=\"SettingsFormField\"", mailBlock, StringComparison.Ordinal);
@@ -14578,8 +14582,8 @@ public sealed class MainWindowViewModelTests
         var preferenceService = fixture.Services.GetRequiredService<MailReminderPreferenceService>();
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
@@ -14612,7 +14616,9 @@ public sealed class MainWindowViewModelTests
         await WaitUntilAsync(() => viewModel.SelectedMailReminder is not null);
 
         Assert.True(viewModel.TryRunNativeAccessibilityAction("settings-mail-complete-selected-reminder"));
-        await WaitUntilAsync(() => viewModel.MailReminders.Count == 0);
+        await WaitUntilAsync(() =>
+            viewModel.MailReminders.Count == 0 &&
+            viewModel.StatusText == "Reminder completed");
         Assert.Equal("Reminder completed", viewModel.StatusText);
 
         Assert.True(viewModel.TryRunNativeAccessibilityAction("settings-mail-new-label-category"));
@@ -14651,8 +14657,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_rules_builder_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var rulesBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsRulesSection}\"", "IsVisible=\"{Binding IsSettingsSafetySection}\"");
 
         Assert.Contains("Classes=\"SettingsFormField\"", rulesBlock, StringComparison.Ordinal);
@@ -14742,8 +14748,8 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
@@ -14842,8 +14848,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_safety_builder_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var safetyBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsSafetySection}\"", "IsVisible=\"{Binding IsSettingsNotificationsSection}\"");
 
         Assert.Contains("Classes=\"SettingsFormField\"", safetyBlock, StringComparison.Ordinal);
@@ -14920,8 +14926,8 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
@@ -15065,12 +15071,12 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "ViewModels", "MainWindowViewModel.cs"));
-        var windowSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml.cs"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
+        var windowSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml.cs"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var notificationsBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsNotificationsSection}\"", "IsVisible=\"{Binding IsSettingsCleanupSection}\"");
 
         Assert.Contains("AutomationProperties.Name=\"Notifications task guide\"", notificationsBlock, StringComparison.Ordinal);
@@ -15406,8 +15412,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_cleanup_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var cleanupBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsCleanupSection}\"", "IsVisible=\"{Binding IsSettingsPrivacySection}\"");
 
         Assert.Contains("Classes=\"SettingsFormList\"", cleanupBlock, StringComparison.Ordinal);
@@ -15477,8 +15483,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
@@ -15563,7 +15569,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains("Build automation that proves itself before it acts", xaml, StringComparison.Ordinal);
         Assert.Contains("RulesSettingsGuide", xaml, StringComparison.Ordinal);
@@ -15666,7 +15672,7 @@ public sealed class MainWindowViewModelTests
         var reply = new MessageRowViewModel(ThreadSummary("msg-b", "Re: Launch plan", "work@example.com", ["maya@example.com"], null));
         var native = new MessageRowViewModel(ThreadSummary("msg-c", "Anything", "ops@example.com", ["work@example.com"], "native-thread-123"));
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.StartsWith("local-thread-", first.ThreadId, StringComparison.Ordinal);
         Assert.Equal(first.ThreadId, reply.ThreadId);
@@ -16020,7 +16026,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var codexPath = Path.Combine(fixture.RootDirectory, "data", ".codex", "config.toml");
 
         Assert.Contains("Preview Changes", xaml, StringComparison.Ordinal);
@@ -16072,8 +16078,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_agents_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var agentsBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsAgentsSection}\"", "IsVisible=\"{Binding IsSettingsDiagnosticsSection}\"");
 
         Assert.Contains("Classes=\"InspectorListRow SettingsFormList\"", agentsBlock, StringComparison.Ordinal);
@@ -16153,8 +16159,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
         var codexPath = Path.Combine(fixture.RootDirectory, "data", ".codex", "config.toml");
 
@@ -16232,8 +16238,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_diagnostics_declares_keyboard_order_and_focus_styles()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var diagnosticsBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsDiagnosticsSection}\"", "IsVisible=\"{Binding IsSettingsAboutSection}\"");
 
         Assert.Contains("Classes=\"SettingsFormList\"", diagnosticsBlock, StringComparison.Ordinal);
@@ -16903,8 +16909,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_about_declares_production_readiness_focus_region()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var aboutBlock = XamlSlice(xaml, "IsVisible=\"{Binding IsSettingsAboutSection}\"", "Classes=\"ComposerRecoveryBanner\"");
 
         Assert.Contains("AutomationProperties.Name=\"About Tapal status guide\"", aboutBlock, StringComparison.Ordinal);
@@ -16974,8 +16980,8 @@ public sealed class MainWindowViewModelTests
         var store = fixture.Services.GetRequiredService<ILocalMailStore>();
         var importRunStore = fixture.Services.GetRequiredService<ImportRunOutcomeStore>();
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
         var diagnosticsBundlePath = Path.Combine(fixture.RootDirectory, "logs", "tapal-diagnostics-bundle.json");
         var emlImportDirectory = Path.Combine(fixture.RootDirectory, "native-eml-import");
@@ -17235,8 +17241,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var viewModelSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "ViewModels", "MainWindowViewModel.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var viewModelSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
 
         Assert.NotEmpty(viewModel.Accounts);
         Assert.NotEmpty(viewModel.Folders);
@@ -17264,8 +17270,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
         Assert.Equal("custom-imap-smtp", viewModel.Onboarding.SelectedProvider.Id);
         Assert.True(viewModel.Onboarding.IsManualServerEntry);
@@ -17438,8 +17444,8 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
         Assert.False(viewModel.Onboarding.IsProviderRecoveryGuidanceVisible);
         Assert.Contains("SetupRecoveryCard", xaml, StringComparison.Ordinal);
@@ -17496,7 +17502,7 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         viewModel.Onboarding.EmailAddress = "reader@fastmail.com";
         viewModel.Onboarding.Secret = "fastmail-app-password";
@@ -17545,8 +17551,8 @@ public sealed class MainWindowViewModelTests
     public void Settings_navigation_exposes_named_sections_help_text_and_focus_order()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var settingsBlock = XamlSlice(xaml, "Classes=\"SettingsWorkspace\"", "Classes=\"SettingsContentPane\"");
 
         Assert.Contains("AutomationProperties.Name=\"Settings section navigation\"", settingsBlock, StringComparison.Ordinal);
@@ -17608,11 +17614,11 @@ public sealed class MainWindowViewModelTests
         using var fixture = await ViewModelFixture.CreateAsync();
         var viewModel = fixture.ViewModel;
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
-        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "ViewModels", "MainWindowViewModel.cs"));
-        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var source = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
+        var accessibilityBridge = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Diagnostics", "MacNativeAccessibilityBridge.cs"));
         var nativeAccessibilityPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
-        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var theme = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
         var platformSource = File.ReadAllText(Path.Combine(root, "src", "Tapal.Platform", "LocalDevelopmentPlatformServices.cs"));
 
         Assert.Equal("Accounts", viewModel.SettingsSectionTitle);
@@ -18665,7 +18671,7 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("or its destination", viewModel.SyncBacklogWorkDetail, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("The mail service no longer", viewModel.SyncBacklogWorkDetail, StringComparison.Ordinal);
 
-        var xaml = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         Assert.Contains("ColumnDefinitions=\"*,*,*\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Classes.Conflict=\"{Binding IsSyncBacklogWorkConflict}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Content=\"{Binding SyncBacklogCancelActionLabel}\"", xaml, StringComparison.Ordinal);

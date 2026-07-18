@@ -2,7 +2,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite.Core" />
-    <ProjectReference Include="..\Tapal.Core\Tapal.Core.csproj" />
+    <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
     <ProjectReference Include="..\Tapal.Data\Tapal.Data.csproj" />
   </ItemGroup>
 

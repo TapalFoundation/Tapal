@@ -31109,7 +31109,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         var mcpRegistry = new SecretStoreMcpClientRegistry(platform.SecretStore);
         var mcpConfigGenerator = new McpConfigGenerator(
             new McpConfigGeneratorOptions(
-                Environment.ProcessPath ?? "Tapal.App",
+                Environment.ProcessPath ?? "Tapal",
                 ["--mcp-stdio"],
                 new Uri("http://127.0.0.1:17873/mcp/")));
         var rateLimiter = new InMemoryMcpRateLimiter();

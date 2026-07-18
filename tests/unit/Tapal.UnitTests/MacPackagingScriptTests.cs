@@ -23,7 +23,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("ln -s /Applications", script, StringComparison.Ordinal);
         Assert.Contains("TAPAL_PACKAGE_USE_BUILD_OUTPUT", script, StringComparison.Ordinal);
         Assert.Contains("bin/Release/net10.0/$rid", script, StringComparison.Ordinal);
-        Assert.Contains("published_executable_name=\"Tapal.App\"", script, StringComparison.Ordinal);
+        Assert.Contains("published_executable_name=\"Tapal\"", script, StringComparison.Ordinal);
         Assert.Contains("executable_name=\"Tapal\"", script, StringComparison.Ordinal);
         Assert.Contains("TAPAL_MACOS_AVALONIA_NATIVE_DYLIB", script, StringComparison.Ordinal);
         Assert.Contains("artifacts/native/avalonia/$avalonia_native_version/libAvaloniaNative.dylib", script, StringComparison.Ordinal);
@@ -32,7 +32,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("libTapalNotifications.dylib", script, StringComparison.Ordinal);
         Assert.Contains("app-owned UserNotifications bridge", script, StringComparison.Ordinal);
         Assert.Contains("self-contained RID local build output", script, StringComparison.Ordinal);
-        Assert.Contains("dotnet build src/Tapal.App/Tapal.App.csproj --no-restore -c Release -r $rid --self-contained true --nologo", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet build src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj --no-restore -c Release -r $rid --self-contained true --nologo", script, StringComparison.Ordinal);
         Assert.Contains("xattr -cr \"$app_root\"", script, StringComparison.Ordinal);
         Assert.Contains("rm -rf \"$dmg_stage\"", script, StringComparison.Ordinal);
         Assert.Contains("codesign", script, StringComparison.Ordinal);

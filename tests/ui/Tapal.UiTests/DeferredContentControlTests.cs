@@ -42,7 +42,7 @@ public sealed class DeferredContentControlTests
     public void Main_window_defers_the_daily_shell_until_onboarding_finishes()
     {
         var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains(
             "<views:DeferredContentControl IsActive=\"{Binding IsMailWorkspaceVisible}\"",
@@ -137,7 +137,7 @@ public sealed class DeferredContentControlTests
     public void Main_window_defers_inactive_mail_workspaces_and_overlays()
     {
         var root = RepositoryRoot();
-        var document = XDocument.Load(Path.Combine(root, "src", "Tapal.App", "Views", "MainWindow.axaml"));
+        var document = XDocument.Load(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var activationBindings = document
             .Descendants()
             .Where(element => element.Name.LocalName == nameof(DeferredContentControl))

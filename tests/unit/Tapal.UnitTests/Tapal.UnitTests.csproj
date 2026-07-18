@@ -20,7 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Tapal.Ai\Tapal.Ai.csproj" />
-    <ProjectReference Include="..\..\..\src\Tapal.Core\Tapal.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Domain\Tapal.Domain.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Data\Tapal.Data.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Sync\Tapal.Sync.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Mcp\Tapal.Mcp.csproj" />

@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui"
+<UserControl xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Tapal.App.ViewModels"
         xmlns:services="using:Tapal.App.Services"
@@ -9,20 +9,9 @@
         mc:Ignorable="d" d:DesignWidth="1440" d:DesignHeight="900"
         x:Class="Tapal.App.Views.MainWindow"
         x:Name="RootWindow"
-        x:DataType="vm:MainWindowViewModel"
-        Title="Tapal"
-        WindowStartupLocation="CenterScreen"
-        SystemDecorations="Full"
-        ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaChromeHints="PreferSystemChrome"
-        ExtendClientAreaTitleBarHeightHint="34"
-        CanResize="True"
-        Width="1440"
-        Height="900"
-        MinWidth="1180"
-        MinHeight="760">
+        x:DataType="vm:MainWindowViewModel">
 
-    <Window.Resources>
+    <UserControl.Resources>
         <StreamGeometry x:Key="IconSidebar">M4,5 L20,5 C21,5 21,6 21,7 L21,17 C21,18 20,19 19,19 L5,19 C4,19 3,18 3,17 L3,7 C3,6 4,5 4,5 Z M9,5 L9,19</StreamGeometry>
         <StreamGeometry x:Key="IconFilter">M4,5 L20,5 L14,12 L14,19 L10,21 L10,12 Z</StreamGeometry>
         <StreamGeometry x:Key="IconView">M4,6 L20,6 M4,12 L20,12 M4,18 L20,18</StreamGeometry>
@@ -63,13 +52,13 @@
         <StreamGeometry x:Key="IconChevronLeft">M15,6 L9,12 L15,18</StreamGeometry>
         <StreamGeometry x:Key="IconChevronRight">M9,6 L15,12 L9,18</StreamGeometry>
         <StreamGeometry x:Key="IconClose">M6,6 L18,18 M18,6 L6,18</StreamGeometry>
-    </Window.Resources>
+    </UserControl.Resources>
 
     <Design.DataContext>
         <vm:MainWindowViewModel/>
     </Design.DataContext>
 
-    <Window.KeyBindings>
+    <UserControl.KeyBindings>
         <KeyBinding Gesture="Ctrl+N" Command="{Binding ComposeNewCommand}"/>
         <KeyBinding Gesture="Ctrl+F" Command="{Binding SearchCommand}"/>
         <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}"/>
@@ -98,7 +87,7 @@
         <KeyBinding Gesture="Ctrl+Down" Command="{Binding SelectNextMessageCommand}"/>
         <KeyBinding Gesture="Ctrl+Up" Command="{Binding SelectPreviousMessageCommand}"/>
         <KeyBinding Gesture="Escape" Command="{Binding CloseOverlaysCommand}"/>
-    </Window.KeyBindings>
+    </UserControl.KeyBindings>
 
     <Grid Classes="AppRoot"
           Classes.CompactDensity="{Binding IsCompactDensity}"
@@ -9782,4 +9771,4 @@
           </views:DeferredContentControl.DeferredTemplate>
         </views:DeferredContentControl>
     </Grid>
-</Window>
+</UserControl>

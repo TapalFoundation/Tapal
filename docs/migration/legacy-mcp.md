@@ -1,6 +1,7 @@
 # Legacy Tapal MCP Migration
 
-The TypeScript `apple-mail-mcp` repo is retained as reference material. It is no
+The former TypeScript `apple-mail-mcp` repository is archived separately as
+reference material. It is not part of this public App repository and is no
 longer the strategic runtime.
 
 ## Compatibility Goal

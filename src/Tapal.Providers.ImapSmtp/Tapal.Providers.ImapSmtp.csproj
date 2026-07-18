@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\Tapal.Core\Tapal.Core.csproj" />
+    <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
     <ProjectReference Include="..\Tapal.Data\Tapal.Data.csproj" />
     <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
   </ItemGroup>

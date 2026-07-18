@@ -3,14 +3,12 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using Tapal.App.Composition;
 using Tapal.App.Diagnostics;
-using Tapal.Data.Store;
-using Tapal.Mcp;
+using Tapal.Bootstrap;
+using TapalApplication = global::Tapal.App.App;
 
-namespace Tapal.App;
+namespace Tapal.Platform.Desktop;
 
 sealed class Program
 {
@@ -20,6 +18,8 @@ sealed class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        TapalApplication.ServiceProviderFactory = rootDirectory => AppCompositionRoot.Build(rootDirectory);
+
         if (args.Any(arg => string.Equals(arg, "--mcp-stdio", StringComparison.Ordinal)))
         {
             return RunMcpStdioAsync().GetAwaiter().GetResult();
@@ -51,7 +51,7 @@ sealed class Program
 
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+        => AppBuilder.Configure<TapalApplication>()
             .UsePlatformDetect()
             .With(new MacOSPlatformOptions
             {
@@ -138,12 +138,8 @@ sealed class Program
 
     private static async Task<int> RunMcpStdioAsync()
     {
-        using var services = AppCompositionRoot.Build(Environment.GetEnvironmentVariable("TAPAL_HOME"));
-        var store = services.GetRequiredService<ILocalMailStore>();
-        await store.InitializeAsync(CancellationToken.None);
-
-        var server = services.GetRequiredService<McpSdkStdioServer>();
-        return await server.RunAsync(
+        return await TapalRuntime.RunMcpStdioAsync(
+            Environment.GetEnvironmentVariable("TAPAL_HOME"),
             Environment.GetEnvironmentVariable("TAPAL_MCP_TOKEN"),
             CancellationToken.None);
     }

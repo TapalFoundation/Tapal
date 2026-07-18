@@ -1,7 +1,8 @@
 # Legacy Reference
 
-The current TypeScript Apple Mail MCP server remains in `../apple-mail-mcp`
-while the Avalonia/.NET client is built out.
+The former TypeScript Apple Mail MCP repository is retained in the private
+workspace archive while the Avalonia/.NET client reaches migration parity. It
+is not nested in, built by, or distributed with this public repository.
 
 Do not delete it yet. It contains the behavior we need to port:
 
@@ -11,5 +12,5 @@ Do not delete it yet. It contains the behavior we need to port:
 - triage and categorization rules
 - benchmark and edge-case test coverage
 
-Once the C# implementation reaches parity, this directory can become the final
-landing place for archived legacy material.
+Once the C# implementation reaches parity, maintainers can retire that private
+recovery source under the workspace retention policy.

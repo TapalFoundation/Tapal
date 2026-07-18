@@ -8,7 +8,7 @@ public sealed class MacNativeAccessibilityBridgeTests
         var source = File.ReadAllText(Path.Combine(
             RepositoryRoot(),
             "src",
-            "Tapal.App",
+            "Tapal.UI",
             "Diagnostics",
             "MacNativeAccessibilityBridge.cs"));
 
@@ -40,7 +40,7 @@ public sealed class MacNativeAccessibilityBridgeTests
         var bridge = File.ReadAllText(Path.Combine(
             root,
             "src",
-            "Tapal.App",
+            "Tapal.UI",
             "Diagnostics",
             "MacNativeAccessibilityBridge.cs"));
         var patch = File.ReadAllText(Path.Combine(

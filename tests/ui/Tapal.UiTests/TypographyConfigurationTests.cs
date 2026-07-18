@@ -8,8 +8,8 @@ public sealed class TypographyConfigurationTests
     public void App_uses_the_bundled_inter_default_without_a_system_font_fallback_chain()
     {
         var root = RepositoryRoot();
-        var program = File.ReadAllText(Path.Combine(root, "src", "Tapal.App", "Program.cs"));
-        var theme = XDocument.Load(Path.Combine(root, "src", "Tapal.App", "Styles", "TapalTheme.axaml"));
+        var program = File.ReadAllText(Path.Combine(root, "src", "Tapal.Platform.Desktop", "Program.cs"));
+        var theme = XDocument.Load(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
         Assert.Contains(".WithInterFont()", program, StringComparison.Ordinal);
         Assert.DoesNotContain(theme.Descendants(), element =>

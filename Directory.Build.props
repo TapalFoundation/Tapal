@@ -3,13 +3,18 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <TreatWarningsAsErrors Condition="'$(CI)' == 'true'">true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900;IL2026;IL2045;IL2104;XA0141</WarningsNotAsErrors>
     <Authors>CyberionHelix</Authors>
     <Company>CyberionHelix</Company>
     <Product>Tapal</Product>
     <Version>0.3.0</Version>
+    <AppDisplayVersion>0.3.0</AppDisplayVersion>
+    <AppVersionCode>3</AppVersionCode>
     <AssemblyVersion>0.3.0.0</AssemblyVersion>
     <FileVersion>0.3.0.0</FileVersion>
     <InformationalVersion>0.3.0-alpha</InformationalVersion>

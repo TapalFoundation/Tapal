@@ -8,9 +8,9 @@ output="$root/artifacts/$channel/$rid"
 publish_dir="$output/publish"
 temporary_publish_dir=""
 publish_stage_root="${TAPAL_PACKAGE_STAGING_ROOT:-${TMPDIR:-/tmp}}"
-build_output="$root/src/Tapal.App/bin/Release/net10.0/$rid"
+build_output="$root/src/Tapal.Platform.Desktop/bin/Release/net10.0/$rid"
 app_name="Tapal"
-published_executable_name="Tapal.App"
+published_executable_name="Tapal"
 executable_name="Tapal"
 bundle_id="${TAPAL_MACOS_BUNDLE_ID:-com.cyberion.tapal}"
 version="${TAPAL_VERSION:-0.3.0}"
@@ -69,7 +69,7 @@ mkdir -p "$publish_dir"
 if [[ "${TAPAL_PACKAGE_USE_BUILD_OUTPUT:-0}" == "1" ]]; then
   if [[ ! -x "$build_output/$published_executable_name" ]]; then
     echo "RID-specific build output is missing $build_output/$published_executable_name." >&2
-    echo "Run: dotnet build src/Tapal.App/Tapal.App.csproj --no-restore -c Release -r $rid --self-contained true --nologo" >&2
+    echo "Run: dotnet build src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj --no-restore -c Release -r $rid --self-contained true --nologo" >&2
     exit 2
   fi
 
@@ -78,7 +78,7 @@ if [[ "${TAPAL_PACKAGE_USE_BUILD_OUTPUT:-0}" == "1" ]]; then
 else
   temporary_publish_dir="$(mktemp -d "$publish_stage_root/tapal-publish.XXXXXX")"
   publish_args=(
-    "$root/src/Tapal.App/Tapal.App.csproj"
+    "$root/src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj"
     --configuration Release
     --runtime "$rid"
     --self-contained true
@@ -192,16 +192,16 @@ package_macos() {
     notification_runtime_state="app-owned UserNotifications bridge"
   fi
 
-  if [[ -f "$root/src/Tapal.App/Assets/tapal-mark.svg" ]]; then
-    cp "$root/src/Tapal.App/Assets/tapal-mark.svg" "$resources/tapal-mark.svg"
+  if [[ -f "$root/src/Tapal.UI/Assets/tapal-mark.svg" ]]; then
+    cp "$root/src/Tapal.UI/Assets/tapal-mark.svg" "$resources/tapal-mark.svg"
   fi
 
-  if [[ -f "$root/src/Tapal.App/Assets/tapal.icns" ]]; then
-    cp "$root/src/Tapal.App/Assets/tapal.icns" "$resources/tapal.icns"
+  if [[ -f "$root/src/Tapal.UI/Assets/tapal.icns" ]]; then
+    cp "$root/src/Tapal.UI/Assets/tapal.icns" "$resources/tapal.icns"
   fi
 
-  if [[ -f "$root/src/Tapal.App/Assets/tapal-bird.png" ]]; then
-    cp "$root/src/Tapal.App/Assets/tapal-bird.png" "$resources/tapal-bird.png"
+  if [[ -f "$root/src/Tapal.UI/Assets/tapal-bird.png" ]]; then
+    cp "$root/src/Tapal.UI/Assets/tapal-bird.png" "$resources/tapal-bird.png"
   fi
 
   cat > "$contents/Info.plist" <<PLIST

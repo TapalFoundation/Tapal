@@ -1,6 +1,6 @@
 # 0013 — Avalonia/.NET Desktop Client Supersedes Tauri Native Client
 
-**Status:** Accepted
+**Status:** Superseded by `0014-cross-platform-app-hosts.md`
 
 **Supersedes:** `apple-mail-mcp/docs/decisions/0009-tauri-for-native-client.md`
 

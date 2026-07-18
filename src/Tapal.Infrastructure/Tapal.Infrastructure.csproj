@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Tapal.Infrastructure</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
+    <ProjectReference Include="..\Tapal.Application\Tapal.Application.csproj" />
+    <ProjectReference Include="..\Tapal.Ai\Tapal.Ai.csproj" />
+    <ProjectReference Include="..\Tapal.Data\Tapal.Data.csproj" />
+    <ProjectReference Include="..\Tapal.Sync\Tapal.Sync.csproj" />
+    <ProjectReference Include="..\Tapal.Mcp\Tapal.Mcp.csproj" />
+    <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
+    <ProjectReference Include="..\Tapal.Release\Tapal.Release.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.ImapSmtp\Tapal.Providers.ImapSmtp.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.Gmail\Tapal.Providers.Gmail.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.Graph\Tapal.Providers.Graph.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.OAuth\Tapal.Providers.OAuth.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.Dav\Tapal.Providers.Dav.csproj" />
+    <ProjectReference Include="..\Tapal.Import.AppleMail\Tapal.Import.AppleMail.csproj" />
+    <ProjectReference Include="..\Tapal.Import.Thunderbird\Tapal.Import.Thunderbird.csproj" />
+  </ItemGroup>
+</Project>

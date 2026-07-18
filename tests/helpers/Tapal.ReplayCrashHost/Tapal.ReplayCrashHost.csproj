@@ -8,9 +8,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\src\Tapal.Core\Tapal.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Domain\Tapal.Domain.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Data\Tapal.Data.csproj" />
-    <ProjectReference Include="..\..\..\src\Tapal.App\Tapal.App.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.UI\Tapal.UI.csproj" />
   </ItemGroup>
 
 </Project>

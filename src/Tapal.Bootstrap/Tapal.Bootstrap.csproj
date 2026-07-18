@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Tapal.Bootstrap</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tapal.UI\Tapal.UI.csproj" />
+    <ProjectReference Include="..\Tapal.Application\Tapal.Application.csproj" />
+    <ProjectReference Include="..\Tapal.Infrastructure\Tapal.Infrastructure.csproj" />
+    <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
+    <ProjectReference Include="..\Tapal.Ai\Tapal.Ai.csproj" />
+    <ProjectReference Include="..\Tapal.Data\Tapal.Data.csproj" />
+    <ProjectReference Include="..\Tapal.Mcp\Tapal.Mcp.csproj" />
+    <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
+    <ProjectReference Include="..\Tapal.Release\Tapal.Release.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.ImapSmtp\Tapal.Providers.ImapSmtp.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.Gmail\Tapal.Providers.Gmail.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.Graph\Tapal.Providers.Graph.csproj" />
+    <ProjectReference Include="..\Tapal.Providers.OAuth\Tapal.Providers.OAuth.csproj" />
+  </ItemGroup>
+</Project>

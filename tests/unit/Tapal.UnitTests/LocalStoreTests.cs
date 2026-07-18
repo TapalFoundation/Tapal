@@ -14,6 +14,21 @@ namespace Tapal.UnitTests;
 
 public sealed class LocalStoreTests
 {
+    [Theory]
+    [InlineData("legacy-alpha@example.com", "<legacy-alpha@example.com>")]
+    [InlineData("<legacy-alpha@example.com>", "legacy-alpha@example.com")]
+    public void Legacy_import_candidates_include_wrapped_and_unwrapped_message_ids(
+        string sourceIdentity,
+        string expectedCandidate)
+    {
+        var candidates = LocalImportLegacyMessageIds.Create(
+            LocalImportMessageIdFamily.AppleMail,
+            sourceIdentity);
+
+        Assert.Contains(expectedCandidate, candidates);
+        Assert.InRange(candidates.Count, 1, LocalImportLegacyMessageIds.MaximumCandidateCount);
+    }
+
     [Fact]
     public async Task Corrupt_database_fails_closed_without_replacing_recovery_evidence()
     {

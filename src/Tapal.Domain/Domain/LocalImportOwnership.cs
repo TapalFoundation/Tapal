@@ -94,12 +94,17 @@ public static class LocalImportLegacyMessageIds
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceIdentity);
 
         var candidates = new List<string>(MaximumCandidateCount);
-        AddIdentityForms(candidates, family, sourceIdentity.Trim());
+        var normalizedIdentity = sourceIdentity.Trim();
+        AddIdentityForms(candidates, family, normalizedIdentity);
 
-        var withoutAngles = sourceIdentity.Trim().Trim('<', '>');
-        if (!string.Equals(withoutAngles, sourceIdentity.Trim(), StringComparison.Ordinal))
+        var withoutAngles = normalizedIdentity.Trim('<', '>');
+        if (!string.Equals(withoutAngles, normalizedIdentity, StringComparison.Ordinal))
         {
             AddIdentityForms(candidates, family, withoutAngles);
+        }
+        else
+        {
+            AddIdentityForms(candidates, family, $"<{withoutAngles}>");
         }
 
         return candidates

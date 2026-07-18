@@ -1,13 +1,18 @@
 <Solution>
 	  <Folder Name="/src/">
 	    <Project Path="src/Tapal.Ai/Tapal.Ai.csproj" />
-	    <Project Path="src/Tapal.App/Tapal.App.csproj" />
-    <Project Path="src/Tapal.Core/Tapal.Core.csproj" />
+    <Project Path="src/Tapal.Application/Tapal.Application.csproj" />
+    <Project Path="src/Tapal.Bootstrap/Tapal.Bootstrap.csproj" />
     <Project Path="src/Tapal.Data/Tapal.Data.csproj" />
+    <Project Path="src/Tapal.Domain/Tapal.Domain.csproj" />
     <Project Path="src/Tapal.Import.AppleMail/Tapal.Import.AppleMail.csproj" />
     <Project Path="src/Tapal.Import.Thunderbird/Tapal.Import.Thunderbird.csproj" />
+    <Project Path="src/Tapal.Infrastructure/Tapal.Infrastructure.csproj" />
     <Project Path="src/Tapal.Mcp/Tapal.Mcp.csproj" />
     <Project Path="src/Tapal.Platform/Tapal.Platform.csproj" />
+    <Project Path="src/Tapal.Platform.Android/Tapal.Platform.Android.csproj" />
+    <Project Path="src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj" />
+    <Project Path="src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj" />
     <Project Path="src/Tapal.Providers.Gmail/Tapal.Providers.Gmail.csproj" />
     <Project Path="src/Tapal.Providers.Graph/Tapal.Providers.Graph.csproj" />
     <Project Path="src/Tapal.Providers.ImapSmtp/Tapal.Providers.ImapSmtp.csproj" />
@@ -15,9 +20,13 @@
     <Project Path="src/Tapal.Providers.Dav/Tapal.Providers.Dav.csproj" />
     <Project Path="src/Tapal.Release/Tapal.Release.csproj" />
     <Project Path="src/Tapal.Sync/Tapal.Sync.csproj" />
+    <Project Path="src/Tapal.UI/Tapal.UI.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/helpers/Tapal.ReplayCrashHost/Tapal.ReplayCrashHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/architecture/">
+    <Project Path="tests/architecture/Tapal.ArchitectureTests/Tapal.ArchitectureTests.csproj" />
   </Folder>
   <Folder Name="/tests/contract/">
     <Project Path="tests/contract/Tapal.ContractTests/Tapal.ContractTests.csproj" />
