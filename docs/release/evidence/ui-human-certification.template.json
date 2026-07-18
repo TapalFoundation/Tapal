@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "kind": "template",
+  "reviewedAt": null,
+  "reviewer": null,
+  "packageSha256": null,
+  "result": "not-run",
+  "profiles": [],
+  "screenshots": [],
+  "humanTasks": {
+    "explain-tapal-and-choose-first-action": "not-run",
+    "start-account-setup-without-technical-knowledge": "not-run",
+    "identify-what-needs-attention": "not-run",
+    "read-and-safely-act-on-message": "not-run",
+    "compose-with-correct-identity-and-attachment": "not-run",
+    "recover-draft-or-send-failure": "not-run",
+    "find-old-message-or-attachment": "not-run",
+    "stop-future-clutter-without-deleting-current-mail": "not-run",
+    "complete-safe-cleanup-decision": "not-run",
+    "handle-offline-reconnect-provider-limit": "not-run",
+    "change-and-reset-preference": "not-run",
+    "explain-what-leaves-the-mac": "not-run",
+    "complete-core-path-without-pointer": "not-run"
+  },
+  "findings": { "p0": null, "p1": null }
+}

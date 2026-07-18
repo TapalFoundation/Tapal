@@ -25,10 +25,10 @@ while IFS= read -r file; do
   fi
 done < <(
   find . \
-    \( -path "./apple-mail-mcp" \
-       -o -name "sent_email_categorization.json" \
+    \( -name "sent_email_categorization.json" \
        -o -name "delete_empty_ids.json" \
        -o -name "delete_newsletter_ids.json" \
+       -o -path "./contracts/tapal-server.openapi.json" \
        -o -path "./artifacts/*" \
        -o -path "*/bin/*" \
        -o -path "*/obj/*" \) -prune \

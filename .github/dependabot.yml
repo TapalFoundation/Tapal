@@ -14,12 +14,3 @@ updates:
       dotnet-dependencies:
         patterns:
           - "*"
-
-  - package-ecosystem: npm
-    directory: /apple-mail-mcp
-    schedule:
-      interval: weekly
-    groups:
-      legacy-node-dependencies:
-        patterns:
-          - "*"

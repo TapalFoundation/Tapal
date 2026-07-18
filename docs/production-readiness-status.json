@@ -1,11 +1,50 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "product": "Tapal",
-  "productionTarget": "desktop-v1",
+  "productionTarget": "cross-platform-v1",
   "providerStrategy": "certified-core-plus-generic-imap-smtp",
   "aiPosture": "local-only",
-  "plan": "docs/tapal-production-execution-plan.md",
+  "authority": "workspace-private-production-plan",
+  "publicSummary": "docs/release/public-readiness-status.md",
   "status": "in-progress",
+  "platforms": [
+    {
+      "id": "macos",
+      "host": "Tapal.Platform.Desktop",
+      "sourceStatus": "in-progress",
+      "certificationStatus": "blocked"
+    },
+    {
+      "id": "windows",
+      "host": "Tapal.Platform.Desktop",
+      "sourceStatus": "in-progress",
+      "certificationStatus": "blocked"
+    },
+    {
+      "id": "linux",
+      "host": "Tapal.Platform.Desktop",
+      "sourceStatus": "in-progress",
+      "certificationStatus": "blocked"
+    },
+    {
+      "id": "android",
+      "host": "Tapal.Platform.Android",
+      "sourceStatus": "in-progress",
+      "certificationStatus": "blocked"
+    },
+    {
+      "id": "ios",
+      "host": "Tapal.Platform.iOS",
+      "sourceStatus": "in-progress",
+      "certificationStatus": "blocked"
+    },
+    {
+      "id": "ipados",
+      "host": "Tapal.Platform.iOS",
+      "sourceStatus": "in-progress",
+      "certificationStatus": "blocked"
+    }
+  ],
   "trains": [
     {
       "id": 0,
@@ -97,11 +136,11 @@
     },
     {
       "id": 11,
-      "name": "Distribution and Release Candidate",
+      "name": "Distribution and Release Candidates",
       "status": "blocked",
       "owner": "Release Engineering Lead",
       "verificationCommand": "TAPAL_VERIFY_SIGNING=1 bash scripts/verify-macos-dmg.sh artifacts/beta/osx-arm64/Tapal-beta-osx-arm64.dmg",
-      "releaseGate": "Developer ID signed, notarized, stapled, Gatekeeper-accepted clean-Mac package passes install, launch, update, rollback, uninstall, and final claim audit."
+      "releaseGate": "Every platform has trusted signing or store identity, clean-device install and launch evidence, update and rollback validation, uninstall/data-retention validation, and an approved final claim audit."
     }
   ]
 }

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "kind": "template",
+  "reviewedAt": null,
+  "packageSha256": null,
+  "result": "not-run",
+  "scenarios": {
+    "production-scale": "not-run",
+    "eight-hour-soak": "not-run",
+    "sleep-wake": "not-run",
+    "network-interruption": "not-run",
+    "disk-full": "not-run",
+    "corrupt-database-or-wal": "not-run",
+    "secure-store-fail-closed": "not-run",
+    "diagnostic-redaction": "not-run",
+    "hostile-html-and-attachment": "not-run"
+  },
+  "measurements": {
+    "idleCpuPercent": null,
+    "rssMiB": null,
+    "physicalFootprintMiB": null,
+    "peakPhysicalFootprintMiB": null
+  },
+  "findings": { "p0": null, "p1": null }
+}

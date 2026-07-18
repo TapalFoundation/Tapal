@@ -32,6 +32,7 @@ Commands run:
 - [ ] Ran relevant `dotnet test` command(s).
 - [ ] Ran `bash scripts/release-readiness.sh` or explained why it was not run.
 - [ ] For public-source changes, ran `bash scripts/export-public-tree.sh /tmp/tapal-public-source` and `bash scripts/check-public-tree.sh /tmp/tapal-public-source`.
+- [ ] Every commit includes a Developer Certificate of Origin sign-off (`git commit -s`).
 
 ## Notes For Reviewers
 

@@ -37,9 +37,9 @@ decision safely across every matching message it can reach.
 Tapal already has useful foundations, but they are not yet a production
 Cleaning Assistant:
 
-- `src/Tapal.Core/Intelligence/MailCategorization.cs` has deterministic
+- `src/Tapal.Domain/Intelligence/MailCategorization.cs` has deterministic
   categorization, triage, and bulk cleanup previews.
-- `src/Tapal.App/Services/CleaningAssistantService.cs` now scans local message
+- `src/Tapal.UI/Services/CleaningAssistantService.cs` now scans local message
   summaries beyond the visible UI page, parses raw MIME list/unsubscribe headers
   when available, builds explainable sender/category/list/old-unread/attachment/
   protected groups, and returns read-only recommended-action previews.

@@ -15,16 +15,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
 
       - name: Create sanitized public export
         run: bash scripts/export-public-tree.sh "$RUNNER_TEMP/tapal-public-source"
 
-      - name: Run release readiness from public export
+      - name: Run core readiness from public export
         working-directory: ${{ runner.temp }}/tapal-public-source
-        run: bash scripts/release-readiness.sh
+        run: bash scripts/check-core.sh

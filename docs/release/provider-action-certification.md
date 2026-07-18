@@ -2,7 +2,7 @@
 
 Updated: 2026-07-13
 
-Authority: `docs/tapal-production-execution-plan.md`
+Public authority: `docs/release/public-readiness-status.md`; detailed evidence remains in the private workspace production plan.
 
 The machine-readable source is
 `docs/release/provider-action-certification.json`. This report deliberately

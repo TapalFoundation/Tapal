@@ -331,7 +331,7 @@ still change quickly. Dates use `YYYY-MM-DD`.
   tying the logo-derived forest/cream/coral/blush/rust/umber palette,
   light/dark/high-contrast tokens, text/state/spacing/radius/density/type
   tokens, component states, icon rules, motion rules, and screenshot QA gates
-  to `src/Tapal.App/Styles/TapalTheme.axaml`.
+  to `src/Tapal.UI/Styles/TapalTheme.axaml`.
 - Tightened the Apple Mail/Tapal revamp plan's visual design-system contract
   with source-backed executive polish rules for exact brand-token semantics,
   typography and density, surface/elevation boundaries, icon grammar, motion,

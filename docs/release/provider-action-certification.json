@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "updated": "2026-07-11",
-  "authority": "docs/tapal-production-execution-plan.md",
+  "authority": "docs/release/public-readiness-status.md",
   "allowedClassifications": [
     "Certified Native",
     "Certified Standards",
@@ -265,7 +265,7 @@
         "cleanup-unsubscribe": "Unsupported",
         "contacts-calendar": "Unsupported"
       },
-      "contractEvidence": ["src/Tapal.Core/Contracts/ProviderCapabilityMatrix.cs"],
+      "contractEvidence": ["src/Tapal.Domain/Contracts/ProviderCapabilityMatrix.cs"],
       "liveCertification": { "status": "missing", "evidence": [] },
       "limitation": "Hidden from normal account setup; POP is import/read-only work, not a daily synchronized account."
     }

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-theme="$root/src/Tapal.App/Styles/TapalTheme.axaml"
-main_window="$root/src/Tapal.App/Views/MainWindow.axaml"
+theme="$root/src/Tapal.UI/Styles/TapalTheme.axaml"
+main_window="$root/src/Tapal.UI/Views/MainWindow.axaml"
 
 python3 - "$theme" "$main_window" <<'PY'
 import math

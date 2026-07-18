@@ -13,7 +13,10 @@ body:
     attributes:
       label: Area
       options:
-        - Desktop app / Avalonia UI
+        - Shared Avalonia UI
+        - macOS / Windows / Linux host
+        - Android host
+        - iPhone / iPadOS host
         - Account setup / onboarding
         - IMAP / SMTP / POP provider
         - Gmail provider
@@ -23,7 +26,6 @@ body:
         - MCP tools / policy / audit
         - AI suggestions
         - Packaging / release / CI
-        - Legacy apple-mail-mcp reference
         - Other
     validations:
       required: true
@@ -38,7 +40,7 @@ body:
     id: os
     attributes:
       label: Operating system
-      placeholder: "macOS 15 arm64, Windows 11 x64, Ubuntu 24.04 x64"
+      placeholder: "macOS 15 arm64, Windows 11 x64, Android 16, iOS 19, iPadOS 19"
     validations:
       required: true
   - type: textarea

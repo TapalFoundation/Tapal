@@ -1,0 +1,33 @@
+name: Accessibility issue
+description: Report a keyboard, screen-reader, contrast, motion, scaling, or input barrier.
+title: "[Accessibility]: "
+labels:
+  - accessibility
+body:
+  - type: markdown
+    attributes:
+      value: Do not include real mail, addresses, credentials, or private diagnostics.
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and version
+    validations:
+      required: true
+  - type: input
+    id: assistive_technology
+    attributes:
+      label: Assistive technology or input method
+      description: For example VoiceOver, Narrator, TalkBack, keyboard-only, switch control, or 200% text scaling.
+  - type: textarea
+    id: barrier
+    attributes:
+      label: Barrier
+      description: Describe the task, expected behavior, and what prevented completion.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Sanitized reproduction steps
+    validations:
+      required: true

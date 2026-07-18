@@ -1,0 +1,43 @@
+name: Apple CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-simulator-release:
+    name: iPhone and iPad simulator Release
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Set up pinned .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+      - name: Restore iOS workload
+        run: dotnet workload restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj
+      - name: Restore iOS simulator host
+        run: dotnet restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --runtime iossimulator-arm64
+      - name: Build iOS simulator Release
+        run: dotnet build src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --framework net10.0-ios --configuration Release --runtime iossimulator-arm64 --no-restore -m:1 /nodeReuse:false
+      - name: Verify iPhone and iPad device families
+        run: |
+          plist="src/Tapal.Platform.iOS/Info.plist"
+          grep -q '<integer>1</integer>' "$plist"
+          grep -q '<integer>2</integer>' "$plist"

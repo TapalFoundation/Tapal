@@ -1,0 +1,7 @@
+* @CyberionHelix
+
+/SECURITY.md @CyberionHelix
+/src/Tapal.Mcp/ @CyberionHelix
+/src/Tapal.Platform*/ @CyberionHelix
+/src/Tapal.Providers.*/ @CyberionHelix
+/src/Tapal.Data/ @CyberionHelix

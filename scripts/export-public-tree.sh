@@ -41,8 +41,6 @@ tar \
   --exclude="./delete_newsletter_ids.json" \
   --exclude="./artifacts" \
   --exclude="./TestResults" \
-  --exclude="./apple-mail-mcp/node_modules" \
-  --exclude="./apple-mail-mcp/coverage" \
   --exclude="*/bin" \
   --exclude="*/obj" \
   --exclude="*/dist" \

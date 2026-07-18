@@ -75,8 +75,6 @@ done < <(
     \( -path "./.git" \
        -o -path "./artifacts" \
        -o -path "./TestResults" \
-       -o -path "./apple-mail-mcp/node_modules" \
-       -o -path "./apple-mail-mcp/coverage" \
        -o -path "*/bin" \
        -o -path "*/obj" \
        -o -path "*/dist" \) -prune \

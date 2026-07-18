@@ -2,7 +2,7 @@
 
 Updated: 2026-07-17
 
-Authority: `docs/tapal-production-execution-plan.md`
+Public authority: `docs/release/public-readiness-status.md`; detailed evidence remains in the private workspace production plan.
 
 ## Current Direction
 

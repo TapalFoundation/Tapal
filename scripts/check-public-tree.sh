@@ -18,6 +18,33 @@ cd "$root"
 
 failed=0
 
+required_paths=(
+  LICENSE
+  LICENSES/Apache-2.0.txt
+  REUSE.toml
+  README.md
+  CONTRIBUTING.md
+  CODE_OF_CONDUCT.md
+  SECURITY.md
+  SUPPORT.md
+  GOVERNANCE.md
+  MAINTAINERS.md
+  NOTICE
+  DCO
+  .github/CODEOWNERS
+  .github/workflows/ci.yml
+  .github/workflows/security-analysis.yml
+  .github/workflows/open-source-compliance.yml
+  .github/workflows/supply-chain-release.yml
+)
+
+missing_required_paths=()
+for path in "${required_paths[@]}"; do
+  if [ ! -e "$path" ]; then
+    missing_required_paths+=("$path")
+  fi
+done
+
 print_matches() {
   local title="$1"
   shift
@@ -58,16 +85,14 @@ done
 generated_roots=()
 for path in \
   "artifacts" \
-  "TestResults" \
-  "apple-mail-mcp/node_modules" \
-  "apple-mail-mcp/coverage"; do
+  "TestResults"; do
   if [ -e "$path" ]; then
     generated_roots+=("$path")
   fi
 done
 
 search_roots=()
-for path in src tests apple-mail-mcp/packages apple-mail-mcp/tests; do
+for path in src tests; do
   if [ -e "$path" ]; then
     search_roots+=("$path")
   fi
@@ -101,8 +126,7 @@ while IFS= read -r path; do
   mail_artifacts+=("$path")
 done < <(
   find . \
-    \( -path "./apple-mail-mcp/node_modules" \
-       -o -path "./artifacts" \
+    \( -path "./artifacts" \
        -o -path "*/bin" \
        -o -path "*/obj" \) -prune \
     -o -type f \
@@ -111,6 +135,7 @@ done < <(
 )
 
 set +u
+print_matches "Required open-source governance or supply-chain files are missing" "${missing_required_paths[@]}"
 print_matches "Local/private config or mail cleanup files must not ship" "${local_files[@]}"
 print_matches "Generated dependency/output roots must not ship" "${generated_roots[@]}"
 print_matches "Generated build directories must not ship" "${build_dirs[@]}"

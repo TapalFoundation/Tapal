@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-17
 **Status:** Implemented and locally verified in the exact macOS alpha app bundle
-**Package:** `/Users/jp/Organization/Tapal/Repositories/artifacts/alpha/osx-arm64/Tapal.app`
+**Package:** private macOS alpha evidence artifact
 
 ## Shell Contract
 
@@ -97,13 +97,9 @@ Passing evidence for the exact package includes:
 - A 30-capture minimum-window card-surface gallery spanning Light, neutral
   Dark, and High Contrast.
 
-Evidence images are stored under:
-
-`/Users/jp/Organization/Tapal/Repositories/artifacts/verification/shell-layout-2026-07-17/`
-
-Current card-surface evidence is stored under:
-
-`/Users/jp/Organization/Tapal/Repositories/artifacts/verification/card-surface-2026-07-17/`
+Evidence images and exact package identities are retained in the private
+workspace release-evidence archive; personal or mail-derived captures are not
+published in the App repository.
 
 ## Human QA Findings And Corrections
 
@@ -116,4 +112,4 @@ Computer Use could activate and verify all top-bar region controls. Its coordina
 
 ## Release Boundary
 
-This shell tranche is implemented; it does not make the whole Tapal product production-ready. The package is an ad-hoc signed local alpha. Developer ID signing, notarization, clean-machine Gatekeeper testing, live-provider certification, full VoiceOver certification, and the remaining product roadmap gates stay open in `docs/tapal-production-execution-plan.md`.
+This shell tranche is implemented; it does not make the whole Tapal product production-ready. The package is an ad-hoc signed local alpha. Trusted signing, notarization/store review, clean-device testing, live-provider certification, full assistive-technology certification, mobile native-service parity, and the remaining gates stay open in `docs/release/public-readiness-status.md` and the private workspace production plan.

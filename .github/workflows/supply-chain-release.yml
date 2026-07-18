@@ -1,0 +1,62 @@
+name: Supply Chain Release Evidence
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  linux-reference-artifact:
+    name: SBOM, checksums, and provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Set up pinned .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+      - name: Publish reference application
+        run: >-
+          dotnet publish src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
+          --configuration Release
+          --runtime linux-x64
+          --self-contained true
+          --output artifacts/publish/linux-x64
+          -m:1
+          /nodeReuse:false
+      - name: Prepare release evidence directory
+        run: mkdir -p artifacts/release
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          path: artifacts/publish/linux-x64
+          format: spdx-json
+          output-file: artifacts/release/tapal-linux-x64.spdx.json
+          upload-artifact: false
+      - name: Package and checksum release evidence
+        run: |
+          tar -czf artifacts/release/Tapal-linux-x64.tar.gz -C artifacts/publish/linux-x64 .
+          cd artifacts/release
+          sha256sum Tapal-linux-x64.tar.gz tapal-linux-x64.spdx.json > SHA256SUMS
+      - name: Attest package, SBOM, and checksums
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: |
+            artifacts/release/Tapal-linux-x64.tar.gz
+            artifacts/release/tapal-linux-x64.spdx.json
+            artifacts/release/SHA256SUMS
+      - name: Upload release evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tapal-linux-x64-supply-chain
+          path: artifacts/release/
+          if-no-files-found: error
+          retention-days: 30

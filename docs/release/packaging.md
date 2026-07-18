@@ -32,7 +32,7 @@ The output lands in `artifacts/<channel>/<rid>/` and includes:
 
 Inside the macOS bundle the user-facing executable is
 `Tapal.app/Contents/MacOS/Tapal`. The .NET assembly remains
-`Tapal.App.dll`; packaging renames the host executable so LaunchServices,
+`Tapal.dll`; the desktop host is published with the product executable name so LaunchServices,
 crash reports, and the Dock show `Tapal` instead of `Tapal.App` or the
 framework default name.
 
@@ -43,7 +43,7 @@ For a smoke-test DMG from an already-built Release output, use the explicit
 development fallback:
 
 ```bash
-dotnet build src/Tapal.App/Tapal.App.csproj --no-restore -c Release -r osx-arm64 --self-contained true --nologo
+dotnet build src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj --no-restore -c Release -r osx-arm64 --self-contained true --nologo
 TAPAL_PACKAGE_USE_BUILD_OUTPUT=1 bash scripts/package-tapal.sh alpha osx-arm64
 ```
 

@@ -1,11 +1,8 @@
 # Contributing to Tapal
 
-Thanks for your interest in Tapal. Tapal is a local-first desktop mail client
-with an embedded local MCP control plane for user-approved agent workflows.
-
-This document covers the current root .NET/Avalonia product. The legacy
-TypeScript Apple Mail MCP implementation remains in `apple-mail-mcp/` as a
-reference project with its own older contribution notes.
+Thanks for your interest in Tapal. Tapal is a local-first, cross-platform
+communication application whose first product mode is mail. It includes a
+scoped local MCP control plane for user-approved agent workflows.
 
 ## Code of Conduct
 
@@ -17,48 +14,54 @@ By participating, you agree to follow the project
 ```text
 Tapal.slnx
 src/
-  Tapal.App                 Avalonia desktop shell and view models
-  Tapal.Core                Domain models, provider contracts, policy
+  Tapal.Domain              Domain models, provider contracts, policy
+  Tapal.Application         Use-case boundary
+  Tapal.Infrastructure      Runtime implementation aggregate
+  Tapal.UI                  Shared Avalonia shell and view models
+  Tapal.Bootstrap           Composition root
+  Tapal.Platform.Desktop    macOS, Windows, and Linux host
+  Tapal.Platform.Android    Android host
+  Tapal.Platform.iOS        iPhone and iPadOS host
   Tapal.Data                SQLite/FTS local store and migrations
   Tapal.Mcp                 MCP server, loopback endpoint, tools, policy
   Tapal.Platform            OS integration contracts
   Tapal.Providers.*         IMAP/SMTP/POP, DAV, Gmail, Graph foundations
   Tapal.Import.*            Parked migration/import experiments
 tests/
+  architecture/
   unit/
   integration/
   contract/
   ui/
 docs/
-apple-mail-mcp/             Legacy TypeScript reference implementation
 ```
 
 ## Prerequisites
 
 - .NET SDK matching `global.json`
-- macOS, Windows, or Linux for normal development
+- macOS, Windows, or Linux for normal desktop development
+- Android and iOS .NET workloads for the corresponding platform hosts
 - macOS for packaged app verification of the current `.app`/DMG artifacts
-- Node.js 22.14+ or 24.10+ only when working inside `apple-mail-mcp/`
 
 ## First-Time Setup
 
 ```bash
-dotnet restore Tapal.slnx
-dotnet build Tapal.slnx
-dotnet test Tapal.slnx
+dotnet restore Tapal.slnx --disable-parallel
+dotnet build Tapal.slnx --configuration Release --no-restore -m:1
+dotnet test Tapal.slnx --configuration Release --no-build -m:1
 bash scripts/check-format.sh
 ```
 
 To run the desktop app locally:
 
 ```bash
-dotnet run --project src/Tapal.App/Tapal.App.csproj
+dotnet run --project src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
 ```
 
 For an isolated local run:
 
 ```bash
-TAPAL_HOME=/tmp/tapal-dev dotnet run --project src/Tapal.App/Tapal.App.csproj
+TAPAL_HOME=/tmp/tapal-dev dotnet run --project src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
 ```
 
 ## Development Loop
@@ -93,15 +96,6 @@ private keys, and literal credential assignments. Exporting first lets local
 development files stay in your working tree while the public source tree remains
 clean.
 
-If you touch the legacy TypeScript reference project:
-
-```bash
-cd apple-mail-mcp
-npm run typecheck
-npm test
-npm audit --omit=dev
-```
-
 ## Pull Request Expectations
 
 1. Open an issue first for large features, provider integrations, storage
@@ -116,6 +110,8 @@ npm audit --omit=dev
 5. Run the relevant local gates and include the commands in the pull request.
 6. Do not commit personal mail exports, local assistant configs, generated
    package artifacts, `bin/`, or `obj/` outputs.
+7. Sign off commits with `git commit -s` to certify the Developer Certificate
+   of Origin for your contribution.
 
 GitHub issue forms are available for bugs, feature requests, and provider
 integrations. The pull request template asks for privacy/safety review notes and

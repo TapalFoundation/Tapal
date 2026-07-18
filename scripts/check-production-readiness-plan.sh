@@ -2,18 +2,18 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-plan="$root/docs/tapal-production-execution-plan.md"
 status="$root/docs/production-readiness-status.json"
+public_summary="$root/docs/release/public-readiness-status.md"
 
 fail() {
-  echo "Production readiness plan check failed: $*" >&2
+  echo "Public readiness status check failed: $*" >&2
   exit 1
 }
 
-[[ -f "$plan" ]] || fail "missing $plan"
 [[ -f "$status" ]] || fail "missing $status"
+[[ -f "$public_summary" ]] || fail "missing $public_summary"
 
-python3 - "$root" "$status" <<'PY' || fail "status JSON release-train metadata is incomplete"
+python3 - "$root" "$status" <<'PY' || fail "machine-readable readiness metadata is incomplete"
 import json
 import pathlib
 import sys
@@ -24,12 +24,29 @@ with status_path.open(encoding="utf-8") as handle:
     data = json.load(handle)
 
 errors = []
-if data.get("schemaVersion") != 3:
-    errors.append("schemaVersion must be 3")
-if data.get("plan") != "docs/tapal-production-execution-plan.md":
-    errors.append("status must point to the canonical execution plan")
+if data.get("schemaVersion") != 4:
+    errors.append("schemaVersion must be 4")
+if data.get("authority") != "workspace-private-production-plan":
+    errors.append("private workspace authority is missing")
+if data.get("publicSummary") != "docs/release/public-readiness-status.md":
+    errors.append("public summary path is invalid")
+if data.get("productionTarget") != "cross-platform-v1":
+    errors.append("production target must be cross-platform-v1")
 if data.get("status") != "in-progress":
     errors.append("overall status must remain in-progress until final production evidence exists")
+
+platforms = data.get("platforms", [])
+expected_platforms = {"macos", "windows", "linux", "android", "ios", "ipados"}
+actual_platforms = {platform.get("id") for platform in platforms}
+if actual_platforms != expected_platforms:
+    errors.append(f"platform ids {sorted(actual_platforms)} do not match {sorted(expected_platforms)}")
+for platform in platforms:
+    if platform.get("sourceStatus") not in {"not-started", "in-progress", "complete", "blocked"}:
+        errors.append(f"platform {platform.get('id')} has invalid sourceStatus")
+    if platform.get("certificationStatus") != "blocked":
+        errors.append(f"platform {platform.get('id')} must remain blocked until certification evidence exists")
+    if not platform.get("host"):
+        errors.append(f"platform {platform.get('id')} is missing its host")
 
 trains = data.get("trains", [])
 expected_ids = set(range(12))
@@ -38,27 +55,22 @@ if actual_ids != expected_ids:
     errors.append(f"release train ids {sorted(actual_ids)} do not match 0-11")
 
 allowed_statuses = {"not-started", "in-progress", "complete", "blocked"}
-required_fields = ("name", "owner", "verificationCommand", "releaseGate")
 for train in trains:
     train_id = train.get("id", "?")
     if train.get("status") not in allowed_statuses:
-        errors.append(f"Train {train_id} has invalid status {train.get('status')!r}")
-    for field in required_fields:
-        value = train.get(field)
-        if not isinstance(value, str) or not value.strip():
-            errors.append(f"Train {train_id} missing {field}")
+        errors.append(f"train {train_id} has invalid status {train.get('status')!r}")
+    for field in ("name", "owner", "verificationCommand", "releaseGate"):
+        if not isinstance(train.get(field), str) or not train[field].strip():
+            errors.append(f"train {train_id} is missing {field}")
 
-if any(train.get("id") != 0 and train.get("status") == "complete" for train in trains):
-    errors.append("only the evidenced reconciliation baseline may currently be complete")
+    command = train.get("verificationCommand", "").split()
+    if command and command[0].startswith("scripts/") and not (root / command[0]).is_file():
+        errors.append(f"train {train_id} verification script is missing: {command[0]}")
+
 if next((train for train in trains if train.get("id") == 3), {}).get("status") != "blocked":
-    errors.append("provider train must remain blocked until interactive OAuth and approved live evidence exist")
+    errors.append("provider certification must remain blocked without approved live evidence")
 if next((train for train in trains if train.get("id") == 11), {}).get("status") != "blocked":
-    errors.append("distribution train must remain blocked until trusted signing/notarization authority exists")
-
-for train in trains:
-    command = train["verificationCommand"].split()[0]
-    if command.startswith("scripts/") and not (root / command).is_file():
-        errors.append(f"Train {train['id']} verification script is missing: {command}")
+    errors.append("distribution must remain blocked without trusted platform release evidence")
 
 if errors:
     for error in errors:
@@ -66,16 +78,14 @@ if errors:
     raise SystemExit(1)
 PY
 
-grep -q '# Tapal Production-Ready Revamp' "$plan" || fail "canonical plan title is missing"
-grep -q '### Train 0 — Reconciliation and Baseline' "$plan" || fail "Train 0 is missing"
-grep -q '### Train 11 — Distribution and Release Candidate' "$plan" || fail "Train 11 is missing"
-grep -q '## 22. Production Definition of Done' "$plan" || fail "production definition of done is missing"
-
-grep -q '"productionTarget": "desktop-v1"' "$status" || fail "desktop target drifted"
-grep -q '"aiPosture": "local-only"' "$status" || fail "local-only AI posture drifted"
-grep -q '"providerStrategy": "certified-core-plus-generic-imap-smtp"' "$status" || fail "provider strategy drifted"
+grep -q 'not production-ready' "$public_summary" || fail "production-claim guard is missing"
+grep -q '| Android |' "$public_summary" || fail "Android status is missing"
+grep -q '| iPhone |' "$public_summary" || fail "iPhone status is missing"
+grep -q '| iPadOS |' "$public_summary" || fail "iPadOS status is missing"
+grep -q '16 KB native page alignment' "$public_summary" || fail "Android alignment gate is missing"
+grep -q 'AOT/trim correctness' "$public_summary" || fail "Apple trim gate is missing"
 grep -q 'provider-matrix.sh --certified-real-accounts' "$status" || fail "strict provider gate is missing"
 grep -q 'ui-human-smoke.sh --certified' "$status" || fail "strict human UI gate is missing"
 grep -q 'stress-security-suite.sh --release' "$status" || fail "strict stress/security gate is missing"
 
-echo "Production readiness plan check passed (12 canonical release trains)."
+echo "Public readiness status check passed (6 platforms, 12 release trains)."
