@@ -1,0 +1,6 @@
+# Historical false positives from the initial public baseline. Keep these scoped
+# to exact fingerprints so new generic-api-key findings remain release blockers.
+cf7f261a1374516955e810b6cd6dc011d6cef899:src/Tapal.App/Views/MainWindow.axaml:generic-api-key:87
+cf7f261a1374516955e810b6cd6dc011d6cef899:src/Tapal.App/Views/MainWindow.axaml:generic-api-key:831
+cf7f261a1374516955e810b6cd6dc011d6cef899:src/Tapal.App/Views/MainWindow.axaml:generic-api-key:844
+cf7f261a1374516955e810b6cd6dc011d6cef899:tests/ui/Tapal.UiTests/MainWindowViewModelTests.cs:generic-api-key:6887

@@ -5411,6 +5411,15 @@ public sealed class MainWindowViewModelTests
         Assert.Contains(viewModel.ComposerIdentities, identity =>
             identity.AccountId == SampleMailboxSeeder.AccountId &&
             !identity.CanSend);
+        Assert.All(
+            viewModel.Folders.Where(folder =>
+                folder.IsUnifiedAggregate &&
+                folder.Kind is WellKnownFolder.Sent or
+                    WellKnownFolder.Drafts or
+                    WellKnownFolder.Archive or
+                    WellKnownFolder.Junk or
+                    WellKnownFolder.Trash),
+            folder => Assert.Equal(0, folder.Total));
 
         var sampleMessage = await store.ReadMessageAsync("sample-001", CancellationToken.None);
         Assert.NotNull(sampleMessage);
@@ -8037,7 +8046,8 @@ public sealed class MainWindowViewModelTests
             viewModel.SelectedMailboxTitle == "Sent" &&
             viewModel.Folders.First(folder => folder.Kind == WellKnownFolder.Sent).IsSelected &&
             viewModel.Messages.Count == 0 &&
-            viewModel.IsMailboxEmptyState);
+            viewModel.IsMailboxEmptyState &&
+            viewModel.MailLoading.IsReady);
         Assert.Contains("Sent", viewModel.MailboxScopeDetail, StringComparison.Ordinal);
         Assert.Equal("0 visible messages; 0 unread", viewModel.MailboxScopeStatus);
         Assert.False(viewModel.HasActiveSearch);
@@ -8098,6 +8108,36 @@ public sealed class MainWindowViewModelTests
         Assert.False(viewModel.TryRunNativeAccessibilityAction("mail-search-clear"));
 
         viewModel.ToggleMessageListCommand.Execute(null);
+    }
+
+    [Fact]
+    public async Task Empty_mailbox_filter_reaches_ready_when_selection_binding_clears_selection()
+    {
+        using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
+        var viewModel = fixture.ViewModel;
+        await viewModel.SkipOnboardingCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => viewModel.Messages.Count == 3 && viewModel.MailLoading.IsReady);
+
+        viewModel.Messages.CollectionChanged += (_, args) =>
+        {
+            if (args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+            {
+                viewModel.SelectedMessage = null;
+            }
+        };
+
+        viewModel.SelectFolderFilterCommand.Execute(
+            viewModel.Folders.First(folder =>
+                folder.IsUnifiedAggregate && folder.Kind == WellKnownFolder.Sent));
+
+        await WaitUntilAsync(() =>
+            viewModel.SelectedMailboxTitle == "Sent" &&
+            viewModel.Messages.Count == 0 &&
+            viewModel.IsMailboxEmptyState &&
+            viewModel.MailLoading.IsReady);
+
+        Assert.Equal("0 search results", viewModel.StatusText);
+        Assert.Equal("0 visible messages; 0 unread", viewModel.MailboxScopeStatus);
     }
 
     [Fact]
