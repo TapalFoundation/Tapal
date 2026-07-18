@@ -346,20 +346,18 @@ public sealed class BackgroundSyncRuntime : IBackgroundSyncRuntime, IDisposable
         var delayTask = Task.Delay(delay, timeProvider, waitCancellation.Token);
         var completed = await Task.WhenAny(signalTask, delayTask);
         waitCancellation.Cancel();
-        if (ReferenceEquals(completed, signalTask))
-        {
-            return await signalTask;
-        }
-
         try
         {
-            await signalTask;
+            // When the timer and channel complete together, WhenAny may report
+            // the timer even though the channel already consumed a signal.
+            return await signalTask;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (
+            ReferenceEquals(completed, delayTask) &&
+            !cancellationToken.IsCancellationRequested)
         {
+            return BackgroundSyncSignal.Schedule;
         }
-
-        return BackgroundSyncSignal.Schedule;
     }
 
     private void OnNetworkAvailabilityChanged(
