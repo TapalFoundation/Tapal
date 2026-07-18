@@ -1,0 +1,77 @@
+diff --git a/native/Avalonia.Native/src/OSX/AvnWindow.mm b/native/Avalonia.Native/src/OSX/AvnWindow.mm
+--- a/native/Avalonia.Native/src/OSX/AvnWindow.mm
++++ b/native/Avalonia.Native/src/OSX/AvnWindow.mm
+@@ -167,6 +167,73 @@
+     return self;
+ }
+ 
++- (BOOL)isAccessibilityElement
++{
++    return YES;
++}
++
++- (NSAccessibilityRole)accessibilityRole
++{
++    return NSAccessibilityWindowRole;
++}
++
++- (NSString *)accessibilityTitle
++{
++    return [self title];
++}
++
++- (id)accessibilityWindow
++{
++    return self;
++}
++
++- (id)accessibilityTopLevelUIElement
++{
++    return self;
++}
++
++- (NSArray<NSAccessibilityAttributeName> *)accessibilityAttributeNames
++{
++    NSMutableArray<NSAccessibilityAttributeName> *names = [[super accessibilityAttributeNames] mutableCopy] ?: [NSMutableArray array];
++    NSArray<NSAccessibilityAttributeName> *requiredNames = @[
++        NSAccessibilityRoleAttribute,
++        NSAccessibilityTitleAttribute,
++        NSAccessibilityWindowAttribute,
++        NSAccessibilityTopLevelUIElementAttribute
++    ];
++
++    for (NSAccessibilityAttributeName name in requiredNames)
++    {
++        if (![names containsObject:name])
++        {
++            [names addObject:name];
++        }
++    }
++
++    return names;
++}
++
++- (id)accessibilityAttributeValue:(NSAccessibilityAttributeName)attribute
++{
++    if ([attribute isEqualToString:NSAccessibilityRoleAttribute])
++    {
++        return NSAccessibilityWindowRole;
++    }
++
++    if ([attribute isEqualToString:NSAccessibilityTitleAttribute])
++    {
++        return [self accessibilityTitle];
++    }
++
++    if ([attribute isEqualToString:NSAccessibilityWindowAttribute] ||
++        [attribute isEqualToString:NSAccessibilityTopLevelUIElementAttribute])
++    {
++        return self;
++    }
++
++    return [super accessibilityAttributeValue:attribute];
++}
++
+ - (BOOL)windowShouldClose:(NSWindow *_Nonnull)sender
+ {
+     auto window = _parent.tryGet().dynamicCast<WindowImpl>();

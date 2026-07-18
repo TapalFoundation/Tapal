@@ -1,0 +1,30 @@
+name: Public Export CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  public-export:
+    name: Public export release gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Create sanitized public export
+        run: bash scripts/export-public-tree.sh "$RUNNER_TEMP/tapal-public-source"
+
+      - name: Run release readiness from public export
+        working-directory: ${{ runner.temp }}/tapal-public-source
+        run: bash scripts/release-readiness.sh

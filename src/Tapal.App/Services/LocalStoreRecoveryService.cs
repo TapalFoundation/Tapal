@@ -1,0 +1,11 @@
+using Tapal.Data.Store;
+using Tapal.Data.Store.Sqlite;
+
+namespace Tapal.App.Services;
+
+public sealed class LocalStoreRecoveryService(SqliteLocalMailStore store)
+{
+    public Task<LocalStoreRecoveryResult> PreserveAndRebuildAsync(
+        CancellationToken cancellationToken) =>
+        store.PreserveAndRebuildAsync(cancellationToken);
+}

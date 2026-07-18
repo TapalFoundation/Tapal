@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 3,
+  "product": "Tapal",
+  "productionTarget": "desktop-v1",
+  "providerStrategy": "certified-core-plus-generic-imap-smtp",
+  "aiPosture": "local-only",
+  "plan": "docs/tapal-production-execution-plan.md",
+  "status": "in-progress",
+  "trains": [
+    {
+      "id": 0,
+      "name": "Reconciliation and Baseline",
+      "status": "complete",
+      "owner": "Release Lead",
+      "verificationCommand": "bash scripts/release-readiness.sh",
+      "releaseGate": "Current source, package, tests, capabilities, risks, and evidence are reconciled with no unexplained red baseline result."
+    },
+    {
+      "id": 1,
+      "name": "Design-System Correction",
+      "status": "in-progress",
+      "owner": "Design Systems Lead",
+      "verificationCommand": "bash scripts/ui-human-smoke.sh --certified",
+      "releaseGate": "Token audit, contrast, Light, neutral Dark, High Contrast, Reduced Motion, density, component, and window matrices are current and green."
+    },
+    {
+      "id": 2,
+      "name": "First-Run, Home, and Shell",
+      "status": "in-progress",
+      "owner": "Client UX Lead",
+      "verificationCommand": "bash scripts/ui-human-smoke.sh --certified",
+      "releaseGate": "First-minute comprehension and all shell routes pass by mouse, keyboard, VoiceOver, and native accessibility."
+    },
+    {
+      "id": 3,
+      "name": "Accounts, Providers, Sync, and Offline",
+      "status": "blocked",
+      "owner": "Provider and Security Leads",
+      "verificationCommand": "bash scripts/provider-matrix.sh --certified-real-accounts",
+      "releaseGate": "Every advertised provider has approved action-level live evidence or an explicit visible limitation, including restart, network, sleep, expiry, revoke, and reconnect recovery."
+    },
+    {
+      "id": 4,
+      "name": "Daily Mail Completion",
+      "status": "in-progress",
+      "owner": "Mail Client Lead",
+      "verificationCommand": "dotnet test Tapal.slnx --configuration Release --no-restore --filter MailClient --nologo",
+      "releaseGate": "Daily reader, composer, drafts, send, attachments, search, rules, reminders, notifications, and recovery work end to end on certified providers."
+    },
+    {
+      "id": 5,
+      "name": "Attention and Executive Workflow",
+      "status": "in-progress",
+      "owner": "Product and Client UX Leads",
+      "verificationCommand": "bash scripts/ui-human-smoke.sh --certified",
+      "releaseGate": "Priority, response, transaction, security, newsletter, promotion, update, attachment, follow-up, and cleanup views are understandable and correctable."
+    },
+    {
+      "id": 6,
+      "name": "Cleaning Assistant Production",
+      "status": "in-progress",
+      "owner": "Cleaning Lead",
+      "verificationCommand": "bash scripts/stress-security-suite.sh --release",
+      "releaseGate": "Cleaning is safe, responsive at 100k/250k/1M, provider-backed, interruption-recoverable, auditable, and human-task certified."
+    },
+    {
+      "id": 7,
+      "name": "Privacy, Safety, AI, and Support",
+      "status": "in-progress",
+      "owner": "Security and Privacy Leads",
+      "verificationCommand": "bash scripts/stress-security-suite.sh --release",
+      "releaseGate": "Normal mail works with AI off, no silent AI mutation exists, hostile content and support exports are safe, and helper access is scoped and revocable."
+    },
+    {
+      "id": 8,
+      "name": "PIM and Right-Rail Completion",
+      "status": "in-progress",
+      "owner": "PIM Lead",
+      "verificationCommand": "dotnet test tests/integration/Tapal.IntegrationTests/Tapal.IntegrationTests.csproj --configuration Release --no-restore --filter PersonalInformation --nologo",
+      "releaseGate": "Contacts, calendar, tasks, attachment memory, and contextual modules have complete states, reviewed writes, recovery, and preserved mail selection."
+    },
+    {
+      "id": 9,
+      "name": "Architecture and Performance Hardening",
+      "status": "in-progress",
+      "owner": "Client Architecture and Reliability Leads",
+      "verificationCommand": "bash scripts/stress-security-suite.sh --release",
+      "releaseGate": "Performance budgets and soak pass with no known leak, unbounded collection, duplicate legacy path, or unclear ownership boundary."
+    },
+    {
+      "id": 10,
+      "name": "Accessibility, Visual Certification, and Human-Style QA",
+      "status": "in-progress",
+      "owner": "Accessibility and QA Leads",
+      "verificationCommand": "bash scripts/ui-human-smoke.sh --certified",
+      "releaseGate": "Strict packaged actionability, keyboard, VoiceOver, contrast, motion, screenshot, and human-task matrices pass with no P0/P1 issue."
+    },
+    {
+      "id": 11,
+      "name": "Distribution and Release Candidate",
+      "status": "blocked",
+      "owner": "Release Engineering Lead",
+      "verificationCommand": "TAPAL_VERIFY_SIGNING=1 bash scripts/verify-macos-dmg.sh artifacts/beta/osx-arm64/Tapal-beta-osx-arm64.dmg",
+      "releaseGate": "Developer ID signed, notarized, stapled, Gatekeeper-accepted clean-Mac package passes install, launch, update, rollback, uninstall, and final claim audit."
+    }
+  ]
+}

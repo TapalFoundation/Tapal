@@ -1,0 +1,25 @@
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      dotnet-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /apple-mail-mcp
+    schedule:
+      interval: weekly
+    groups:
+      legacy-node-dependencies:
+        patterns:
+          - "*"

@@ -1,0 +1,32 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Tapal.Ai\Tapal.Ai.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Core\Tapal.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Data\Tapal.Data.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Sync\Tapal.Sync.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Mcp\Tapal.Mcp.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Platform\Tapal.Platform.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Release\Tapal.Release.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Providers.OAuth\Tapal.Providers.OAuth.csproj" />
+  </ItemGroup>
+
+</Project>

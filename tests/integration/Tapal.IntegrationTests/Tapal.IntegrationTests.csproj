@@ -1,0 +1,38 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="ModelContextProtocol" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Tapal.Core\Tapal.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Data\Tapal.Data.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.App\Tapal.App.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Mcp\Tapal.Mcp.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Platform\Tapal.Platform.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Sync\Tapal.Sync.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Providers.ImapSmtp\Tapal.Providers.ImapSmtp.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Import.AppleMail\Tapal.Import.AppleMail.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Import.Thunderbird\Tapal.Import.Thunderbird.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Providers.Gmail\Tapal.Providers.Gmail.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Providers.Graph\Tapal.Providers.Graph.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Providers.Dav\Tapal.Providers.Dav.csproj" />
+    <ProjectReference Include="..\..\..\tests\helpers\Tapal.ReplayCrashHost\Tapal.ReplayCrashHost.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

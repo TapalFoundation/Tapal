@@ -1,0 +1,53 @@
+name: Feature request
+description: Propose a product, provider, MCP, AI, UI, or release improvement.
+title: "feat: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem
+      description: Describe the user need before proposing the implementation.
+      placeholder: "As a Tapal user/contributor, I need..."
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Desktop app / Avalonia UI
+        - Account setup / OAuth
+        - Provider sync
+        - MCP tools / policy / audit
+        - Calendar / contacts
+        - Local AI
+        - Import / migration
+        - Packaging / release / CI
+        - Documentation / contributor workflow
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Privacy, security, and policy considerations
+      description: Note effects on mail content, credentials, local files, MCP permissions, destructive actions, or auditability.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am interested in working on this.
+          required: false

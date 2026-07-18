@@ -1,0 +1,273 @@
+{
+  "schemaVersion": 1,
+  "updated": "2026-07-11",
+  "authority": "docs/tapal-production-execution-plan.md",
+  "allowedClassifications": [
+    "Certified Native",
+    "Certified Standards",
+    "Provider-Limited",
+    "Local Fallback",
+    "Imported or Read-Only",
+    "Manual Setup",
+    "Unsupported"
+  ],
+  "requiredActionGroups": [
+    "setup-auth",
+    "sync-receive",
+    "search",
+    "send-drafts",
+    "message-mutations",
+    "disconnect-reconnect",
+    "failure-recovery",
+    "cleanup-unsubscribe",
+    "contacts-calendar"
+  ],
+  "strictCoreActionGroups": [
+    "setup-auth",
+    "sync-receive",
+    "search",
+    "send-drafts",
+    "message-mutations",
+    "disconnect-reconnect",
+    "failure-recovery"
+  ],
+  "providers": [
+    {
+      "id": "gmail-native",
+      "displayName": "Gmail native API",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Provider-Limited",
+        "sync-receive": "Provider-Limited",
+        "search": "Provider-Limited",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Provider-Limited",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Provider-Limited"
+      },
+      "contractEvidence": [
+        "tests/integration/Tapal.IntegrationTests/NativeProviderBackendTests.cs",
+        "tests/ui/Tapal.UiTests/AccountSetupServiceNativeProvisioningTests.cs"
+      ],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Interactive OAuth, refresh, revoke, reconnect, and approved live-account certification are incomplete."
+    },
+    {
+      "id": "microsoft-graph",
+      "displayName": "Microsoft Outlook and Microsoft 365 via Graph",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Provider-Limited",
+        "sync-receive": "Provider-Limited",
+        "search": "Provider-Limited",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Provider-Limited",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Provider-Limited"
+      },
+      "contractEvidence": [
+        "tests/integration/Tapal.IntegrationTests/NativeProviderBackendTests.cs",
+        "tests/integration/Tapal.IntegrationTests/PersonalInformationProviderTests.cs"
+      ],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Interactive OAuth, tenant-policy handling, refresh, revoke, reconnect, and approved live-account certification are incomplete."
+    },
+    {
+      "id": "custom-imap-smtp",
+      "displayName": "Compatible custom-domain IMAP and SMTP",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Manual Setup",
+        "sync-receive": "Provider-Limited",
+        "search": "Local Fallback",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Manual Setup",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": [
+        "tests/integration/Tapal.IntegrationTests/ImapSmtpProviderTests.cs",
+        "tests/integration/Tapal.IntegrationTests/ProviderDescriptorTests.cs"
+      ],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Server quirks and action semantics vary; no approved cross-server live matrix exists. Contacts and calendar require separate DAV/native providers."
+    },
+    {
+      "id": "icloud",
+      "displayName": "iCloud Mail",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Manual Setup",
+        "sync-receive": "Provider-Limited",
+        "search": "Local Fallback",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Manual Setup",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": ["src/Tapal.Providers.ImapSmtp/Configuration/ImapSmtpAccountSettings.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Uses IMAP/SMTP with an Apple app-specific password; approved live mutation and recovery evidence is absent."
+    },
+    {
+      "id": "yahoo-aol",
+      "displayName": "Yahoo and AOL family",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Manual Setup",
+        "sync-receive": "Provider-Limited",
+        "search": "Local Fallback",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Manual Setup",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": ["src/Tapal.Providers.ImapSmtp/Configuration/ImapSmtpAccountSettings.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "App-password/OAuth policy varies and approved live mutation and recovery evidence is absent."
+    },
+    {
+      "id": "fastmail",
+      "displayName": "Fastmail",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Manual Setup",
+        "sync-receive": "Provider-Limited",
+        "search": "Local Fallback",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Manual Setup",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": ["src/Tapal.Providers.ImapSmtp/Configuration/ImapSmtpAccountSettings.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Uses the generic IMAP/SMTP engine with an app password; approved live mutation and recovery evidence is absent."
+    },
+    {
+      "id": "zoho",
+      "displayName": "Zoho Mail",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Manual Setup",
+        "sync-receive": "Provider-Limited",
+        "search": "Local Fallback",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Manual Setup",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": ["tests/integration/Tapal.IntegrationTests/ImapSmtpProviderTests.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "No built-in Zoho profile or approved live matrix exists; only compatible manual IMAP/SMTP setup can be described."
+    },
+    {
+      "id": "godaddy-professional",
+      "displayName": "GoDaddy Professional Email",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Manual Setup",
+        "sync-receive": "Provider-Limited",
+        "search": "Local Fallback",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Manual Setup",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": ["src/Tapal.Providers.ImapSmtp/Configuration/ImapSmtpAccountSettings.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Authenticated SMTP policy varies and approved live send, mutation, and recovery evidence is absent."
+    },
+    {
+      "id": "godaddy-microsoft-365",
+      "displayName": "GoDaddy Microsoft 365",
+      "releaseAdvertised": true,
+      "actions": {
+        "setup-auth": "Provider-Limited",
+        "sync-receive": "Provider-Limited",
+        "search": "Provider-Limited",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Provider-Limited",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Provider-Limited"
+      },
+      "contractEvidence": ["tests/integration/Tapal.IntegrationTests/NativeProviderBackendTests.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Must use the correct Microsoft tenant path; interactive OAuth and approved tenant-policy evidence are incomplete."
+    },
+    {
+      "id": "gmail-imap",
+      "displayName": "Gmail over IMAP and SMTP fallback",
+      "releaseAdvertised": false,
+      "actions": {
+        "setup-auth": "Manual Setup",
+        "sync-receive": "Provider-Limited",
+        "search": "Local Fallback",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Manual Setup",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": ["src/Tapal.Providers.ImapSmtp/Configuration/ImapSmtpAccountSettings.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Fallback is not release-advertised until Google authentication policy and label/thread differences are certified."
+    },
+    {
+      "id": "outlook-imap",
+      "displayName": "Outlook over IMAP and SMTP fallback",
+      "releaseAdvertised": false,
+      "actions": {
+        "setup-auth": "Manual Setup",
+        "sync-receive": "Provider-Limited",
+        "search": "Local Fallback",
+        "send-drafts": "Provider-Limited",
+        "message-mutations": "Provider-Limited",
+        "disconnect-reconnect": "Manual Setup",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Provider-Limited",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": ["src/Tapal.Providers.ImapSmtp/Configuration/ImapSmtpAccountSettings.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Fallback is not release-advertised until Microsoft authentication and tenant-policy behavior are certified."
+    },
+    {
+      "id": "pop3-import",
+      "displayName": "POP3 import",
+      "releaseAdvertised": false,
+      "actions": {
+        "setup-auth": "Imported or Read-Only",
+        "sync-receive": "Imported or Read-Only",
+        "search": "Local Fallback",
+        "send-drafts": "Unsupported",
+        "message-mutations": "Unsupported",
+        "disconnect-reconnect": "Imported or Read-Only",
+        "failure-recovery": "Provider-Limited",
+        "cleanup-unsubscribe": "Unsupported",
+        "contacts-calendar": "Unsupported"
+      },
+      "contractEvidence": ["src/Tapal.Core/Contracts/ProviderCapabilityMatrix.cs"],
+      "liveCertification": { "status": "missing", "evidence": [] },
+      "limitation": "Hidden from normal account setup; POP is import/read-only work, not a daily synchronized account."
+    }
+  ]
+}

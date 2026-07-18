@@ -1,0 +1,80 @@
+{
+  "product": "Tapal",
+  "version": "0.3.0",
+  "runtime": ".NET + Avalonia",
+  "channels": [
+    {
+      "name": "alpha",
+      "purpose": "Local validation with one real account, full mail UI, and MCP read/draft tools.",
+      "requiresSignedArtifacts": false,
+      "promotionRule": "Manual promotion after build, test, format, and one-account smoke testing."
+    },
+    {
+      "name": "beta",
+      "purpose": "Multiple providers, signed installers, automatic MCP app configuration, and send/destructive policy validation.",
+      "requiresSignedArtifacts": true,
+      "promotionRule": "Promote only signed artifacts with provider, MCP, and agent-client smoke coverage."
+    },
+    {
+      "name": "stable",
+      "purpose": "Stable desktop client, stable MCP contract, signed installers, and documented support matrix.",
+      "requiresSignedArtifacts": true,
+      "promotionRule": "Promote from beta after security review, performance budget, accessibility, and agent-access sign-off."
+    }
+  ],
+  "targets": [
+    {
+      "id": "macos-arm64",
+      "rid": "osx-arm64",
+      "artifact": ".app bundle inside DMG",
+      "requiresSigning": true,
+      "requiresNotarization": true,
+      "secrets": [
+        "TAPAL_MACOS_CODESIGN_IDENTITY",
+        "TAPAL_APPLE_ID",
+        "TAPAL_APPLE_TEAM_ID",
+        "TAPAL_APPLE_APP_PASSWORD"
+      ]
+    },
+    {
+      "id": "macos-x64",
+      "rid": "osx-x64",
+      "artifact": ".app bundle inside DMG",
+      "requiresSigning": true,
+      "requiresNotarization": true,
+      "secrets": [
+        "TAPAL_MACOS_CODESIGN_IDENTITY",
+        "TAPAL_APPLE_ID",
+        "TAPAL_APPLE_TEAM_ID",
+        "TAPAL_APPLE_APP_PASSWORD"
+      ]
+    },
+    {
+      "id": "windows-x64",
+      "rid": "win-x64",
+      "artifact": "publish directory; signed MSIX or installer wrapper pending",
+      "requiresSigning": true,
+      "requiresNotarization": false,
+      "secrets": [
+        "TAPAL_WINDOWS_CERT_PATH",
+        "TAPAL_WINDOWS_CERT_PASSWORD"
+      ]
+    },
+    {
+      "id": "linux-x64",
+      "rid": "linux-x64",
+      "artifact": "publish directory; AppImage/deb/rpm wrapper pending",
+      "requiresSigning": false,
+      "requiresNotarization": false,
+      "secrets": []
+    },
+    {
+      "id": "linux-arm64",
+      "rid": "linux-arm64",
+      "artifact": "publish directory; AppImage/deb/rpm wrapper pending",
+      "requiresSigning": false,
+      "requiresNotarization": false,
+      "secrets": []
+    }
+  ]
+}

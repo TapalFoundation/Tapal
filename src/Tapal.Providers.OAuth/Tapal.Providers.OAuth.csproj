@@ -1,0 +1,35 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tapal.Core\Tapal.Core.csproj" />
+    <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TapalGmailOAuthClientId)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>TapalGmailOAuthClientId</_Parameter1>
+      <_Parameter2>$(TapalGmailOAuthClientId)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TapalMicrosoftOAuthClientId)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>TapalMicrosoftOAuthClientId</_Parameter1>
+      <_Parameter2>$(TapalMicrosoftOAuthClientId)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TapalMicrosoftOAuthTenant)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>TapalMicrosoftOAuthTenant</_Parameter1>
+      <_Parameter2>$(TapalMicrosoftOAuthTenant)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,29 @@
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+TestResults/
+artifacts/
+*.user
+*.suo
+*.nupkg
+*.snupkg
+
+# Local assistant/client configuration
+.mcp.json
+.codex/
+.claude/
+
+# Legacy Node reference repo
+apple-mail-mcp/node_modules/
+apple-mail-mcp/packages/*/dist/
+apple-mail-mcp/coverage/
+
+# Local/private mail data
+*.eml
+*.emlx
+*.mbox
+sent_email_categorization.json
+delete_empty_ids.json
+delete_newsletter_ids.json

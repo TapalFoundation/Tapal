@@ -1,0 +1,57 @@
+name: Provider integration
+description: Request or scope a mail, calendar, contacts, import, or auth provider.
+title: "provider: "
+labels:
+  - provider
+body:
+  - type: input
+    id: provider
+    attributes:
+      label: Provider or backend
+      placeholder: "Gmail, Microsoft Graph, Fastmail/JMAP, Proton Bridge, DAV, Maildir..."
+    validations:
+      required: true
+  - type: dropdown
+    id: capability
+    attributes:
+      label: Capability area
+      options:
+        - Mail sync
+        - Send / draft replay
+        - Calendar
+        - Contacts
+        - OAuth / auth lifecycle
+        - Import / migration
+        - Search / labels / folders
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Desired scope
+      description: Include the minimum useful behavior and any known provider limitations.
+    validations:
+      required: true
+  - type: textarea
+    id: auth
+    attributes:
+      label: Authentication model
+      placeholder: "OAuth scopes, app passwords, local bridge, device code, client credentials, etc."
+  - type: textarea
+    id: data_model
+    attributes:
+      label: Mapping notes
+      description: Note folders, labels, categories, threads, attachments, calendar objects, contacts, or provider IDs.
+  - type: textarea
+    id: tests
+    attributes:
+      label: Test strategy
+      placeholder: "Fake gateway/client tests, local store integration tests, live smoke tests with sanitized account..."
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I will use sanitized fixtures and will not post real mailbox content, provider tokens, or private account data.
+          required: true

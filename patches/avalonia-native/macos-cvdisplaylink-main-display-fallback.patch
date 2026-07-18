@@ -1,0 +1,19 @@
+diff --git a/native/Avalonia.Native/src/OSX/PlatformRenderTimer.mm b/native/Avalonia.Native/src/OSX/PlatformRenderTimer.mm
+index 7f7b4ad..ad4a8b7 100644
+--- a/native/Avalonia.Native/src/OSX/PlatformRenderTimer.mm
++++ b/native/Avalonia.Native/src/OSX/PlatformRenderTimer.mm
+@@ -21,6 +21,14 @@ public:
+ 
+             _callback = callback;
+             auto result = CVDisplayLinkCreateWithActiveCGDisplays(&_displayLink);
++            if (result != 0)
++            {
++                auto mainDisplay = CGMainDisplayID();
++                if (mainDisplay != kCGNullDirectDisplay)
++                {
++                    result = CVDisplayLinkCreateWithCGDisplay(mainDisplay, &_displayLink);
++                }
++            }
+             if (result != 0)
+             {
+                 return result;
