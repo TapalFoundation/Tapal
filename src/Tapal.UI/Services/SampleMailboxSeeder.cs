@@ -27,11 +27,11 @@ public static class SampleMailboxSeeder
         await store.UpsertFoldersAsync(
             [
                 new MailFolder(InboxId, AccountId, "Inbox", WellKnownFolder.Inbox, "Inbox", 5, 3),
-                new MailFolder(SentId, AccountId, "Sent", WellKnownFolder.Sent, "Sent", 1, 0),
-                new MailFolder(DraftsId, AccountId, "Drafts", WellKnownFolder.Drafts, "Drafts", 1, 0),
-                new MailFolder(ArchiveId, AccountId, "Archive", WellKnownFolder.Archive, "Archive", 4, 0),
+                new MailFolder(SentId, AccountId, "Sent", WellKnownFolder.Sent, "Sent", 0, 0),
+                new MailFolder(DraftsId, AccountId, "Drafts", WellKnownFolder.Drafts, "Drafts", 0, 0),
+                new MailFolder(ArchiveId, AccountId, "Archive", WellKnownFolder.Archive, "Archive", 0, 0),
                 new MailFolder(TrashId, AccountId, "Trash", WellKnownFolder.Trash, "Trash", 0, 0),
-                new MailFolder(JunkId, AccountId, "Junk", WellKnownFolder.Junk, "Junk", 1, 0),
+                new MailFolder(JunkId, AccountId, "Junk", WellKnownFolder.Junk, "Junk", 0, 0),
                 new MailFolder(BoardId, AccountId, "Board", WellKnownFolder.Custom, "Board", 1, 0)
             ],
             cancellationToken);

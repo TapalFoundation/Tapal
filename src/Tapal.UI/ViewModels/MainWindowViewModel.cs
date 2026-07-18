@@ -24459,8 +24459,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         var previousSelectedMessageId = SelectedMessage?.Id;
         var previousDetail = SelectedMessageDetail;
         var existingLabelsByMessageId = CaptureVisibleMessageLabels();
-        Messages.Clear();
-        TraceMailLoad("message rows cleared");
         loadedMessageRows = await CreateMessageRowsAsync(
             items,
             cancellationToken,
@@ -24469,15 +24467,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         messageQueryOffset = page.Offset + page.Items.Count;
         messageQueryHasMore = page.HasMore && page.Items.Count > 0;
         var displayedRows = BuildDisplayedMessageRows(loadedMessageRows);
-        foreach (var row in displayedRows)
-        {
-            Messages.Add(row);
-        }
-
-        TraceMailLoad($"message rows added; count={Messages.Count}");
         suppressSelectionLoads = true;
         try
         {
+            Messages.Clear();
+            TraceMailLoad("message rows cleared");
+            foreach (var row in displayedRows)
+            {
+                Messages.Add(row);
+            }
+
+            TraceMailLoad($"message rows added; count={Messages.Count}");
             SelectedMessage = Messages.FirstOrDefault(message =>
                     string.Equals(message.Id, previousSelectedMessageId, StringComparison.Ordinal)) ??
                 Messages.FirstOrDefault();
