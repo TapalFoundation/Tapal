@@ -84,11 +84,10 @@ Evidence screenshots:
 This slice does not claim mobile or application production readiness. Still
 required:
 
-- Profile and reduce Android Release cold-start time. Under concurrent host AOT
-  load, fresh installs took roughly 45 to 60 seconds to reach the mailbox, and
-  an earlier intermediate launch produced an Android ANR dialog before
-  recovering. The final interaction build completed without an ANR, but the
-  latency remains unacceptable for production.
+- Continue reducing Android existing-mailbox background restoration time. The
+  subsequent responsive-startup slice removes the reproduced startup and
+  compact-reader ANRs by rendering before deferred mailbox work and yielding
+  between stages. See `2026-07-19-android-responsive-startup.md`.
 - Resolve SkiaSharp native Android 16 KB page alignment before Android 16 is a
   supported release target.
 - Repeat the mailbox interaction matrix on physical Android phones and tablets,

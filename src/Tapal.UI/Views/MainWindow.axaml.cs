@@ -30,6 +30,7 @@ public partial class MainWindow : UserControl
     private MainWindowViewModel? backgroundRuntimeViewModel;
     private bool isAttached;
     private bool hasAppliedSmokeSequence;
+    private Task startupCompletionTask = Task.CompletedTask;
     private Control? activePaneResizeHandle;
     private IPointer? activePaneResizePointer;
     private string? activePaneResizeTarget;
@@ -107,10 +108,10 @@ public partial class MainWindow : UserControl
             {
                 if (!viewModel.IsInitialized)
                 {
-                    await viewModel.InitializeAsync();
+                    await viewModel.InitializeStartupFoundationAsync();
                 }
 
-                AppStartupTrace.Write("MainWindow.Opened: view model initialized.");
+                AppStartupTrace.Write("MainWindow.Opened: first-frame foundation initialized.");
                 backgroundRuntimeViewModel = viewModel;
                 viewModel.PropertyChanged += OnViewModelPropertyChanged;
                 if (backgroundSyncRuntime is not null)
@@ -119,11 +120,7 @@ public partial class MainWindow : UserControl
                     StartBackgroundRuntimeWhenReady(viewModel);
                 }
 
-                if (!hasAppliedSmokeSequence)
-                {
-                    await SmokeWorkspaceSequenceRunner.ApplyIfRequestedAsync(viewModel);
-                    hasAppliedSmokeSequence = true;
-                }
+                startupCompletionTask = ScheduleStartupCompletion(viewModel);
             }
             catch (Exception exception)
             {
@@ -135,6 +132,38 @@ public partial class MainWindow : UserControl
         AppResourceDiagnostics.WriteSnapshot("main-window-opened");
         AppResourceDiagnostics.WriteSnapshot("main-window-opened-after-full-gc", forceFullCollection: true);
         AppStartupTrace.Write("MainWindow.Opened: completed.");
+    }
+
+    private async Task CompleteStartupAfterFirstFrameAsync(MainWindowViewModel viewModel)
+    {
+        try
+        {
+            await viewModel.CompleteStartupAsync();
+            AppStartupTrace.Write("MainWindow.Opened: deferred view model initialization completed.");
+
+            if (!hasAppliedSmokeSequence)
+            {
+                await SmokeWorkspaceSequenceRunner.ApplyIfRequestedAsync(viewModel);
+                hasAppliedSmokeSequence = true;
+            }
+        }
+        catch (Exception exception)
+        {
+            AppStartupTrace.WriteException("MainWindow.Opened: deferred view model initialization failed", exception);
+        }
+    }
+
+    private Task ScheduleStartupCompletion(MainWindowViewModel viewModel)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.UIThread.Post(
+            async () =>
+            {
+                await CompleteStartupAfterFirstFrameAsync(viewModel);
+                completion.TrySetResult();
+            },
+            DispatcherPriority.Background);
+        return completion.Task;
     }
 
     private async void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs args)
@@ -160,7 +189,7 @@ public partial class MainWindow : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(MainWindowViewModel.IsInitialized) &&
+        if (args.PropertyName == nameof(MainWindowViewModel.IsStartupComplete) &&
             sender is MainWindowViewModel viewModel)
         {
             StartBackgroundRuntimeWhenReady(viewModel);
@@ -175,7 +204,7 @@ public partial class MainWindow : UserControl
 
     private void StartBackgroundRuntimeWhenReady(MainWindowViewModel viewModel)
     {
-        if (viewModel.IsInitialized)
+        if (viewModel.IsStartupComplete)
         {
             backgroundSyncRuntime?.Start();
         }
@@ -516,7 +545,7 @@ public partial class MainWindow : UserControl
             return;
         }
 
-        TryExecuteCommand(viewModel.OpenCompactMailboxReaderCommand);
+        QueueCompactMailboxReaderOpen(viewModel);
     }
 
     private void OnCompactMessageListKeyDown(object? sender, KeyEventArgs e)
@@ -527,7 +556,20 @@ public partial class MainWindow : UserControl
             return;
         }
 
-        e.Handled = TryExecuteCommand(viewModel.OpenCompactMailboxReaderCommand);
+        e.Handled = true;
+        QueueCompactMailboxReaderOpen(viewModel);
+    }
+
+    private static void QueueCompactMailboxReaderOpen(MainWindowViewModel viewModel)
+    {
+        AppStartupTrace.Write("Compact message reader: open queued after input.");
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                TryExecuteCommand(viewModel.OpenCompactMailboxReaderCommand);
+                AppStartupTrace.Write("Compact message reader: open command completed.");
+            },
+            DispatcherPriority.Background);
     }
 
     private void OnGlobalShortcutKeyDown(object? sender, KeyEventArgs e)

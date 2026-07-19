@@ -52,7 +52,9 @@ public partial class App : Avalonia.Application
         try
         {
             AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: constructing main view.");
+            AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: resolving main view model.");
             var mainViewModel = services.GetRequiredService<MainWindowViewModel>();
+            AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: main view model resolved.");
             var mainView = new MainWindow(
                 services.GetRequiredService<IBackgroundSyncRuntime>())
             {

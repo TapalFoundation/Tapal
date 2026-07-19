@@ -7,6 +7,8 @@ public static class AppStartupTrace
     private static readonly object SyncRoot = new();
     private static string? logPath;
 
+    public static Action<string>? DiagnosticSink { get; set; }
+
     public static void Initialize(string? rootDirectory)
     {
         if (string.IsNullOrWhiteSpace(rootDirectory) &&
@@ -41,6 +43,15 @@ public static class AppStartupTrace
 
     public static void Write(string stage)
     {
+        try
+        {
+            DiagnosticSink?.Invoke(stage);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"Tapal startup trace sink failed: {exception.Message}");
+        }
+
         var path = logPath;
         if (path is null)
         {

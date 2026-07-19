@@ -125,13 +125,13 @@ Evidence screenshots:
 
 ### Android production blocker
 
-The visual and interaction matrix passes, but Release cold start is not
-acceptable. Instrumented launches took about 6.9 seconds before first display,
-the UI thread remained unavailable, a focus-event ANR occurred at about 8.8
-seconds, and Android force-finished the process around 39 seconds in the failing
-path. A freezer-disabled background launch was used only to complete visual
-inspection; emulator settings were restored afterward. Startup must be profiled
-and fixed before this build can be called production-ready.
+The visual and interaction matrix passed, but this exact Release build had an
+unacceptable cold-start blocker. Instrumented launches took about 6.9 seconds
+before first display, the UI thread remained unavailable, and a focus-event ANR
+followed. The subsequent responsive-startup slice stages initialization after
+the first render opportunity and defers compact-reader work beyond input events.
+Its phone and tablet simulator matrix is ANR-free. See
+`2026-07-19-android-responsive-startup.md` for the implementation and evidence.
 
 The two remaining `XA0141` warnings also report that SkiaSharp 2.88.9 native
 libraries for arm64 and x64 do not satisfy Android 16's 16 KB page-size
@@ -225,7 +225,9 @@ iOS final simulator Release bundle:
 This slice completes the planned tablet mailbox behavior; it does not complete
 overall application production readiness. The following gates remain:
 
-- Profile and eliminate the Android cold-start ANR and long UI-thread stall.
+- Continue reducing Android existing-mailbox background restoration time; the
+  reproduced startup and compact-reader ANRs are fixed in the subsequent
+  responsive-startup slice.
 - Upgrade or replace SkiaSharp native assets for Android 16 KB page sizes.
 - Resolve or explicitly preserve every iOS trim/AOT warning path.
 - Repeat the full matrix on physical Android tablets and iPads, including
@@ -239,6 +241,7 @@ overall application production readiness. The following gates remain:
 - Repair or reinstall the API 37 emulator image before Android 16-targeted
   simulator certification.
 
-Production status: **blocked** by Android startup behavior, Android 16 KB native
-compatibility, unresolved iOS trimming risk, and the broader native release
-gates above.
+Production status: **blocked** by Android 16 KB native compatibility, unresolved
+iOS trimming risk, physical-device certification, and the broader native
+release gates above. The reproduced Android simulator ANRs are resolved by the
+subsequent responsive-startup slice.

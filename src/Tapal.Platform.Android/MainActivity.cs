@@ -1,9 +1,11 @@
 using Android.App;
 using Android.Content.Res;
 using Android.Content.PM;
+using Android.Util;
 using Avalonia;
 using Avalonia.Android;
 using Tapal.App.Composition;
+using Tapal.App.Diagnostics;
 
 namespace Tapal.Platform.Android;
 
@@ -22,9 +24,12 @@ public sealed class MainActivity : AvaloniaMainActivity<global::Tapal.App.App>
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
+        AppStartupTrace.DiagnosticSink = static stage => Log.Info("TapalStartup", stage);
         platformServices ??= new AndroidPlatformServices(this);
+        AppStartupTrace.Write("Android.MainActivity.CustomizeAppBuilder: platform services ready.");
         global::Tapal.App.App.ServiceProviderFactory = rootDirectory =>
             AppCompositionRoot.Build(rootDirectory, platformServices: platformServices);
+        AppStartupTrace.Write("Android.MainActivity.CustomizeAppBuilder: service factory assigned.");
         return base.CustomizeAppBuilder(builder).WithInterFont();
     }
 
@@ -57,6 +62,7 @@ public sealed class MainActivity : AvaloniaMainActivity<global::Tapal.App.App>
     {
         platformServices?.Dispose();
         platformServices = null;
+        AppStartupTrace.DiagnosticSink = null;
         base.OnDestroy();
     }
 }

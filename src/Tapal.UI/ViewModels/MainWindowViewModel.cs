@@ -312,6 +312,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly OnboardingStateStore onboardingStateStore;
     private readonly IAgentAuditStore agentAuditStore;
     private readonly LocalModelRuntimeService localModelRuntimeService;
+    private readonly object startupInitializationGate = new();
     private readonly SemaphoreSlim appearancePreferenceSaveLock = new(1, 1);
     private readonly Stack<UndoMove> undoStack = new();
     private readonly MailCategorizationService mailCategorizationService = new();
@@ -342,6 +343,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     private bool suppressComposerRecoverySave;
     private ComposerRecoverySnapshot? pendingComposerRecoverySnapshot;
     private MailboxSourceFilterKind activeMailboxSourceFilter = MailboxSourceFilterKind.None;
+    private Task? startupFoundationTask;
+    private Task? startupCompletionTask;
+    private bool startupFoundationReady;
+    private bool startupComplete;
     private bool initialized;
     private LocalStoreFailureException? startupStorageFailure;
     private bool isLocalStoreRecoveryConfirmationOpen;
@@ -2616,6 +2621,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     public bool IsNoAccountState => initialized && !HasRealAccounts;
 
     public bool IsInitialized => initialized;
+
+    public bool IsStartupComplete => startupComplete;
 
     public bool IsNoAccountReadyState => IsNoAccountState && MailLoading.IsReady;
 
@@ -8467,12 +8474,39 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public async Task InitializeAsync()
     {
-        if (initialized)
-        {
-            return;
-        }
+        await InitializeStartupFoundationAsync();
+        await CompleteStartupAsync();
+    }
 
-        var stopwatch = Stopwatch.StartNew();
+    public Task InitializeStartupFoundationAsync()
+    {
+        lock (startupInitializationGate)
+        {
+            if (startupFoundationReady)
+            {
+                return Task.CompletedTask;
+            }
+
+            return startupFoundationTask ??= InitializeStartupFoundationCoreAsync();
+        }
+    }
+
+    public Task CompleteStartupAsync()
+    {
+        lock (startupInitializationGate)
+        {
+            if (startupComplete || !startupFoundationReady)
+            {
+                return Task.CompletedTask;
+            }
+
+            return startupCompletionTask ??= CompleteStartupCoreAsync();
+        }
+    }
+
+    private async Task InitializeStartupFoundationCoreAsync()
+    {
+        AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: entered.");
         startupStorageFailure = null;
         isLocalStoreRecoveryConfirmationOpen = false;
         NotifyLocalStoreRecoveryStateChanged();
@@ -8481,10 +8515,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         try
         {
             await localStore.InitializeAsync(CancellationToken.None);
+            AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: local store initialized.");
+            await YieldStartupDispatcherAsync();
             await startupDataCleaner.PurgeDemoDataAsync(CancellationToken.None);
+            AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: demo-data check completed.");
+            await YieldStartupDispatcherAsync();
             await SmokeMailboxSeeder.SeedIfRequestedAsync(localStore, onboardingStateStore, CancellationToken.None);
+            AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: smoke-data check completed.");
+            await YieldStartupDispatcherAsync();
             await RestoreOnboardingStateAsync(CancellationToken.None);
+            AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: onboarding state restored.");
+            await YieldStartupDispatcherAsync();
             await LoadPersistedAgentAuditAsync(CancellationToken.None);
+            AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: agent audit loaded.");
         }
         catch (Exception exception) when (IsStartupStorageFailure(exception))
         {
@@ -8496,12 +8539,28 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
             StatusText = "Local mailbox unavailable";
             AddAudit("TAPAL", "Startup blocked", detail);
             NotifyLocalStoreRecoveryStateChanged();
+            lock (startupInitializationGate)
+            {
+                startupFoundationTask = null;
+            }
+
             return;
         }
 
-        initialized = true;
-        OnPropertyChanged(nameof(IsInitialized));
+        lock (startupInitializationGate)
+        {
+            startupFoundationReady = true;
+        }
+
         AddAudit("TAPAL", "Store initialized", "Local SQLite mailbox");
+        AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: first-frame foundation ready.");
+    }
+
+    private async Task CompleteStartupCoreAsync()
+    {
+        var stopwatch = Stopwatch.StartNew();
+        await YieldStartupDispatcherAsync();
+        initialized = true;
         var recoveredImportRuns = await importRunOutcomeStore.RecoverInterruptedAsync(
             DateTimeOffset.UtcNow,
             CancellationToken.None);
@@ -8513,24 +8572,43 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
                 $"{recoveredImportRuns.ToString(CultureInfo.InvariantCulture)} private import run(s) need review; source details omitted");
         }
 
+        await YieldStartupDispatcherAsync();
         await RefreshMailImportRollbackAsync(CancellationToken.None);
-
+        await YieldStartupDispatcherAsync();
         await LoadComposerRecoveryAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await ReloadComposerTemplatesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await LoadAppearancePreferencesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await LoadMailReminderPreferencesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await LoadMailViewingPreferencesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await LoadNotificationPreferencesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await ReloadMailRemindersAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await ReloadSenderPreferencesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await ReloadDailyBriefPreferencesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await ReloadSavedSearchesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await ReloadAccountsAsync(CancellationToken.None);
+        AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: account and mailbox state loaded.");
+        await YieldStartupDispatcherAsync();
         await ReconcileNativeMailReminderScheduleAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await ReconcileNativeTaskReminderScheduleAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await LoadMailRulesAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await ReloadMcpClientsAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await StartMcpLoopbackAsync();
+        AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: interactive initialization completed.");
+        OnPropertyChanged(nameof(IsInitialized));
         stopwatch.Stop();
         Debug.WriteLine($"Tapal startup interactive in {stopwatch.ElapsedMilliseconds} ms.");
         MailLoading.SetReady("Mailbox ready");
@@ -8538,20 +8616,51 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         StatusText = "Ready";
         ApplyPendingNotificationActivation();
         calendarReminderNotificationTimer.Start();
+        await YieldStartupDispatcherAsync();
         await CheckDueCalendarReminderNotificationsAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await CheckDueMailReminderNotificationsAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await CheckDueTaskReminderNotificationsAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await CheckSendDraftAttentionNotificationsAsync(CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await CheckPriorityPersonNotificationsAsync(
             suppressNewCandidates: false,
             CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await CheckSecurityAttentionNotificationsAsync(
             suppressNewCandidates: false,
             CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await CheckDailyBriefNotificationAsync(
             suppressNewCandidate: false,
             CancellationToken.None);
+        await YieldStartupDispatcherAsync();
         await CheckImportRunOutcomeNotificationsAsync(CancellationToken.None);
+        startupComplete = true;
+        OnPropertyChanged(nameof(IsStartupComplete));
+        AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: deferred notification checks completed.");
+    }
+
+    private static async Task YieldStartupDispatcherAsync()
+    {
+        await YieldToBackgroundDispatcherAsync();
+    }
+
+    private static async Task YieldToBackgroundDispatcherAsync()
+    {
+        if (SynchronizationContext.Current is not AvaloniaSynchronizationContext)
+        {
+            await Task.Yield();
+            return;
+        }
+
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.UIThread.Post(
+            completion.SetResult,
+            DispatcherPriority.Background);
+        await completion.Task;
     }
 
     [RelayCommand]
@@ -28082,6 +28191,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private async Task ReadSelectedMessageAsync(CancellationToken cancellationToken)
     {
+        AppStartupTrace.Write("Message reader: deferred read requested.");
+        await YieldToBackgroundDispatcherAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (SelectedMessage is null)
         {
             SelectedMessageDetail = MessageDetailViewModel.Empty;
@@ -28094,6 +28207,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
 
         var message = await queryService.ReadMessageAsync(SelectedMessage.Id, cancellationToken);
+        AppStartupTrace.Write("Message reader: message record loaded.");
         if (message is null)
         {
             SelectedMessageDetail = MessageDetailViewModel.Empty;
@@ -28158,6 +28272,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
                 .ToArray(),
             threadMessages: threadMessages,
             labels: labels);
+        AppStartupTrace.Write("Message reader: detail model published.");
         if (!BlockRemoteContent || IsSelectedSenderRemoteContentTrusted)
         {
             await LoadSelectedRemoteMessageContentAsync(userInitiated: false, cancellationToken);
@@ -28167,6 +28282,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         await RefreshSelectedMessageReminderStatusAsync(cancellationToken);
         RefreshSelectedSenderTrustStatus();
         OnPropertyChanged(nameof(DetailPaneTitle));
+        AppStartupTrace.Write("Message reader: deferred read completed.");
     }
 
     private async Task MarkSelectedMessageReadIfNeededAsync(

@@ -5161,6 +5161,33 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
+    public void Compact_reader_defers_database_and_layout_work_until_after_the_input_event()
+    {
+        var root = RepositoryRoot();
+        var viewCode = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml.cs"));
+        var viewModelCode = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs"));
+
+        var pointerHandler = XamlSlice(
+            viewCode,
+            "private void OnCompactMessageRowPointerPressed",
+            "private void OnCompactMessageListKeyDown");
+        Assert.Contains("QueueCompactMailboxReaderOpen(viewModel)", pointerHandler, StringComparison.Ordinal);
+        Assert.DoesNotContain("TryExecuteCommand", pointerHandler, StringComparison.Ordinal);
+
+        var queuedOpen = XamlSlice(
+            viewCode,
+            "private static void QueueCompactMailboxReaderOpen",
+            "private void OnGlobalShortcutKeyDown");
+        Assert.Contains("DispatcherPriority.Background", queuedOpen, StringComparison.Ordinal);
+
+        var readerLoad = XamlSlice(
+            viewModelCode,
+            "private async Task ReadSelectedMessageAsync",
+            "private async Task MarkSelectedMessageReadIfNeededAsync");
+        Assert.Contains("await YieldToBackgroundDispatcherAsync()", readerLoad, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Tablet_mailbox_uses_a_two_pane_split_and_on_demand_context_rail()
     {
         using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
@@ -19073,6 +19100,7 @@ public sealed class MainWindowViewModelTests
 
             Assert.True(viewModel.MailLoading.IsError);
             Assert.False(viewModel.IsInitialized);
+            Assert.False(viewModel.IsStartupComplete);
             Assert.True(viewModel.CanPreserveAndRebuildLocalMailbox);
             Assert.False(viewModel.IsLocalStoreRecoveryConfirmationOpen);
 
@@ -19084,6 +19112,7 @@ public sealed class MainWindowViewModelTests
 
             Assert.True(viewModel.MailLoading.IsReady);
             Assert.True(viewModel.IsInitialized);
+            Assert.True(viewModel.IsStartupComplete);
             Assert.False(viewModel.CanPreserveAndRebuildLocalMailbox);
             Assert.False(viewModel.IsLocalStoreRecoveryConfirmationOpen);
             var recoveryDirectory = Assert.Single(Directory.EnumerateDirectories(
@@ -19093,6 +19122,39 @@ public sealed class MainWindowViewModelTests
                 "preserved mail cache",
                 await File.ReadAllTextAsync(Path.Combine(recoveryDirectory, "blobs", "preserved.eml")));
             Assert.True(File.Exists(databasePath));
+        }
+        finally
+        {
+            viewModel.Dispose();
+            services.Dispose();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Startup_foundation_returns_before_deferred_mailbox_initialization()
+    {
+        var root = Directory.CreateTempSubdirectory("tapal-ui-staged-startup-").FullName;
+        var services = AppCompositionRoot.Build(root);
+        var viewModel = services.GetRequiredService<MainWindowViewModel>();
+        try
+        {
+            var firstFoundation = viewModel.InitializeStartupFoundationAsync();
+            var secondFoundation = viewModel.InitializeStartupFoundationAsync();
+
+            Assert.Same(firstFoundation, secondFoundation);
+            await firstFoundation;
+
+            Assert.False(viewModel.IsInitialized);
+            Assert.True(viewModel.MailLoading.IsLoading);
+            Assert.Equal("Opening local mailbox...", viewModel.MailLoading.Detail);
+
+            await viewModel.CompleteStartupAsync();
+
+            Assert.True(viewModel.IsInitialized);
+            Assert.True(viewModel.MailLoading.IsReady);
+            Assert.Equal("Mailbox ready", viewModel.MailLoading.Detail);
+            Assert.Equal("Ready", viewModel.StatusText);
         }
         finally
         {
