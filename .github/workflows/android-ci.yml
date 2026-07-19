@@ -44,3 +44,5 @@ jobs:
         run: dotnet restore src/Tapal.Platform.Android/Tapal.Platform.Android.csproj -p:Configuration=Release
       - name: Build Android Release
         run: dotnet build src/Tapal.Platform.Android/Tapal.Platform.Android.csproj --framework net10.0-android --configuration Release --no-restore -m:1 /nodeReuse:false
+      - name: Verify Android 16 KB native compatibility
+        run: scripts/check-android-16kb.sh src/Tapal.Platform.Android/bin/Release/net10.0-android/com.tapal.app-Signed.apk src/Tapal.Platform.Android/bin/Release/net10.0-android/com.tapal.app-Signed.aab

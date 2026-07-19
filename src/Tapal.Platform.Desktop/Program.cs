@@ -6,6 +6,7 @@ using System.Threading;
 using Tapal.App.Composition;
 using Tapal.App.Diagnostics;
 using Tapal.Bootstrap;
+using Tapal.Data.Store.Sqlite;
 using TapalApplication = global::Tapal.App.App;
 
 namespace Tapal.Platform.Desktop;
@@ -18,6 +19,7 @@ sealed class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        SqliteRuntime.ConfigureProvider(SQLitePCL.Batteries_V2.Init);
         TapalApplication.ServiceProviderFactory = rootDirectory => AppCompositionRoot.Build(rootDirectory);
 
         if (args.Any(arg => string.Equals(arg, "--mcp-stdio", StringComparison.Ordinal)))

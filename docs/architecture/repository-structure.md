@@ -26,7 +26,7 @@ Infrastructure -> implementation modules
 - `App.axaml.cs` attaches the same shared root through desktop and single-view
   Avalonia lifetimes.
 - CI enables SDK analyzers, treats new warnings as errors, verifies `dotnet
-  format`, and exempts only documented mobile trimming/page-alignment debt and
+  format`, and exempts only documented mobile trimming debt and
   an unavailable vulnerability-feed warning.
 
 ## Transitional Debt

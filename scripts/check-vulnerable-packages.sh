@@ -6,10 +6,13 @@ report="$(mktemp "${TMPDIR:-/tmp}/tapal-vulnerable-packages.XXXXXX.json")"
 trap 'rm -f "$report"' EXIT
 
 cd "$root"
-dotnet list Tapal.Desktop.slnx package \
+if ! dotnet list Tapal.Desktop.slnx package \
   --vulnerable \
   --include-transitive \
-  --format json > "$report"
+  --format json > "$report"; then
+  cat "$report" >&2
+  exit 1
+fi
 
 python3 - "$report" <<'PY'
 import json

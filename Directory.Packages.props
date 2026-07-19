@@ -1,16 +1,20 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <TapalAvaloniaVersion>11.3.16</TapalAvaloniaVersion>
+    <TapalSkiaSharpVersion>3.119.4</TapalSkiaSharpVersion>
+    <TapalAndroidXSqliteVersion>2.7.0</TapalAndroidXSqliteVersion>
+    <TapalSqlCipherAndroidVersion>4.17.0</TapalSqlCipherAndroidVersion>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageVersion Include="Avalonia" Version="11.3.16" />
-    <PackageVersion Include="Avalonia.Android" Version="11.3.16" />
-    <PackageVersion Include="Avalonia.Desktop" Version="11.3.16" />
-    <PackageVersion Include="Avalonia.Diagnostics" Version="11.3.16" />
-    <PackageVersion Include="Avalonia.Fonts.Inter" Version="11.3.16" />
-    <PackageVersion Include="Avalonia.Themes.Fluent" Version="11.3.16" />
-    <PackageVersion Include="Avalonia.iOS" Version="11.3.16" />
+    <PackageVersion Include="Avalonia" Version="$(TapalAvaloniaVersion)" />
+    <PackageVersion Include="Avalonia.Android" Version="$(TapalAvaloniaVersion)" />
+    <PackageVersion Include="Avalonia.Desktop" Version="$(TapalAvaloniaVersion)" />
+    <PackageVersion Include="Avalonia.Diagnostics" Version="$(TapalAvaloniaVersion)" />
+    <PackageVersion Include="Avalonia.Fonts.Inter" Version="$(TapalAvaloniaVersion)" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="$(TapalAvaloniaVersion)" />
+    <PackageVersion Include="Avalonia.iOS" Version="$(TapalAvaloniaVersion)" />
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />
     <PackageVersion Include="MailKit" Version="4.16.0" />
@@ -21,6 +25,10 @@
     <PackageVersion Include="MimeKit" Version="4.16.0" />
     <PackageVersion Include="ModelContextProtocol" Version="1.2.0" />
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
+    <PackageVersion Include="SQLitePCLRaw.provider.dynamic_cdecl" Version="2.1.11" />
+    <PackageVersion Include="SkiaSharp" Version="$(TapalSkiaSharpVersion)" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Android" Version="$(TapalSkiaSharpVersion)" />
+    <PackageVersion Include="Xamarin.AndroidX.Sqlite" Version="$(TapalAndroidXSqliteVersion)" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>

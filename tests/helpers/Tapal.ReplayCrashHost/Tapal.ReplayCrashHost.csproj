@@ -8,6 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\..\src\Tapal.Domain\Tapal.Domain.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Data\Tapal.Data.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.UI\Tapal.UI.csproj" />

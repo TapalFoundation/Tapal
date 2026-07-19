@@ -29,6 +29,90 @@ public sealed class AndroidReleasePackagingTests
         AssertLauncherIcon(androidRoot, "xxxhdpi", 192, 432);
     }
 
+    [Fact]
+    public void Android_release_pins_16kb_compatible_Skia_and_verifies_every_native_library()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var packageVersions = File.ReadAllText(Path.Combine(repositoryRoot, "Directory.Packages.props"));
+        var androidProject = File.ReadAllText(
+            Path.Combine(repositoryRoot, "src/Tapal.Platform.Android/Tapal.Platform.Android.csproj"));
+        var androidSqliteProvider = File.ReadAllText(
+            Path.Combine(repositoryRoot, "src/Tapal.Platform.Android/AndroidSqliteProvider.cs"));
+        var dataProject = File.ReadAllText(
+            Path.Combine(repositoryRoot, "src/Tapal.Data/Tapal.Data.csproj"));
+        var desktopProject = File.ReadAllText(
+            Path.Combine(repositoryRoot, "src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj"));
+        var iosProject = File.ReadAllText(
+            Path.Combine(repositoryRoot, "src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj"));
+        var androidWorkflow = File.ReadAllText(
+            Path.Combine(repositoryRoot, ".github/workflows/android-ci.yml"));
+        var alignmentCheck = File.ReadAllText(
+            Path.Combine(repositoryRoot, "scripts/check-android-16kb.sh"));
+        var sqliteRuntime = File.ReadAllText(
+            Path.Combine(repositoryRoot, "src/Tapal.Data/Store/Sqlite/SqliteRuntime.cs"));
+
+        Assert.Contains(
+            "<TapalSkiaSharpVersion>3.119.4</TapalSkiaSharpVersion>",
+            packageVersions,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "<PackageVersion Include=\"SkiaSharp.NativeAssets.Android\" Version=\"$(TapalSkiaSharpVersion)\" />",
+            packageVersions,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "<TapalAndroidXSqliteVersion>2.7.0</TapalAndroidXSqliteVersion>",
+            packageVersions,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "<TapalSqlCipherAndroidVersion>4.17.0</TapalSqlCipherAndroidVersion>",
+            packageVersions,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "<PackageReference Include=\"SkiaSharp\" />",
+            androidProject,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "<PackageReference Include=\"SkiaSharp.NativeAssets.Android\" />",
+            androidProject,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "ld-options=-z%20max-page-size=16384%20-z%20common-page-size=16384",
+            androidProject,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("SQLitePCLRaw.bundle_e_sqlcipher", androidProject, StringComparison.Ordinal);
+        Assert.DoesNotContain("SQLitePCLRaw.lib.e_sqlcipher.android", androidProject, StringComparison.Ordinal);
+        Assert.Contains(
+            "<PackageReference Include=\"SQLitePCLRaw.provider.dynamic_cdecl\" />",
+            androidProject,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "<AndroidMavenLibrary Include=\"net.zetetic:sqlcipher-android\"",
+            androidProject,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Version=\"$(TapalSqlCipherAndroidVersion)\"",
+            androidProject,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "VerifyDependencies=\"false\"",
+            androidProject,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("SQLitePCLRaw.bundle_e_sqlcipher", dataProject, StringComparison.Ordinal);
+        Assert.DoesNotContain("SQLitePCLRaw.provider.dynamic_cdecl", dataProject, StringComparison.Ordinal);
+        Assert.DoesNotContain("OperatingSystem.IsAndroid()", sqliteRuntime, StringComparison.Ordinal);
+        Assert.Contains("ConfigureProvider(Action initializer)", sqliteRuntime, StringComparison.Ordinal);
+        Assert.Contains("SQLite3Provider_dynamic_cdecl", androidSqliteProvider, StringComparison.Ordinal);
+        Assert.Contains("SqlCipherLibrary = \"sqlcipher\"", androidSqliteProvider, StringComparison.Ordinal);
+        Assert.Contains("SQLitePCLRaw.bundle_e_sqlcipher", desktopProject, StringComparison.Ordinal);
+        Assert.Contains("SQLitePCLRaw.bundle_e_sqlcipher", iosProject, StringComparison.Ordinal);
+        Assert.Contains("scripts/check-android-16kb.sh", androidWorkflow, StringComparison.Ordinal);
+        Assert.Contains("zipalign_tool\" -c -P 16 4", alignmentCheck, StringComparison.Ordinal);
+        Assert.Contains("alignment < 0x4000", alignmentCheck, StringComparison.Ordinal);
+        Assert.Contains("relro_start % 0x4000", alignmentCheck, StringComparison.Ordinal);
+        Assert.Contains("relro_end % 0x4000", alignmentCheck, StringComparison.Ordinal);
+        Assert.Contains("find \"$extraction_root\" -type f -name '*.so'", alignmentCheck, StringComparison.Ordinal);
+    }
+
     private static void AssertLauncherIcon(
         string androidRoot,
         string density,

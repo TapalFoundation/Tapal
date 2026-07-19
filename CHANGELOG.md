@@ -9,6 +9,10 @@ still change quickly. Dates use `YYYY-MM-DD`.
 
 ### Fixed
 
+- Added CI-enforced Android 16 KB page-size compatibility for Release APK/AAB
+  native libraries, upgraded the Android SkiaSharp assets, moved SQLite provider
+  ownership into executable platform hosts, and replaced Android's legacy
+  SQLCipher bundle with Zetetic's 16 KB-compatible SQLCipher artifact.
 - Aligned MCP send and draft queue payloads with provider replay contracts.
 - Made first-run Gmail and Outlook setup select the working IMAP setup profiles
   while still explaining native OAuth as the preferred future path.

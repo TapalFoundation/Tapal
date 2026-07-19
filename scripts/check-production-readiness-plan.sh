@@ -82,7 +82,10 @@ grep -q 'not production-ready' "$public_summary" || fail "production-claim guard
 grep -q '| Android |' "$public_summary" || fail "Android status is missing"
 grep -q '| iPhone |' "$public_summary" || fail "iPhone status is missing"
 grep -q '| iPadOS |' "$public_summary" || fail "iPadOS status is missing"
-grep -q '16 KB native page alignment' "$public_summary" || fail "Android alignment gate is missing"
+grep -q 'APK/AAB 16 KB compatibility is CI-enforced' "$public_summary" ||
+  fail "Android 16 KB compatibility result is missing"
+grep -q 'Keep Android APK/AAB 16 KB package' "$public_summary" ||
+  fail "Android 16 KB regression gate is missing"
 grep -q 'AOT/trim correctness' "$public_summary" || fail "Apple trim gate is missing"
 grep -q 'provider-matrix.sh --certified-real-accounts' "$status" || fail "strict provider gate is missing"
 grep -q 'ui-human-smoke.sh --certified' "$status" || fail "strict human UI gate is missing"

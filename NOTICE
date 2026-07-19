@@ -8,6 +8,10 @@ Tapal depends on third-party open-source packages whose licenses and notices
 remain with their respective copyright holders. Distributed binaries must
 retain all notices required by those dependencies.
 
+The Android application includes SQLCipher for Android, copyright
+2008-2023 ZETETIC LLC, under the BSD 3-Clause License. See
+THIRD_PARTY_NOTICES/SQLCipher.txt.
+
 The Tapal name, bird mark, and other project branding are not licensed for
 independent product branding by the Apache License. The license permits the
 uses required to describe the origin of the software.

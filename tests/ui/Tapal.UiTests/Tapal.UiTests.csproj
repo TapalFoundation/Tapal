@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
@@ -19,10 +20,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\shared\SqliteTestRuntime.cs" Link="Infrastructure\SqliteTestRuntime.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\..\src\Tapal.UI\Tapal.UI.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Bootstrap\Tapal.Bootstrap.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Ai\Tapal.Ai.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Domain\Tapal.Domain.csproj" />
+    <ProjectReference Include="..\..\..\src\Tapal.Data\Tapal.Data.csproj" />
   </ItemGroup>
 
 </Project>

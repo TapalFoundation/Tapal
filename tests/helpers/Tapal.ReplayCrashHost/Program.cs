@@ -6,6 +6,8 @@ using Tapal.Data.Store.Sqlite;
 using Tapal.Platform;
 using Tapal.Providers.ImapSmtp.Configuration;
 
+SqliteRuntime.ConfigureProvider(SQLitePCL.Batteries_V2.Init);
+
 if (args.Length == 2 && string.Equals(args[0], "--task-transaction-crash", StringComparison.Ordinal))
 {
     SqliteRuntime.Initialize();

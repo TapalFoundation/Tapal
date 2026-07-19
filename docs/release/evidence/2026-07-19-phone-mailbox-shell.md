@@ -2,6 +2,11 @@
 
 Date: 2026-07-19
 
+> Resolution note (2026-07-20): the Android 16 KB blocker recorded in this
+> historical slice is resolved by the CI-enforced APK/AAB work in
+> `2026-07-20-android-16kb-page-compatibility.md`. Other remaining gates in this
+> report are unchanged unless superseded by later evidence.
+
 ## Scope
 
 This slice replaces the desktop-style mailbox arrangement on compact Android

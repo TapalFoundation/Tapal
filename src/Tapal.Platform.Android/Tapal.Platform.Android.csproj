@@ -14,12 +14,24 @@
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <AndroidPackageFormat>aab</AndroidPackageFormat>
     <AndroidEnableProfiledAot>true</AndroidEnableProfiledAot>
-    <AndroidAotAdditionalArguments>ld-options=-z%20common-page-size=16384</AndroidAotAdditionalArguments>
+    <AndroidAotAdditionalArguments>ld-options=-z%20max-page-size=16384%20-z%20common-page-size=16384</AndroidAotAdditionalArguments>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia.Android" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Android" />
+    <PackageReference Include="SQLitePCLRaw.provider.dynamic_cdecl" />
+    <PackageReference Include="Xamarin.AndroidX.Sqlite" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AndroidMavenLibrary Include="net.zetetic:sqlcipher-android"
+                         Version="$(TapalSqlCipherAndroidVersion)"
+                         Repository="Central"
+                         Bind="false"
+                         VerifyDependencies="false" />
   </ItemGroup>
 
   <ItemGroup>

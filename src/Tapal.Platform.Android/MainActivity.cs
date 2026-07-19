@@ -25,6 +25,7 @@ public sealed class MainActivity : AvaloniaMainActivity<global::Tapal.App.App>
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
         AppStartupTrace.DiagnosticSink = static stage => Log.Info("TapalStartup", stage);
+        AndroidSqliteProvider.Configure();
         platformServices ??= new AndroidPlatformServices(this);
         AppStartupTrace.Write("Android.MainActivity.CustomizeAppBuilder: platform services ready.");
         global::Tapal.App.App.ServiceProviderFactory = rootDirectory =>

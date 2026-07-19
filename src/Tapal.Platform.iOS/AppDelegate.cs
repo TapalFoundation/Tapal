@@ -3,6 +3,7 @@ using Avalonia.iOS;
 using Foundation;
 using Tapal.App;
 using Tapal.App.Composition;
+using Tapal.Data.Store.Sqlite;
 using UIKit;
 
 namespace Tapal.Platform.iOS;
@@ -22,6 +23,7 @@ public sealed class AppDelegate : AvaloniaAppDelegate<global::Tapal.App.App>
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
+        SqliteRuntime.ConfigureProvider(SQLitePCL.Batteries_V2.Init);
         platformServices ??= new IosPlatformServices();
         global::Tapal.App.App.ServiceProviderFactory = rootDirectory =>
             AppCompositionRoot.Build(rootDirectory, platformServices: platformServices);
