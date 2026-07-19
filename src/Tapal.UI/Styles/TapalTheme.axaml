@@ -795,6 +795,17 @@
     <Setter Property="Background" Value="{StaticResource TapalBrushSurfaceCanvas}" />
   </Style>
 
+  <Style Selector="Grid.OnboardingWorkspace.CompactViewport Border.OnboardingIllustrationPane">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.OnboardingWorkspace.CompactViewport Border.OnboardingActionPane">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Padding" Value="20,22,20,16" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="none" />
+  </Style>
+
   <Style Selector="Border.OnboardingIllustrationPane">
     <Setter Property="Background" Value="{StaticResource TapalBrushSurfaceRaised}" />
     <Setter Property="BorderBrush" Value="Transparent" />
@@ -4361,6 +4372,7 @@
     <Setter Property="FontSize" Value="{StaticResource TapalTypeSubtitle}" />
     <Setter Property="FontWeight" Value="ExtraBold" />
     <Setter Property="LineHeight" Value="{StaticResource TapalLineSubtitle}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
   <Style Selector="TextBlock.OnboardingStoryBody">
@@ -4569,6 +4581,27 @@
     <Setter Property="LineHeight" Value="{StaticResource TapalLineBody}" />
   </Style>
 
+  <Style Selector="StackPanel.OnboardingWelcomeActions">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="Spacing" Value="10" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+
+  <Style Selector="Grid.OnboardingWorkspace.CompactViewport StackPanel.OnboardingWelcomeActions">
+    <Setter Property="Orientation" Value="Vertical" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
+  <Style Selector="Grid.OnboardingWorkspace.CompactViewport StackPanel.OnboardingWelcomeActions Button.OnboardingPrimaryButton">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
+  <Style Selector="Grid.OnboardingWorkspace.CompactViewport StackPanel.OnboardingWelcomeActions Button.OnboardingSecondaryButton">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
   <Style Selector="TextBlock.SetupTitle">
     <Setter Property="Foreground" Value="{StaticResource TapalBrushTextPrimary}" />
     <Setter Property="FontSize" Value="{StaticResource TapalTypeBodyLarge}" />
@@ -4585,6 +4618,8 @@
     <Setter Property="Foreground" Value="{StaticResource TapalBrushTextPrimary}" />
     <Setter Property="FontSize" Value="{StaticResource TapalTypeHero}" />
     <Setter Property="FontWeight" Value="ExtraBold" />
+    <Setter Property="LineHeight" Value="{StaticResource TapalLineHero}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
   <Style Selector="TextBlock.SetupHeroBody">

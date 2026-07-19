@@ -9,6 +9,7 @@
     <ApplicationDisplayVersion>$(AppDisplayVersion)</ApplicationDisplayVersion>
     <Nullable>enable</Nullable>
     <ValidateXcodeVersion Condition="'$(CI)' != 'true'">false</ValidateXcodeVersion>
+    <AotCompileMaxDegreeOfParallelism Condition="'$(AotCompileMaxDegreeOfParallelism)' == ''">1</AotCompileMaxDegreeOfParallelism>
   </PropertyGroup>
 
   <ItemGroup>

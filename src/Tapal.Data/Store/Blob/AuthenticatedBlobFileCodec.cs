@@ -12,18 +12,34 @@ internal static class AuthenticatedBlobFileCodec
     private const int NoncePrefixSize = 8;
     private const int NonceSize = 12;
     private const int TagSize = 16;
-    private static readonly byte[] Magic = "TAPBLB01"u8.ToArray();
+    private const int AuthenticatedTerminalLength = -1;
+    private static readonly byte[] CurrentMagic = "TAPBLB02"u8.ToArray();
+    private static readonly byte[] LegacyMagic = "TAPBLB01"u8.ToArray();
+    private static readonly byte[] TerminalMarker = [0];
 
     public static bool IsEncryptedFile(string path)
     {
-        if (!File.Exists(path) || new FileInfo(path).Length < Magic.Length)
+        if (!File.Exists(path) || new FileInfo(path).Length < CurrentMagic.Length)
         {
             return false;
         }
 
-        Span<byte> prefix = stackalloc byte[Magic.Length];
+        Span<byte> prefix = stackalloc byte[CurrentMagic.Length];
         using var stream = File.OpenRead(path);
-        return stream.Read(prefix) == prefix.Length && prefix.SequenceEqual(Magic);
+        return stream.Read(prefix) == prefix.Length &&
+               (prefix.SequenceEqual(CurrentMagic) || prefix.SequenceEqual(LegacyMagic));
+    }
+
+    public static bool IsCurrentEncryptedFile(string path)
+    {
+        if (!File.Exists(path) || new FileInfo(path).Length < CurrentMagic.Length)
+        {
+            return false;
+        }
+
+        Span<byte> prefix = stackalloc byte[CurrentMagic.Length];
+        using var stream = File.OpenRead(path);
+        return stream.Read(prefix) == prefix.Length && prefix.SequenceEqual(CurrentMagic);
     }
 
     public static async Task<AuthenticatedBlobWriteResult> WriteAtomicallyAsync(
@@ -79,9 +95,10 @@ internal static class AuthenticatedBlobFileCodec
             FileShare.Read,
             bufferSize: ChunkSize,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var magic = new byte[Magic.Length];
+        var magic = new byte[CurrentMagic.Length];
         await input.ReadExactlyAsync(magic, cancellationToken);
-        if (!magic.AsSpan().SequenceEqual(Magic))
+        var usesAuthenticatedTerminal = magic.AsSpan().SequenceEqual(CurrentMagic);
+        if (!usesAuthenticatedTerminal && !magic.AsSpan().SequenceEqual(LegacyMagic))
         {
             throw new InvalidDataException("The mailbox blob does not use the authenticated format.");
         }
@@ -104,16 +121,31 @@ internal static class AuthenticatedBlobFileCodec
             var encodedLength = new byte[sizeof(int)];
             await input.ReadExactlyAsync(encodedLength, cancellationToken);
             var length = BinaryPrimitives.ReadInt32LittleEndian(encodedLength);
-            if (length is < 0 or > ChunkSize)
+            if (length > ChunkSize ||
+                (usesAuthenticatedTerminal && length < AuthenticatedTerminalLength) ||
+                (!usesAuthenticatedTerminal && length < 0) ||
+                (usesAuthenticatedTerminal && length == 0))
             {
                 throw new InvalidDataException("The mailbox blob record length is invalid.");
             }
 
-            var ciphertext = new byte[length];
+            var isTerminal = usesAuthenticatedTerminal
+                ? length == AuthenticatedTerminalLength
+                : length == 0;
+            if (isTerminal && !usesAuthenticatedTerminal && OperatingSystem.IsAndroid())
+            {
+                throw new InvalidDataException(
+                    "This legacy mailbox blob must be migrated on a desktop build before Android can open it.");
+            }
+
+            var encryptedLength = usesAuthenticatedTerminal && isTerminal
+                ? TerminalMarker.Length
+                : length;
+            var ciphertext = new byte[encryptedLength];
             var tag = new byte[TagSize];
             await input.ReadExactlyAsync(ciphertext, cancellationToken);
             await input.ReadExactlyAsync(tag, cancellationToken);
-            var clear = new byte[length];
+            var clear = new byte[encryptedLength];
             try
             {
                 aes.Decrypt(
@@ -122,8 +154,13 @@ internal static class AuthenticatedBlobFileCodec
                     tag,
                     clear,
                     AssociatedData(binding, chunkIndex, length));
-                if (length == 0)
+                if (isTerminal)
                 {
+                    if (usesAuthenticatedTerminal && !clear.AsSpan().SequenceEqual(TerminalMarker))
+                    {
+                        throw new InvalidDataException("The mailbox blob terminal record is invalid.");
+                    }
+
                     if (input.ReadByte() != -1)
                     {
                         throw new InvalidDataException("The mailbox blob has unauthenticated trailing data.");
@@ -162,7 +199,7 @@ internal static class AuthenticatedBlobFileCodec
         string binding,
         CancellationToken cancellationToken)
     {
-        await output.WriteAsync(Magic, cancellationToken);
+        await output.WriteAsync(CurrentMagic, cancellationToken);
         var encodedChunkSize = new byte[sizeof(int)];
         BinaryPrimitives.WriteInt32LittleEndian(encodedChunkSize, ChunkSize);
         await output.WriteAsync(encodedChunkSize, cancellationToken);
@@ -187,7 +224,8 @@ internal static class AuthenticatedBlobFileCodec
                         binding,
                         noncePrefix,
                         chunkIndex,
-                        ReadOnlyMemory<byte>.Empty,
+                        TerminalMarker,
+                        AuthenticatedTerminalLength,
                         cancellationToken);
                     break;
                 }
@@ -201,6 +239,7 @@ internal static class AuthenticatedBlobFileCodec
                     noncePrefix,
                     chunkIndex,
                     buffer.AsMemory(0, read),
+                    read,
                     cancellationToken);
                 if (chunkIndex == uint.MaxValue)
                 {
@@ -227,6 +266,7 @@ internal static class AuthenticatedBlobFileCodec
         byte[] noncePrefix,
         uint chunkIndex,
         ReadOnlyMemory<byte> clear,
+        int encodedLength,
         CancellationToken cancellationToken)
     {
         var ciphertext = new byte[clear.Length];
@@ -238,10 +278,10 @@ internal static class AuthenticatedBlobFileCodec
                 clear.Span,
                 ciphertext,
                 tag,
-                AssociatedData(binding, chunkIndex, clear.Length));
-            var encodedLength = new byte[sizeof(int)];
-            BinaryPrimitives.WriteInt32LittleEndian(encodedLength, clear.Length);
-            await output.WriteAsync(encodedLength, cancellationToken);
+                AssociatedData(binding, chunkIndex, encodedLength));
+            var encodedLengthBytes = new byte[sizeof(int)];
+            BinaryPrimitives.WriteInt32LittleEndian(encodedLengthBytes, encodedLength);
+            await output.WriteAsync(encodedLengthBytes, cancellationToken);
             await output.WriteAsync(ciphertext, cancellationToken);
             await output.WriteAsync(tag, cancellationToken);
         }

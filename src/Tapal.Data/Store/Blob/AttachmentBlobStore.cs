@@ -237,11 +237,32 @@ public sealed class AttachmentBlobStore
 
         try
         {
-            return await AuthenticatedBlobFileCodec.ReadAsync(
+            var usesCurrentFormat = AuthenticatedBlobFileCodec.IsCurrentEncryptedFile(path);
+            var bytes = await AuthenticatedBlobFileCodec.ReadAsync(
                 path,
                 key,
                 BindingForStorageKey(storageKey),
                 cancellationToken);
+            if (!usesCurrentFormat)
+            {
+                try
+                {
+                    using var content = new MemoryStream(bytes, writable: false);
+                    await AuthenticatedBlobFileCodec.WriteAtomicallyAsync(
+                        path,
+                        content,
+                        key,
+                        BindingForStorageKey(storageKey),
+                        cancellationToken);
+                }
+                catch
+                {
+                    CryptographicOperations.ZeroMemory(bytes);
+                    throw;
+                }
+            }
+
+            return bytes;
         }
         catch (Exception exception) when (TranslateBlobFailure(exception, out var translated))
         {

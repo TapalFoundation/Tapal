@@ -256,8 +256,14 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("OnboardingPrimaryActionDock", welcomeBlock, StringComparison.Ordinal);
         Assert.Contains("RowDefinitions=\"Auto,Auto\"", welcomeBlock, StringComparison.Ordinal);
         Assert.Contains("<StackPanel Grid.Row=\"1\"", welcomeBlock, StringComparison.Ordinal);
-        Assert.Contains("Orientation=\"Horizontal\"", welcomeBlock, StringComparison.Ordinal);
-        Assert.Contains("HorizontalAlignment=\"Right\"", welcomeBlock, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"OnboardingWelcomeActions\"", welcomeBlock, StringComparison.Ordinal);
+        Assert.Contains("<Style Selector=\"StackPanel.OnboardingWelcomeActions\">", theme, StringComparison.Ordinal);
+        Assert.Contains("<Setter Property=\"Orientation\" Value=\"Horizontal\" />", theme, StringComparison.Ordinal);
+        Assert.Contains(
+            "Grid.OnboardingWorkspace.CompactViewport StackPanel.OnboardingWelcomeActions",
+            theme,
+            StringComparison.Ordinal);
+        Assert.Contains("<Setter Property=\"Orientation\" Value=\"Vertical\" />", theme, StringComparison.Ordinal);
         Assert.Contains("Name=\"ExploreSampleMailButton\"", welcomeBlock, StringComparison.Ordinal);
         Assert.Contains("Name=\"GetStartedButton\"", welcomeBlock, StringComparison.Ordinal);
         Assert.True(

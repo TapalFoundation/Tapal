@@ -95,7 +95,8 @@
           Classes.DarkTheme="{Binding IsDarkSurfaceTheme}"
           Classes.ReducedMotion="{Binding IsReducedMotionEnabled}"
           Classes.HighContrast="{Binding IsHighContrastEnabled}">
-        <Grid Classes="OnboardingWorkspace"
+        <Grid Name="OnboardingWorkspace"
+              Classes="OnboardingWorkspace"
               IsVisible="{Binding IsFirstRunOnboardingActive}"
               ColumnDefinitions="5*,8,6*">
             <Border Classes="OnboardingIllustrationPane TopLevelCard OnboardingStoryCard"
@@ -184,7 +185,8 @@
                 </StackPanel>
             </Border>
 
-            <Border Grid.Column="2"
+            <Border Name="OnboardingActionPane"
+                    Grid.Column="2"
                     Classes="OnboardingActionPane TopLevelCard OnboardingSetupCard"
                     Tag="WindowDragBackground"
                     PointerPressed="OnWindowDragRegionPointerPressed">
@@ -215,7 +217,8 @@
                               VerticalAlignment="Stretch"
                               HorizontalAlignment="Center"
                               MaxWidth="760">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                            <ScrollViewer Padding="0,0,12,0"
+                                          VerticalScrollBarVisibility="Auto"
                                           HorizontalScrollBarVisibility="Disabled"
                                           AutomationProperties.Name="Getting Started story">
                                 <StackPanel Spacing="18"
@@ -241,8 +244,12 @@
                                             <Border Classes="OnboardingArchitectureMap"
                                                     AutomationProperties.Name="Tapal first minute map"
                                                     AutomationProperties.HelpText="Connect one mailbox, read the brief, review grouped cleanup choices, and approve each change before Tapal acts.">
-                                                <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="12">
-                                                    <Border Classes="OnboardingArchitectureNode">
+                                                <Grid Name="OnboardingArchitectureGrid"
+                                                      Classes="OnboardingArchitectureGrid"
+                                                      ColumnDefinitions="*,*,*,*"
+                                                      ColumnSpacing="12">
+                                                    <Border Name="OnboardingArchitectureStep1"
+                                                            Classes="OnboardingArchitectureNode OnboardingArchitectureStep1">
                                                         <StackPanel Classes="OnboardingJourneyStep">
                                                             <Border Classes="OnboardingJourneyMark">
                                                                 <TextBlock Text="01" Classes="OnboardingJourneyNumber"/>
@@ -253,7 +260,9 @@
                                                                        TextWrapping="Wrap"/>
                                                         </StackPanel>
                                                     </Border>
-                                                    <Border Grid.Column="1" Classes="OnboardingArchitectureNode">
+                                                    <Border Name="OnboardingArchitectureStep2"
+                                                            Grid.Column="1"
+                                                            Classes="OnboardingArchitectureNode OnboardingArchitectureStep2">
                                                         <StackPanel Classes="OnboardingJourneyStep">
                                                             <Border Classes="OnboardingJourneyMark">
                                                                 <TextBlock Text="02" Classes="OnboardingJourneyNumber"/>
@@ -264,7 +273,9 @@
                                                                        TextWrapping="Wrap"/>
                                                         </StackPanel>
                                                     </Border>
-                                                    <Border Grid.Column="2" Classes="OnboardingArchitectureNode">
+                                                    <Border Name="OnboardingArchitectureStep3"
+                                                            Grid.Column="2"
+                                                            Classes="OnboardingArchitectureNode OnboardingArchitectureStep3">
                                                         <StackPanel Classes="OnboardingJourneyStep">
                                                             <Border Classes="OnboardingJourneyMark">
                                                                 <TextBlock Text="03" Classes="OnboardingJourneyNumber"/>
@@ -275,7 +286,9 @@
                                                                        TextWrapping="Wrap"/>
                                                         </StackPanel>
                                                     </Border>
-                                                    <Border Grid.Column="3" Classes="OnboardingArchitectureNode">
+                                                    <Border Name="OnboardingArchitectureStep4"
+                                                            Grid.Column="3"
+                                                            Classes="OnboardingArchitectureNode OnboardingArchitectureStep4">
                                                         <StackPanel Classes="OnboardingJourneyStep">
                                                             <Border Classes="OnboardingJourneyMark">
                                                                 <TextBlock Text="04" Classes="OnboardingJourneyNumber"/>
@@ -349,9 +362,7 @@
                                                TextWrapping="Wrap"
                                                VerticalAlignment="Center"/>
                                     <StackPanel Grid.Row="1"
-                                                Orientation="Horizontal"
-                                                Spacing="10"
-                                                HorizontalAlignment="Right">
+                                                Classes="OnboardingWelcomeActions">
                                         <Button Name="ExploreSampleMailButton"
                                                 Content="Try Sample Mail"
                                                 Classes="OnboardingSecondaryButton"

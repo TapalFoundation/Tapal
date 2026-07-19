@@ -16,6 +16,7 @@ namespace Tapal.App.Views;
 
 public partial class MainWindow : UserControl
 {
+    private const double CompactOnboardingBreakpoint = 720;
     private const string WindowDragBackgroundTag = "WindowDragBackground";
     private const string AccountRailResizeTag = "AccountRail";
     private const string ConversationListResizeTag = "ConversationList";
@@ -29,6 +30,7 @@ public partial class MainWindow : UserControl
     private string? activePaneResizeTarget;
     private double activePaneResizeStartX;
     private double activePaneResizeStartWidth;
+    private bool? usesCompactOnboardingLayout;
 
     public static readonly AttachedProperty<bool> FocusWhenTrueProperty =
         AvaloniaProperty.RegisterAttached<MainWindow, InputElement, bool>("FocusWhenTrue");
@@ -71,6 +73,7 @@ public partial class MainWindow : UserControl
         AppResourceDiagnostics.WriteSnapshot("main-window-xaml-initialized");
         AddHandler(InputElement.KeyDownEvent, OnGlobalShortcutKeyDown, RoutingStrategies.Tunnel);
         AddHandler(InputElement.KeyDownEvent, OnFirstRunOnboardingShortcutKeyDown, RoutingStrategies.Tunnel);
+        SizeChanged += OnMainWindowSizeChanged;
         AttachedToVisualTree += OnAttachedToVisualTree;
         DetachedFromVisualTree += OnDetachedFromVisualTree;
     }
@@ -83,6 +86,9 @@ public partial class MainWindow : UserControl
         }
 
         isAttached = true;
+        Dispatcher.UIThread.Post(
+            () => RefreshOnboardingResponsiveLayout(Bounds.Width),
+            DispatcherPriority.Loaded);
         AppStartupTrace.Write("MainWindow.Opened: entered.");
         if (DataContext is MainWindowViewModel viewModel)
         {
@@ -185,6 +191,76 @@ public partial class MainWindow : UserControl
     public static bool GetFocusWhenTrue(InputElement element) => element.GetValue(FocusWhenTrueProperty);
 
     public static void SetFocusWhenTrue(InputElement element, bool value) => element.SetValue(FocusWhenTrueProperty, value);
+
+    private void OnMainWindowSizeChanged(object? sender, SizeChangedEventArgs args) =>
+        RefreshOnboardingResponsiveLayout(args.NewSize.Width);
+
+    private void RefreshOnboardingResponsiveLayout(double viewportWidth)
+    {
+        if (viewportWidth <= 0)
+        {
+            return;
+        }
+
+        var useCompactLayout = viewportWidth < CompactOnboardingBreakpoint;
+        if (usesCompactOnboardingLayout == useCompactLayout)
+        {
+            return;
+        }
+
+        var workspace = this.FindControl<Grid>("OnboardingWorkspace");
+        if (workspace is null)
+        {
+            return;
+        }
+
+        usesCompactOnboardingLayout = useCompactLayout;
+        ApplyOnboardingGridLayout(workspace, useCompactLayout);
+        AppStartupTrace.Write(
+            $"Onboarding viewport: width={viewportWidth:0.##}; compact={useCompactLayout}.");
+        if (useCompactLayout)
+        {
+            if (!workspace.Classes.Contains("CompactViewport"))
+            {
+                workspace.Classes.Add("CompactViewport");
+            }
+
+            return;
+        }
+
+        workspace.Classes.Remove("CompactViewport");
+    }
+
+    private static void ApplyOnboardingGridLayout(Grid workspace, bool useCompactLayout)
+    {
+        workspace.ColumnDefinitions = new ColumnDefinitions(useCompactLayout ? "*" : "5*,8,6*");
+
+        var actionPane = workspace.FindControl<Border>("OnboardingActionPane");
+        var architectureGrid = workspace.FindControl<Grid>("OnboardingArchitectureGrid");
+        var step1 = workspace.FindControl<Border>("OnboardingArchitectureStep1");
+        var step2 = workspace.FindControl<Border>("OnboardingArchitectureStep2");
+        var step3 = workspace.FindControl<Border>("OnboardingArchitectureStep3");
+        var step4 = workspace.FindControl<Border>("OnboardingArchitectureStep4");
+        if (actionPane is null || architectureGrid is null ||
+            step1 is null || step2 is null || step3 is null || step4 is null)
+        {
+            return;
+        }
+
+        Grid.SetColumn(actionPane, useCompactLayout ? 0 : 2);
+        architectureGrid.ColumnDefinitions = new ColumnDefinitions(useCompactLayout ? "*,*" : "*,*,*,*");
+        architectureGrid.RowDefinitions = new RowDefinitions(useCompactLayout ? "Auto,Auto" : "Auto");
+        architectureGrid.RowSpacing = useCompactLayout ? 12 : 0;
+
+        Grid.SetColumn(step1, 0);
+        Grid.SetRow(step1, 0);
+        Grid.SetColumn(step2, 1);
+        Grid.SetRow(step2, 0);
+        Grid.SetColumn(step3, useCompactLayout ? 0 : 2);
+        Grid.SetRow(step3, useCompactLayout ? 1 : 0);
+        Grid.SetColumn(step4, useCompactLayout ? 1 : 3);
+        Grid.SetRow(step4, useCompactLayout ? 1 : 0);
+    }
 
     private void OnGlobalShortcutKeyDown(object? sender, KeyEventArgs e)
     {

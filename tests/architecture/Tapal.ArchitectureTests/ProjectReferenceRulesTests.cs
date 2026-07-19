@@ -95,6 +95,39 @@ public sealed class ProjectReferenceRulesTests
         Assert.Contains("Content = mainView", app, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Mobile_hosts_supply_native_platform_services_to_bootstrap()
+    {
+        var bootstrap = File.ReadAllText(RepositoryFiles.FullPath("src/Tapal.Bootstrap/AppCompositionRoot.cs"));
+        var android = File.ReadAllText(RepositoryFiles.FullPath("src/Tapal.Platform.Android/MainActivity.cs"));
+        var ios = File.ReadAllText(RepositoryFiles.FullPath("src/Tapal.Platform.iOS/AppDelegate.cs"));
+        var iosProject = File.ReadAllText(
+            RepositoryFiles.FullPath("src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj"));
+
+        Assert.Contains("IPlatformServices? platformServices = null", bootstrap, StringComparison.Ordinal);
+        Assert.Contains("new AndroidPlatformServices(this)", android, StringComparison.Ordinal);
+        Assert.Contains("new IosPlatformServices()", ios, StringComparison.Ordinal);
+        Assert.Contains("platformServices: platformServices", android, StringComparison.Ordinal);
+        Assert.Contains("platformServices: platformServices", ios, StringComparison.Ordinal);
+        Assert.Contains("<AotCompileMaxDegreeOfParallelism", iosProject, StringComparison.Ordinal);
+        Assert.Contains(">1</AotCompileMaxDegreeOfParallelism>", iosProject, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Android_host_declares_compatible_theme_and_excludes_secrets_from_backup()
+    {
+        var activity = File.ReadAllText(RepositoryFiles.FullPath("src/Tapal.Platform.Android/MainActivity.cs"));
+        var theme = File.ReadAllText(
+            RepositoryFiles.FullPath("src/Tapal.Platform.Android/Resources/values/styles.xml"));
+        var manifest = File.ReadAllText(
+            RepositoryFiles.FullPath("src/Tapal.Platform.Android/Properties/AndroidManifest.xml"));
+
+        Assert.Contains("Theme = \"@style/TapalTheme.NoActionBar\"", activity, StringComparison.Ordinal);
+        Assert.Contains("Theme.AppCompat.DayNight.NoActionBar", theme, StringComparison.Ordinal);
+        Assert.Contains("android:allowBackup=\"false\"", manifest, StringComparison.Ordinal);
+        Assert.Contains("android:fullBackupContent=\"false\"", manifest, StringComparison.Ordinal);
+    }
+
     private static IReadOnlyCollection<string> ProjectReferences(string relativeProjectPath)
     {
         var document = XDocument.Load(RepositoryFiles.FullPath(relativeProjectPath));

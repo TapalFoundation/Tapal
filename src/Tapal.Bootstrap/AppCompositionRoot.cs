@@ -23,14 +23,16 @@ public static class AppCompositionRoot
     public static ServiceProvider Build(
         string? rootDirectory = null,
         bool? prefersReducedMotion = null,
-        bool? prefersDarkTheme = null)
+        bool? prefersDarkTheme = null,
+        IPlatformServices? platformServices = null)
     {
         var services = new ServiceCollection();
 
         services.AddSingleton<IPlatformServices>(_ =>
-            rootDirectory is null
+            platformServices ??
+            (rootDirectory is null
                 ? new DesktopPlatformServices()
-                : new LocalDevelopmentPlatformServices(rootDirectory, prefersReducedMotion, prefersDarkTheme));
+                : new LocalDevelopmentPlatformServices(rootDirectory, prefersReducedMotion, prefersDarkTheme)));
         services.AddSingleton<ISecretStore>(serviceProvider =>
             serviceProvider.GetRequiredService<IPlatformServices>().SecretStore);
         services.AddSingleton(serviceProvider =>

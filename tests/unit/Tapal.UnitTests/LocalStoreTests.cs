@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Tapal.Core.Contacts;
@@ -390,8 +391,14 @@ public sealed class LocalStoreTests
         var attachmentPath = Path.Combine(fixture.BlobRoot, attachment.StorageKey);
         var rawFile = await File.ReadAllBytesAsync(rawPath);
         var attachmentFile = await File.ReadAllBytesAsync(attachmentPath);
-        Assert.Equal("TAPBLB01", Encoding.ASCII.GetString(rawFile, 0, 8));
-        Assert.Equal("TAPBLB01", Encoding.ASCII.GetString(attachmentFile, 0, 8));
+        Assert.Equal("TAPBLB02", Encoding.ASCII.GetString(rawFile, 0, 8));
+        Assert.Equal("TAPBLB02", Encoding.ASCII.GetString(attachmentFile, 0, 8));
+        var rawFirstRecordLength = BinaryPrimitives.ReadInt32LittleEndian(rawFile.AsSpan(20, sizeof(int)));
+        var rawTerminalOffset = 20 + sizeof(int) + rawFirstRecordLength + 16;
+        Assert.Equal(
+            -1,
+            BinaryPrimitives.ReadInt32LittleEndian(rawFile.AsSpan(rawTerminalOffset, sizeof(int))));
+        Assert.Equal(rawTerminalOffset + sizeof(int) + 1 + 16, rawFile.Length);
         Assert.DoesNotContain(rawMime, Encoding.UTF8.GetString(rawFile), StringComparison.Ordinal);
         Assert.DoesNotContain(attachmentText, Encoding.UTF8.GetString(attachmentFile), StringComparison.Ordinal);
         Assert.Equal(rawMime, await fixture.Store.ReadRawMimeAsync(summary.Id, CancellationToken.None));
@@ -472,7 +479,7 @@ public sealed class LocalStoreTests
                 "Legacy private MIME",
                 Encoding.UTF8.GetString((await legacyStore.ReadBytesAsync(legacyKey, CancellationToken.None))!));
             var migrated = await File.ReadAllBytesAsync(legacyPath);
-            Assert.Equal("TAPBLB01", Encoding.ASCII.GetString(migrated, 0, 8));
+            Assert.Equal("TAPBLB02", Encoding.ASCII.GetString(migrated, 0, 8));
             Assert.DoesNotContain("Legacy private MIME", Encoding.UTF8.GetString(migrated), StringComparison.Ordinal);
         }
         finally
