@@ -17,7 +17,10 @@ namespace Tapal.App.Views;
 public partial class MainWindow : UserControl
 {
     private const double CompactOnboardingBreakpoint = 720;
-    private const double CompactMailboxBreakpoint = 820;
+    private const double CompactMailboxWidthBreakpoint = 720;
+    private const double CompactMailboxHeightBreakpoint = 560;
+    private const double TabletMailboxWidthBreakpoint = 1180;
+    private const double NarrowTabletReaderBreakpoint = 900;
     private const double CompactCommandBarHorizontalInset = 16;
     private const string WindowDragBackgroundTag = "WindowDragBackground";
     private const string AccountRailResizeTag = "AccountRail";
@@ -33,7 +36,8 @@ public partial class MainWindow : UserControl
     private double activePaneResizeStartX;
     private double activePaneResizeStartWidth;
     private bool? usesCompactOnboardingLayout;
-    private bool? usesCompactMailboxLayout;
+    private MailboxLayoutMode? mailboxLayoutMode;
+    private bool? usesNarrowTabletReaderLayout;
     private Grid? responsiveMailWorkspaceRoot;
     private Grid? responsiveMailboxWorkspace;
     private bool isResponsiveLayoutRefreshArmed;
@@ -94,7 +98,7 @@ public partial class MainWindow : UserControl
 
         isAttached = true;
         Dispatcher.UIThread.Post(
-            () => RefreshResponsiveLayouts(Bounds.Width),
+            () => RefreshResponsiveLayouts(Bounds.Size),
             DispatcherPriority.Loaded);
         AppStartupTrace.Write("MainWindow.Opened: entered.");
         if (DataContext is MainWindowViewModel viewModel)
@@ -204,11 +208,11 @@ public partial class MainWindow : UserControl
     public static void SetFocusWhenTrue(InputElement element, bool value) => element.SetValue(FocusWhenTrueProperty, value);
 
     private void OnMainWindowSizeChanged(object? sender, SizeChangedEventArgs args) =>
-        RefreshResponsiveLayouts(args.NewSize.Width);
+        RefreshResponsiveLayouts(args.NewSize);
 
     private void OnMainWindowLayoutUpdated(object? sender, EventArgs args)
     {
-        RefreshMailboxResponsiveLayout(Bounds.Width);
+        RefreshMailboxResponsiveLayout(Bounds.Size);
         var mailWorkspaceIsExpected =
             DataContext is not MainWindowViewModel { IsMailWorkspaceVisible: false };
         var hasRequiredMailbox =
@@ -233,10 +237,10 @@ public partial class MainWindow : UserControl
         LayoutUpdated += OnMainWindowLayoutUpdated;
     }
 
-    private void RefreshResponsiveLayouts(double viewportWidth)
+    private void RefreshResponsiveLayouts(Size viewportSize)
     {
-        RefreshOnboardingResponsiveLayout(viewportWidth);
-        RefreshMailboxResponsiveLayout(viewportWidth);
+        RefreshOnboardingResponsiveLayout(viewportSize.Width);
+        RefreshMailboxResponsiveLayout(viewportSize);
     }
 
     private void RefreshOnboardingResponsiveLayout(double viewportWidth)
@@ -306,8 +310,9 @@ public partial class MainWindow : UserControl
         Grid.SetRow(step4, useCompactLayout ? 1 : 0);
     }
 
-    private void RefreshMailboxResponsiveLayout(double viewportWidth)
+    private void RefreshMailboxResponsiveLayout(Size viewportSize)
     {
+        var viewportWidth = viewportSize.Width;
         if (viewportWidth <= 0)
         {
             return;
@@ -320,48 +325,71 @@ public partial class MainWindow : UserControl
         }
 
         var mailboxWorkspace = FindVisualControl<Grid>("MailboxWorkspace");
-        var useCompactLayout = viewportWidth < CompactMailboxBreakpoint;
+        var layoutMode = ResolveMailboxLayoutMode(viewportSize);
+        var useNarrowTabletReaderLayout =
+            layoutMode == MailboxLayoutMode.Tablet && viewportWidth < NarrowTabletReaderBreakpoint;
         var globalLayoutNeedsRefresh =
-            usesCompactMailboxLayout != useCompactLayout ||
+            mailboxLayoutMode != layoutMode ||
+            usesNarrowTabletReaderLayout != useNarrowTabletReaderLayout ||
             !ReferenceEquals(responsiveMailWorkspaceRoot, mailWorkspaceRoot);
         var mailboxLayoutNeedsRefresh =
             mailboxWorkspace is not null &&
             !ReferenceEquals(responsiveMailboxWorkspace, mailboxWorkspace);
         if (!globalLayoutNeedsRefresh && !mailboxLayoutNeedsRefresh)
         {
-            ConstrainCompactCommandBar(mailWorkspaceRoot, useCompactLayout, viewportWidth);
+            ConstrainCompactCommandBar(mailWorkspaceRoot, layoutMode, viewportWidth);
             return;
         }
 
-        usesCompactMailboxLayout = useCompactLayout;
+        mailboxLayoutMode = layoutMode;
+        usesNarrowTabletReaderLayout = useNarrowTabletReaderLayout;
         responsiveMailWorkspaceRoot = mailWorkspaceRoot;
         responsiveMailboxWorkspace = mailboxWorkspace;
-        SetClass(mailWorkspaceRoot, "CompactViewport", useCompactLayout);
-        ApplyGlobalCommandBarLayout(mailWorkspaceRoot, useCompactLayout, viewportWidth);
+        SetClass(mailWorkspaceRoot, "CompactViewport", layoutMode == MailboxLayoutMode.Compact);
+        SetClass(mailWorkspaceRoot, "TabletViewport", layoutMode == MailboxLayoutMode.Tablet);
+        SetClass(mailWorkspaceRoot, "NarrowTabletViewport", useNarrowTabletReaderLayout);
+        ApplyGlobalCommandBarLayout(mailWorkspaceRoot, layoutMode, viewportWidth);
 
         if (DataContext is MainWindowViewModel viewModel)
         {
-            viewModel.IsCompactMailboxLayout = useCompactLayout;
+            viewModel.IsCompactMailboxLayout = layoutMode == MailboxLayoutMode.Compact;
+            viewModel.IsTabletMailboxLayout = layoutMode == MailboxLayoutMode.Tablet;
         }
 
         if (mailboxWorkspace is not null)
         {
-            ApplyMailboxGridLayout(mailboxWorkspace, useCompactLayout);
+            ApplyMailboxGridLayout(mailboxWorkspace, layoutMode, useNarrowTabletReaderLayout);
         }
 
         AppStartupTrace.Write(
-            $"Mailbox viewport: width={viewportWidth:0.##}; compact={useCompactLayout}.");
+            $"Mailbox viewport: width={viewportWidth:0.##}; height={viewportSize.Height:0.##}; mode={layoutMode}.");
+    }
+
+    private static MailboxLayoutMode ResolveMailboxLayoutMode(Size viewportSize)
+    {
+        var hasCompactHeight =
+            viewportSize.Height > 0 && viewportSize.Height < CompactMailboxHeightBreakpoint;
+        if (viewportSize.Width < CompactMailboxWidthBreakpoint || hasCompactHeight)
+        {
+            return MailboxLayoutMode.Compact;
+        }
+
+        var isNativeMobilePlatform = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+        return isNativeMobilePlatform || viewportSize.Width < TabletMailboxWidthBreakpoint
+            ? MailboxLayoutMode.Tablet
+            : MailboxLayoutMode.Desktop;
     }
 
     private static void ApplyGlobalCommandBarLayout(
         Grid mailWorkspaceRoot,
-        bool useCompactLayout,
+        MailboxLayoutMode layoutMode,
         double viewportWidth)
     {
+        var useCompactLayout = layoutMode == MailboxLayoutMode.Compact;
         mailWorkspaceRoot.ColumnDefinitions =
             new ColumnDefinitions(useCompactLayout ? "*,0,0,0" : "*,Auto,Auto,Auto");
 
-        ConstrainCompactCommandBar(mailWorkspaceRoot, useCompactLayout, viewportWidth);
+        ConstrainCompactCommandBar(mailWorkspaceRoot, layoutMode, viewportWidth);
 
         var statusBarLayout = FindVisualControl<Grid>(mailWorkspaceRoot, "StatusBarLayout");
 
@@ -374,7 +402,7 @@ public partial class MainWindow : UserControl
 
     private static void ConstrainCompactCommandBar(
         Grid mailWorkspaceRoot,
-        bool useCompactLayout,
+        MailboxLayoutMode layoutMode,
         double viewportWidth)
     {
         var compactCommandBar =
@@ -384,7 +412,7 @@ public partial class MainWindow : UserControl
             return;
         }
 
-        if (!useCompactLayout)
+        if (layoutMode != MailboxLayoutMode.Compact)
         {
             compactCommandBar.Width = double.NaN;
             compactCommandBar.MaxWidth = double.PositiveInfinity;
@@ -396,10 +424,19 @@ public partial class MainWindow : UserControl
         compactCommandBar.MaxWidth = availableWidth;
     }
 
-    private static void ApplyMailboxGridLayout(Grid mailboxWorkspace, bool useCompactLayout)
+    private static void ApplyMailboxGridLayout(
+        Grid mailboxWorkspace,
+        MailboxLayoutMode layoutMode,
+        bool useNarrowTabletReaderLayout)
     {
+        var useCompactLayout = layoutMode == MailboxLayoutMode.Compact;
         mailboxWorkspace.ColumnDefinitions =
-            new ColumnDefinitions(useCompactLayout ? "0,0,*,0,0" : "Auto,Auto,Auto,Auto,*");
+            new ColumnDefinitions(layoutMode switch
+            {
+                MailboxLayoutMode.Compact => "0,0,*,0,0",
+                MailboxLayoutMode.Tablet => "0,0,Auto,Auto,*",
+                _ => "Auto,Auto,Auto,Auto,*"
+            });
 
         var contentWorkspace = FindVisualControl<Border>(mailboxWorkspace, "ContentWorkspacePane");
         var readerHeader = FindVisualControl<Grid>(mailboxWorkspace, "ReaderHeaderLayout");
@@ -416,12 +453,35 @@ public partial class MainWindow : UserControl
             return;
         }
 
-        readerHeader.ColumnDefinitions =
-            new ColumnDefinitions(useCompactLayout ? "*,Auto" : "44,*,Auto");
+        readerHeader.ColumnDefinitions = new ColumnDefinitions(
+            useCompactLayout
+                ? "*,Auto"
+                : useNarrowTabletReaderLayout
+                    ? "44,*"
+                    : "44,*,Auto");
+        readerHeader.RowDefinitions = new RowDefinitions(
+            useNarrowTabletReaderLayout ? "Auto,Auto,Auto" : "Auto,Auto");
+
+        Grid.SetRow(readerSender, 0);
         Grid.SetColumn(readerSender, useCompactLayout ? 0 : 1);
-        Grid.SetColumn(readerMetadata, useCompactLayout ? 1 : 2);
+
+        Grid.SetRow(readerMetadata, useNarrowTabletReaderLayout ? 1 : 0);
+        Grid.SetColumn(
+            readerMetadata,
+            useCompactLayout ? 1 : useNarrowTabletReaderLayout ? 1 : 2);
+        readerMetadata.HorizontalAlignment =
+            useNarrowTabletReaderLayout ? Avalonia.Layout.HorizontalAlignment.Left : Avalonia.Layout.HorizontalAlignment.Right;
+
+        Grid.SetRow(readerActions, useNarrowTabletReaderLayout ? 2 : 1);
         Grid.SetColumn(readerActions, useCompactLayout ? 0 : 1);
-        Grid.SetColumnSpan(readerActions, 2);
+        Grid.SetColumnSpan(readerActions, useNarrowTabletReaderLayout ? 1 : 2);
+    }
+
+    private enum MailboxLayoutMode
+    {
+        Compact,
+        Tablet,
+        Desktop
     }
 
     private T? FindVisualControl<T>(string name)

@@ -1885,12 +1885,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     private bool isCompactMailboxLayout;
 
     [ObservableProperty]
+    private bool isTabletMailboxLayout;
+
+    [ObservableProperty]
     private bool isCompactMailboxReaderOpen;
+
+    [ObservableProperty]
+    private bool isTabletContextRailOpen;
 
     private const double SidebarPaneMinimumWidth = 188;
     private const double SidebarPaneMaximumWidth = 340;
     private const double MessageListPaneMinimumWidth = 300;
     private const double MessageListPaneMaximumWidth = 560;
+    private const double TabletMessageListPaneMaximumWidth = 360;
     private const double RightRailPaneMinimumWidth = 164;
     private const double RightRailPaneMaximumWidth = 300;
     private double sidebarPaneExpandedWidth = 236;
@@ -1931,15 +1938,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     public double MessageListPaneContentOpacity => IsMessageListPaneVisible ? 1 : 0;
 
     public bool IsResponsiveSidebarPaneVisible =>
-        !IsCompactMailboxLayout && IsSidebarPaneVisible;
+        !IsCompactMailboxLayout && !IsTabletMailboxLayout && IsSidebarPaneVisible;
 
     public bool IsResponsiveMessageListPaneVisible =>
         IsCompactMailboxLayout
             ? !IsCompactMailboxReaderActive
-            : IsMessageListPaneVisible;
+            : IsTabletMailboxLayout
+                ? IsMessageListPaneVisible && !IsTabletContextRailOpen
+                : IsMessageListPaneVisible;
 
     public double ResponsiveMessageListPaneWidth =>
-        IsCompactMailboxLayout ? double.NaN : MessageListPaneWidth;
+        IsCompactMailboxLayout
+            ? double.NaN
+            : IsTabletMailboxLayout
+                ? IsResponsiveMessageListPaneVisible
+                    ? Math.Clamp(
+                        messageListPaneExpandedWidth,
+                        MessageListPaneMinimumWidth,
+                        TabletMessageListPaneMaximumWidth)
+                    : 0
+                : MessageListPaneWidth;
 
     public double ResponsiveMessageListPaneOpacity =>
         IsResponsiveMessageListPaneVisible ? 1 : 0;
@@ -1956,12 +1974,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         IsResponsiveContentWorkspaceVisible ? 1 : 0;
 
     public bool IsResponsiveRightRailVisible =>
-        !IsCompactMailboxLayout && IsRightRailVisible;
+        IsTabletMailboxLayout
+            ? IsTabletContextRailOpen
+            : !IsCompactMailboxLayout && IsRightRailVisible;
+
+    public double ResponsiveRightRailPaneWidth =>
+        IsResponsiveRightRailVisible ? rightRailPaneExpandedWidth : 0;
+
+    public double ResponsiveRightRailPaneOpacity =>
+        IsResponsiveRightRailVisible ? 1 : 0;
+
+    public double ResponsiveRightRailContentOpacity =>
+        IsResponsiveRightRailVisible ? 1 : 0;
 
     public bool IsCompactMailboxReaderActive =>
         IsCompactMailboxLayout && IsCompactMailboxReaderOpen && HasSelectedMessage;
 
-    public bool IsCompactDailyBriefSecondaryVisible => !IsCompactMailboxLayout;
+    public bool IsAdaptiveDailyBriefSecondaryVisible =>
+        !IsCompactMailboxLayout && !IsTabletMailboxLayout;
 
     public double RightRailPaneWidth => IsRightRailVisible ? rightRailPaneExpandedWidth : 0;
 
@@ -2010,6 +2040,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         get
         {
+            if (IsTabletMailboxLayout && IsTabletContextRailOpen)
+            {
+                return "Show Conversation List";
+            }
+
             if (IsCompanionInspectorOpen)
             {
                 return "Show Conversation List";
@@ -2023,6 +2058,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         get
         {
+            if (IsTabletMailboxLayout && IsTabletContextRailOpen)
+            {
+                return "Closes the tablet Context Rail and restores the Conversation List.";
+            }
+
             if (IsCompanionInspectorOpen)
             {
                 return "Closes the open companion panel and restores the Conversation List.";
@@ -2035,18 +2075,30 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     public string MessageListPaneToggleToolTip =>
-        IsCompanionInspectorOpen || !IsMessageListPaneVisible ? "Show Conversation List" : "Hide Conversation List";
+        IsTabletMailboxLayout && IsTabletContextRailOpen ||
+        IsCompanionInspectorOpen ||
+        !IsMessageListPaneVisible
+            ? "Show Conversation List"
+            : "Hide Conversation List";
 
     public string RightRailPaneToggleLabel =>
-        IsRightRailVisible ? "Collapse Context Rail" : "Expand Context Rail";
+        IsTabletMailboxLayout
+            ? IsTabletContextRailOpen ? "Close Context Rail" : "Open Context Rail"
+            : IsRightRailVisible ? "Collapse Context Rail" : "Expand Context Rail";
 
     public string RightRailPaneToggleHelpText =>
-        IsRightRailVisible
+        IsTabletMailboxLayout
+            ? IsTabletContextRailOpen
+                ? "Closes the tablet Context Rail and restores the Conversation List."
+                : "Opens the tablet Context Rail with Cleanup, Calendar, Contacts, Tasks, Files, Assistant, Mail Setup, Helpers, Activity, Settings, Commands, and Shortcuts."
+            : IsRightRailVisible
             ? "Hides the Context Rail completely. Restore it from the Global Command Bar."
             : "Restores the Context Rail with Cleanup, Calendar, Contacts, Tasks, Files, Assistant, Mail Setup, Helpers, Activity, Settings, Commands, and Shortcuts.";
 
     public string RightRailPaneToggleToolTip =>
-        IsRightRailVisible ? "Hide Context Rail" : "Show Context Rail";
+        IsTabletMailboxLayout
+            ? IsTabletContextRailOpen ? "Close Context Rail" : "Open Context Rail"
+            : IsRightRailVisible ? "Hide Context Rail" : "Show Context Rail";
 
     public double ContentWorkspaceOpacity => IsContentWorkspaceVisible ? 1 : 0;
 
@@ -2107,6 +2159,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         rightRailPaneExpandedWidth = width;
         OnPropertyChanged(nameof(RightRailPaneWidth));
+        OnPropertyChanged(nameof(ResponsiveRightRailPaneWidth));
     }
 
     [ObservableProperty]
@@ -15653,6 +15706,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void ToggleMessageList()
     {
+        if (IsTabletMailboxLayout && IsTabletContextRailOpen)
+        {
+            IsTabletContextRailOpen = false;
+            IsMessageListVisible = true;
+            StatusText = "Conversation List expanded";
+            return;
+        }
+
         if (IsCompanionInspectorOpen)
         {
             IsMessageListVisible = true;
@@ -15668,6 +15729,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void ToggleRightRail()
     {
+        if (IsTabletMailboxLayout)
+        {
+            IsTabletContextRailOpen = !IsTabletContextRailOpen;
+            if (!IsTabletContextRailOpen)
+            {
+                IsMessageListVisible = true;
+            }
+
+            StatusText = IsTabletContextRailOpen ? "Context Rail opened" : "Context Rail closed";
+            return;
+        }
+
         IsRightRailVisible = !IsRightRailVisible;
         StatusText = IsRightRailVisible ? "Context Rail expanded" : "Context Rail collapsed";
     }
@@ -15735,8 +15808,25 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         NotifyResponsiveMailboxLayoutChanged();
     }
 
+    partial void OnIsTabletMailboxLayoutChanged(bool value)
+    {
+        if (!value)
+        {
+            IsTabletContextRailOpen = false;
+        }
+
+        NotifyResponsiveMailboxLayoutChanged();
+        NotifyPaneToggleAffordanceChanged();
+    }
+
     partial void OnIsCompactMailboxReaderOpenChanged(bool value) =>
         NotifyResponsiveMailboxLayoutChanged();
+
+    partial void OnIsTabletContextRailOpenChanged(bool value)
+    {
+        NotifyResponsiveMailboxLayoutChanged();
+        NotifyPaneToggleAffordanceChanged();
+    }
 
     partial void OnIsStatusBarVisibleChanged(bool value) =>
         NotifyPaneToggleAffordanceChanged();
@@ -15770,8 +15860,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(IsResponsiveContentWorkspaceVisible));
         OnPropertyChanged(nameof(ResponsiveContentWorkspaceOpacity));
         OnPropertyChanged(nameof(IsResponsiveRightRailVisible));
+        OnPropertyChanged(nameof(ResponsiveRightRailPaneWidth));
+        OnPropertyChanged(nameof(ResponsiveRightRailPaneOpacity));
+        OnPropertyChanged(nameof(ResponsiveRightRailContentOpacity));
         OnPropertyChanged(nameof(IsCompactMailboxReaderActive));
-        OnPropertyChanged(nameof(IsCompactDailyBriefSecondaryVisible));
+        OnPropertyChanged(nameof(IsAdaptiveDailyBriefSecondaryVisible));
     }
 
     partial void OnIsCommandPaletteOpenChanged(bool value) =>

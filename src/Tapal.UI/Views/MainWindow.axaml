@@ -1106,6 +1106,81 @@
                     </Button>
                 </StackPanel>
             </Grid>
+            <Grid Name="TabletGlobalCommandBarLayout"
+                  Classes="TabletGlobalCommandBarLayout"
+                  ColumnDefinitions="38,*,38,38,38,38"
+                  ColumnSpacing="7"
+                  HorizontalAlignment="Stretch"
+                  ClipToBounds="True">
+                <Button Classes="CommunicationModeButton Active TabletMailModeButton"
+                        ToolTip.Tip="Mail"
+                        AutomationProperties.Name="Mail mode, selected"
+                        AutomationProperties.HelpText="Shows mail accounts, conversations, message content, and mail tools."
+                        Command="{Binding OpenMailWorkspaceCommand}">
+                    <Path Classes="IconPath" Data="{StaticResource IconMail}" Width="15" Height="15"/>
+                </Button>
+                <Grid Grid.Column="1"
+                      Classes="MailSearchField TabletMailSearchField"
+                      ColumnDefinitions="Auto,*">
+                    <Path Classes="IconPath" Data="{StaticResource IconSearch}" Width="14" Height="14" Margin="9,0,6,0" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="1"
+                             Classes="ToolbarSearchBox"
+                             Text="{Binding SearchText}"
+                             Watermark="Search mail"
+                             IsEnabled="{Binding HasRealAccounts}"
+                             AutomationProperties.Name="Search mail"
+                             AutomationProperties.HelpText="Searches the current mailbox. Active filters appear below as removable chips."
+                             MinWidth="0"
+                             HorizontalAlignment="Stretch"
+                             MinHeight="32"/>
+                </Grid>
+                <Button Grid.Column="2"
+                        Classes="GlobalPrimaryActionButton TabletGlobalPrimaryActionButton"
+                        ToolTip.Tip="Connect mail"
+                        AutomationProperties.Name="Connect mail"
+                        AutomationProperties.HelpText="Connect a mail account to begin using the Mail communication mode."
+                        IsVisible="{Binding IsNoAccountState}"
+                        Command="{Binding AddMailAccountCommand}">
+                    <Path Classes="GlobalPrimaryActionIcon" Data="{StaticResource IconMail}" Width="15" Height="15"/>
+                </Button>
+                <Button Grid.Column="2"
+                        Classes="GlobalPrimaryActionButton TabletGlobalPrimaryActionButton"
+                        ToolTip.Tip="New message"
+                        AutomationProperties.Name="New message"
+                        AutomationProperties.HelpText="Composes a new email message. Keyboard shortcut: Ctrl+N."
+                        IsVisible="{Binding HasRealAccounts}"
+                        Command="{Binding ComposeNewCommand}">
+                    <Path Classes="GlobalPrimaryActionIcon" Data="{StaticResource IconCompose}" Width="15" Height="15"/>
+                </Button>
+                <Button Grid.Column="3"
+                        Classes="MailIconButton TabletPaneButton"
+                        Classes.Active="{Binding IsResponsiveMessageListPaneVisible}"
+                        ToolTip.Tip="{Binding MessageListPaneToggleToolTip}"
+                        AutomationProperties.Name="{Binding MessageListPaneToggleLabel}"
+                        AutomationProperties.HelpText="{Binding MessageListPaneToggleHelpText}"
+                        IsEnabled="{Binding HasRealAccounts}"
+                        Command="{Binding ToggleMessageListCommand}">
+                    <Path Classes="IconPath" Data="{StaticResource IconView}" Width="16" Height="16"/>
+                </Button>
+                <Button Grid.Column="4"
+                        Classes="MailIconButton TabletPaneButton"
+                        Classes.Active="{Binding IsResponsiveRightRailVisible}"
+                        ToolTip.Tip="{Binding RightRailPaneToggleToolTip}"
+                        AutomationProperties.Name="{Binding RightRailPaneToggleLabel}"
+                        AutomationProperties.HelpText="{Binding RightRailPaneToggleHelpText}"
+                        Command="{Binding ToggleRightRailCommand}">
+                    <Path Classes="IconPath" Data="{StaticResource IconPanelRight}" Width="16" Height="16"/>
+                </Button>
+                <Button Grid.Column="5"
+                        Classes="MailIconButton TabletPaneButton"
+                        Classes.Active="{Binding IsStatusBarVisible}"
+                        ToolTip.Tip="{Binding StatusBarToggleToolTip}"
+                        AutomationProperties.Name="{Binding StatusBarToggleLabel}"
+                        AutomationProperties.HelpText="{Binding StatusBarToggleHelpText}"
+                        Command="{Binding ToggleStatusBarCommand}">
+                    <Path Classes="IconPath" Data="{StaticResource IconStatusBar}" Width="16" Height="16"/>
+                </Button>
+            </Grid>
             <Grid Name="CompactGlobalCommandBarLayout"
                   Classes="CompactGlobalCommandBarLayout"
                   ColumnDefinitions="38,*,38"
@@ -1716,7 +1791,8 @@
                                             <TextBlock Text="{Binding ConnectedDailyBriefSampleBoundaryTitle}"
                                                        Classes="ConnectedDailyBriefDemoTitle"/>
                                             <TextBlock Text="{Binding ConnectedDailyBriefSampleBoundaryDetail}"
-                                                       Classes="ConnectedDailyBriefDemoDetail"
+                                                       Classes="ConnectedDailyBriefDemoDetail CompactDailyBriefSecondary"
+                                                       IsVisible="{Binding IsAdaptiveDailyBriefSecondaryVisible}"
                                                        TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Grid>
@@ -1724,11 +1800,11 @@
                                 <TextBlock Grid.Row="2"
                                            Text="{Binding ConnectedDailyBriefSummary}"
                                            Classes="ConnectedDailyBriefBody CompactDailyBriefSecondary"
-                                           IsVisible="{Binding IsCompactDailyBriefSecondaryVisible}"
+                                           IsVisible="{Binding IsAdaptiveDailyBriefSecondaryVisible}"
                                            TextWrapping="Wrap"/>
                                 <Grid Grid.Row="3"
                                       Classes="CompactDailyBriefSecondary"
-                                      IsVisible="{Binding IsCompactDailyBriefSecondaryVisible}"
+                                      IsVisible="{Binding IsAdaptiveDailyBriefSecondaryVisible}"
                                       ColumnDefinitions="*,*,*"
                                       ColumnSpacing="6">
                                     <Border Classes="ConnectedDailyBriefMetric"
@@ -1761,7 +1837,7 @@
                                 <TextBlock Grid.Row="4"
                                            Text="{Binding ConnectedDailyBriefLaneSummary}"
                                            Classes="ConnectedDailyBriefLaneSummary CompactDailyBriefSecondary"
-                                           IsVisible="{Binding IsCompactDailyBriefSecondaryVisible}"
+                                           IsVisible="{Binding IsAdaptiveDailyBriefSecondaryVisible}"
                                            TextWrapping="Wrap"
                                            AutomationProperties.Name="{Binding ConnectedDailyBriefLaneAccessibilityLabel}"
                                            AutomationProperties.HelpText="Now, Action, Read, Later, and Review are Tapal's one local Daily Brief taxonomy."/>
@@ -1787,7 +1863,7 @@
                                                    TextTrimming="CharacterEllipsis"/>
                                         <TextBlock Text="{Binding ConnectedDailyBriefPriorityRationale}"
                                                    Classes="ConnectedDailyBriefPriorityRationale CompactDailyBriefSecondary"
-                                                   IsVisible="{Binding IsCompactDailyBriefSecondaryVisible}"
+                                                   IsVisible="{Binding IsAdaptiveDailyBriefSecondaryVisible}"
                                                    TextWrapping="Wrap"/>
                                         <WrapPanel Orientation="Horizontal">
                                             <Button Content="Open"
@@ -1855,7 +1931,8 @@
                                       ColumnDefinitions="*,Auto,Auto"
                                       ColumnSpacing="6">
                                     <TextBlock Text="{Binding ConnectedDailyBriefNextAction}"
-                                               Classes="ConnectedDailyBriefActionText"
+                                               Classes="ConnectedDailyBriefActionText CompactDailyBriefSecondary"
+                                               IsVisible="{Binding IsAdaptiveDailyBriefSecondaryVisible}"
                                                TextWrapping="Wrap"
                                                VerticalAlignment="Center"/>
                                     <Button Grid.Column="1"
@@ -3119,8 +3196,8 @@
                     Grid.Row="1"
                     Grid.Column="2"
                     Classes="AppleCompanionRail TopLevelCard ContextRailCard"
-                    Width="{Binding RightRailPaneWidth}"
-                    Opacity="{Binding RightRailPaneOpacity}"
+                    Width="{Binding ResponsiveRightRailPaneWidth}"
+                    Opacity="{Binding ResponsiveRightRailPaneOpacity}"
                     ClipToBounds="True"
                     IsHitTestVisible="True"
                     IsVisible="{Binding IsResponsiveRightRailVisible}"
@@ -3135,8 +3212,8 @@
                 <Grid>
                     <ScrollViewer Classes="RightRailMenuScroller"
                                   Margin="10,12,10,10"
-                                  Opacity="{Binding RightRailContentOpacity}"
-                                  IsHitTestVisible="{Binding IsRightRailVisible}"
+                                  Opacity="{Binding ResponsiveRightRailContentOpacity}"
+                                  IsHitTestVisible="{Binding IsResponsiveRightRailVisible}"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto"
                                   AutomationProperties.Name="{Binding RightRailRegionAccessibilityName}"

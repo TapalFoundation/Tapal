@@ -3691,8 +3691,8 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("Grid.ColumnSpan=\"4\"", toolbarOpeningTag, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"New message\"", toolbarBlock, StringComparison.Ordinal);
         Assert.Contains(railMarker, xaml, StringComparison.Ordinal);
-        Assert.Contains("Width=\"{Binding RightRailPaneWidth}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Opacity=\"{Binding RightRailPaneOpacity}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Width=\"{Binding ResponsiveRightRailPaneWidth}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Opacity=\"{Binding ResponsiveRightRailPaneOpacity}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsVisible=\"{Binding IsMailWorkspaceVisible}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Classes=\"RightRailMenuScroller\"", xaml, StringComparison.Ordinal);
         Assert.Contains("VerticalScrollBarVisibility=\"Auto\"", xaml, StringComparison.Ordinal);
@@ -4581,8 +4581,8 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("Classes=\"PaneResizeHandle\"", inboxShellBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Resize Account Rail\"", inboxShellBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Resize Conversation List\"", inboxShellBlock, StringComparison.Ordinal);
-        Assert.Contains("Width=\"{Binding RightRailPaneWidth}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Opacity=\"{Binding RightRailPaneOpacity}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Width=\"{Binding ResponsiveRightRailPaneWidth}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Opacity=\"{Binding ResponsiveRightRailPaneOpacity}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("ToggleMessageListCommand", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"{Binding SidebarPaneToggleLabel}\"", toolbarBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"{Binding MessageListPaneToggleLabel}\"", toolbarBlock, StringComparison.Ordinal);
@@ -5118,10 +5118,10 @@ public sealed class MainWindowViewModelTests
         var viewModel = fixture.ViewModel;
 
         Assert.True(viewModel.HasSelectedMessage);
-        Assert.True(viewModel.IsCompactDailyBriefSecondaryVisible);
+        Assert.True(viewModel.IsAdaptiveDailyBriefSecondaryVisible);
         viewModel.IsCompactMailboxLayout = true;
 
-        Assert.False(viewModel.IsCompactDailyBriefSecondaryVisible);
+        Assert.False(viewModel.IsAdaptiveDailyBriefSecondaryVisible);
         Assert.True(viewModel.IsResponsiveMessageListPaneVisible);
         Assert.False(viewModel.IsResponsiveContentWorkspaceVisible);
         Assert.False(viewModel.IsResponsiveSidebarPaneVisible);
@@ -5144,7 +5144,7 @@ public sealed class MainWindowViewModelTests
         viewModel.IsCompactMailboxLayout = false;
 
         Assert.False(viewModel.IsCompactMailboxReaderOpen);
-        Assert.True(viewModel.IsCompactDailyBriefSecondaryVisible);
+        Assert.True(viewModel.IsAdaptiveDailyBriefSecondaryVisible);
         Assert.True(viewModel.IsResponsiveSidebarPaneVisible);
         Assert.True(viewModel.IsResponsiveMessageListPaneVisible);
         Assert.True(viewModel.IsResponsiveContentWorkspaceVisible);
@@ -5158,6 +5158,62 @@ public sealed class MainWindowViewModelTests
 
         var selectedFolder = Assert.IsType<FolderNodeViewModel>(viewModel.SelectedFolder);
         Assert.Equal(WellKnownFolder.Inbox, selectedFolder.Kind);
+    }
+
+    [Fact]
+    public async Task Tablet_mailbox_uses_a_two_pane_split_and_on_demand_context_rail()
+    {
+        using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
+        var viewModel = fixture.ViewModel;
+
+        viewModel.IsTabletMailboxLayout = true;
+
+        Assert.False(viewModel.IsResponsiveSidebarPaneVisible);
+        Assert.True(viewModel.IsResponsiveMessageListPaneVisible);
+        Assert.Equal(360, viewModel.ResponsiveMessageListPaneWidth);
+        Assert.True(viewModel.IsResponsiveContentWorkspaceVisible);
+        Assert.False(viewModel.IsResponsiveRightRailVisible);
+        Assert.Equal(0, viewModel.ResponsiveRightRailPaneWidth);
+        Assert.False(viewModel.IsAdaptiveDailyBriefSecondaryVisible);
+        Assert.Equal("Open Context Rail", viewModel.RightRailPaneToggleLabel);
+
+        viewModel.ToggleRightRailCommand.Execute(null);
+
+        Assert.True(viewModel.IsTabletContextRailOpen);
+        Assert.False(viewModel.IsResponsiveMessageListPaneVisible);
+        Assert.Equal(0, viewModel.ResponsiveMessageListPaneWidth);
+        Assert.True(viewModel.IsResponsiveContentWorkspaceVisible);
+        Assert.True(viewModel.IsResponsiveRightRailVisible);
+        Assert.Equal(viewModel.RightRailPaneWidth, viewModel.ResponsiveRightRailPaneWidth);
+        Assert.Equal(1, viewModel.ResponsiveRightRailPaneOpacity);
+        Assert.Equal(1, viewModel.ResponsiveRightRailContentOpacity);
+        Assert.Equal("Close Context Rail", viewModel.RightRailPaneToggleLabel);
+        Assert.Equal("Show Conversation List", viewModel.MessageListPaneToggleLabel);
+
+        viewModel.ToggleMessageListCommand.Execute(null);
+
+        Assert.False(viewModel.IsTabletContextRailOpen);
+        Assert.True(viewModel.IsResponsiveMessageListPaneVisible);
+
+        viewModel.ToggleRightRailCommand.Execute(null);
+        viewModel.IsMessageListVisible = false;
+        viewModel.ToggleRightRailCommand.Execute(null);
+
+        Assert.False(viewModel.IsTabletContextRailOpen);
+        Assert.True(viewModel.IsMessageListVisible);
+        Assert.True(viewModel.IsResponsiveMessageListPaneVisible);
+        Assert.Equal(360, viewModel.ResponsiveMessageListPaneWidth);
+
+        viewModel.ResizeMessageListPane(330);
+        Assert.Equal(330, viewModel.ResponsiveMessageListPaneWidth);
+
+        viewModel.IsTabletMailboxLayout = false;
+
+        Assert.False(viewModel.IsTabletContextRailOpen);
+        Assert.True(viewModel.IsResponsiveSidebarPaneVisible);
+        Assert.Equal(330, viewModel.ResponsiveMessageListPaneWidth);
+        Assert.True(viewModel.IsResponsiveRightRailVisible);
+        Assert.True(viewModel.IsAdaptiveDailyBriefSecondaryVisible);
     }
 
     [Fact]

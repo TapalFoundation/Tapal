@@ -41,6 +41,6 @@ jobs:
       - name: Restore Android workload
         run: dotnet workload restore src/Tapal.Platform.Android/Tapal.Platform.Android.csproj
       - name: Restore Android host
-        run: dotnet restore src/Tapal.Platform.Android/Tapal.Platform.Android.csproj
+        run: dotnet restore src/Tapal.Platform.Android/Tapal.Platform.Android.csproj -p:Configuration=Release
       - name: Build Android Release
         run: dotnet build src/Tapal.Platform.Android/Tapal.Platform.Android.csproj --framework net10.0-android --configuration Release --no-restore -m:1 /nodeReuse:false

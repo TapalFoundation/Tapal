@@ -33,7 +33,7 @@ jobs:
       - name: Restore iOS workload
         run: dotnet workload restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj
       - name: Restore iOS simulator host
-        run: dotnet restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --runtime iossimulator-arm64
+        run: dotnet restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --runtime iossimulator-arm64 -p:Configuration=Release
       - name: Build iOS simulator Release
         run: dotnet build src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --framework net10.0-ios --configuration Release --runtime iossimulator-arm64 --no-restore -m:1 /nodeReuse:false
       - name: Verify iPhone and iPad device families

@@ -10,6 +10,7 @@ namespace Tapal.Platform.Android;
 [Activity(
     Label = "Tapal",
     Theme = "@style/TapalTheme.NoActionBar",
+    Icon = "@mipmap/ic_launcher",
     MainLauncher = true,
     Exported = true,
     LaunchMode = LaunchMode.SingleTop,

@@ -1153,11 +1153,22 @@
     <Setter Property="BoxShadow" Value="0 1 5 0 #12000000" />
   </Style>
 
+  <Style Selector="Grid.MailWindow.TabletViewport Border.AppleMailToolbar">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Padding" Value="10,7" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="0 1 5 0 #12000000" />
+  </Style>
+
   <Style Selector="Grid.MailWindow.CompactViewport Button.FutureCommunicationMode">
     <Setter Property="IsVisible" Value="False" />
   </Style>
 
   <Style Selector="Grid.CompactGlobalCommandBarLayout">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.TabletGlobalCommandBarLayout">
     <Setter Property="IsVisible" Value="False" />
   </Style>
 
@@ -1167,6 +1178,47 @@
 
   <Style Selector="Grid.MailWindow.CompactViewport Grid.CompactGlobalCommandBarLayout">
     <Setter Property="IsVisible" Value="True" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.TabletViewport Grid.DesktopGlobalCommandBarLayout">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.TabletViewport Grid.TabletGlobalCommandBarLayout">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+
+  <Style Selector="Button.TabletMailModeButton">
+    <Setter Property="Width" Value="38" />
+    <Setter Property="MinWidth" Value="38" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Padding" Value="9,7" />
+  </Style>
+
+  <Style Selector="Button.TabletGlobalPrimaryActionButton">
+    <Setter Property="Width" Value="38" />
+    <Setter Property="MinWidth" Value="38" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Padding" Value="10,7" />
+  </Style>
+
+  <Style Selector="Button.TabletPaneButton">
+    <Setter Property="Width" Value="38" />
+    <Setter Property="MinWidth" Value="38" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Padding" Value="9,7" />
+  </Style>
+
+  <Style Selector="Grid.TabletMailSearchField">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MaxWidth" Value="560" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <Style Selector="Grid.TabletMailSearchField TextBox.ToolbarSearchBox">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
 
   <Style Selector="Button.CompactMailModeButton">
@@ -1226,6 +1278,12 @@
   <Style Selector="Grid.MailWindow.CompactViewport Border.ApplicationStatusBar">
     <Setter Property="Margin" Value="0" />
     <Setter Property="Padding" Value="10,5" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="0 -1 4 0 #0D000000" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.TabletViewport Border.ApplicationStatusBar">
+    <Setter Property="Margin" Value="0" />
     <Setter Property="CornerRadius" Value="0" />
     <Setter Property="BoxShadow" Value="0 -1 4 0 #0D000000" />
   </Style>
@@ -1545,6 +1603,10 @@
     <Setter Property="IsVisible" Value="True" />
   </Style>
 
+  <Style Selector="Grid.MailWindow.TabletViewport Border.CompactAccountSwitcher">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+
   <Style Selector="ListBox.CompactAccountList">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -1614,6 +1676,12 @@
   </Style>
 
   <Style Selector="Grid.MailWindow.CompactViewport Border.AppleMessageListPane">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="none" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.TabletViewport Border.AppleMessageListPane">
     <Setter Property="Margin" Value="0" />
     <Setter Property="CornerRadius" Value="0" />
     <Setter Property="BoxShadow" Value="none" />
@@ -2100,7 +2168,23 @@
     <Setter Property="BoxShadow" Value="none" />
   </Style>
 
+  <Style Selector="Grid.MailWindow.TabletViewport Border.WorkspacePrimaryContentCard.ContentWorkspaceCard">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="none" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.TabletViewport Border.AppleCompanionRail.ContextRailCard">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="none" />
+  </Style>
+
   <Style Selector="Grid.MailWindow.CompactViewport Border.MessageHeader">
+    <Setter Property="Padding" Value="14,12" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.NarrowTabletViewport Border.MessageHeader">
     <Setter Property="Padding" Value="14,12" />
   </Style>
 
@@ -4120,7 +4204,21 @@
     <Setter Property="RowSpacing" Value="6" />
   </Style>
 
+  <Style Selector="Grid.MailWindow.TabletViewport Border.ConnectedDailyBrief">
+    <Setter Property="Margin" Value="0,4,0,2" />
+    <Setter Property="Padding" Value="8" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.TabletViewport Grid.ConnectedDailyBriefLayout">
+    <Setter Property="RowSpacing" Value="6" />
+  </Style>
+
   <Style Selector="Grid.MailWindow.CompactViewport Control.CompactDailyBriefSecondary">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.TabletViewport Control.CompactDailyBriefSecondary">
     <Setter Property="IsVisible" Value="False" />
   </Style>
 

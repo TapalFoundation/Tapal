@@ -51,6 +51,6 @@ jobs:
         with:
           global-json-file: global.json
       - name: Restore desktop host
-        run: dotnet restore src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
+        run: dotnet restore src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj -p:Configuration=Release
       - name: Build desktop host
         run: dotnet build src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj --configuration Release --no-restore -m:1 /nodeReuse:false

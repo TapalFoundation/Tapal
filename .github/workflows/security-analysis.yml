@@ -32,7 +32,7 @@ jobs:
           languages: csharp
           build-mode: manual
       - name: Restore desktop and shared projects
-        run: dotnet restore Tapal.Desktop.slnx --disable-parallel
+        run: dotnet restore Tapal.Desktop.slnx --disable-parallel -p:Configuration=Release
       - name: Build desktop and shared projects
         run: dotnet build Tapal.Desktop.slnx --configuration Release --no-restore -m:1 /nodeReuse:false
       - name: Analyze

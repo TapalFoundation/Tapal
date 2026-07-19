@@ -22,7 +22,7 @@ public sealed class PhoneMailboxLayoutTests
         Assert.Contains("MinWidth=\"0\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Classes=\"GlobalPrimaryActionButton CompactGlobalPrimaryActionButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Classes=\"ConnectedDailyBriefBody CompactDailyBriefSecondary\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("IsVisible=\"{Binding IsCompactDailyBriefSecondaryVisible}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsVisible=\"{Binding IsAdaptiveDailyBriefSecondaryVisible}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Name=\"MailboxWorkspace\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Name=\"CompactAccountSwitcher\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Compact email accounts\"", xaml, StringComparison.Ordinal);
@@ -35,12 +35,13 @@ public sealed class PhoneMailboxLayoutTests
         Assert.Contains("Name=\"ContextRailPane\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsVisible=\"{Binding IsResponsiveRightRailVisible}\"", xaml, StringComparison.Ordinal);
 
-        Assert.Contains("CompactMailboxBreakpoint = 820", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("CompactMailboxWidthBreakpoint = 720", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("CompactMailboxHeightBreakpoint = 560", codeBehind, StringComparison.Ordinal);
         Assert.Contains("CompactCommandBarHorizontalInset = 16", codeBehind, StringComparison.Ordinal);
         Assert.Contains("new ColumnDefinitions(useCompactLayout ? \"*,0,0,0\"", codeBehind, StringComparison.Ordinal);
-        Assert.Contains("new ColumnDefinitions(useCompactLayout ? \"0,0,*,0,0\"", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("MailboxLayoutMode.Compact => \"0,0,*,0,0\"", codeBehind, StringComparison.Ordinal);
         Assert.Contains("Grid.SetColumn(contentWorkspace, useCompactLayout ? 2 : 4)", codeBehind, StringComparison.Ordinal);
-        Assert.Contains("viewModel.IsCompactMailboxLayout = useCompactLayout", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("viewModel.IsCompactMailboxLayout = layoutMode == MailboxLayoutMode.Compact", codeBehind, StringComparison.Ordinal);
         Assert.Contains("compactCommandBar.Width = availableWidth", codeBehind, StringComparison.Ordinal);
         Assert.Contains("compactCommandBar.MaxWidth = availableWidth", codeBehind, StringComparison.Ordinal);
         Assert.Contains("OpenCompactMailboxReaderCommand", codeBehind, StringComparison.Ordinal);
@@ -50,7 +51,7 @@ public sealed class PhoneMailboxLayoutTests
 
         Assert.Contains("private bool isCompactMailboxLayout", viewModel, StringComparison.Ordinal);
         Assert.Contains("private bool isCompactMailboxReaderOpen", viewModel, StringComparison.Ordinal);
-        Assert.Contains("IsCompactDailyBriefSecondaryVisible => !IsCompactMailboxLayout", viewModel, StringComparison.Ordinal);
+        Assert.Contains("IsAdaptiveDailyBriefSecondaryVisible", viewModel, StringComparison.Ordinal);
         Assert.Contains("private void OpenCompactMailboxReader()", viewModel, StringComparison.Ordinal);
         Assert.Contains("private void CloseCompactMailboxReader()", viewModel, StringComparison.Ordinal);
         Assert.Contains("IsCompactMailboxReaderOpen = false;", viewModel, StringComparison.Ordinal);
