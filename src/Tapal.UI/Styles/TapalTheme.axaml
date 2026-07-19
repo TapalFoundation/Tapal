@@ -1146,6 +1146,98 @@
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
+  <Style Selector="Grid.MailWindow.CompactViewport Border.AppleMailToolbar">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Padding" Value="8,7" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="0 1 5 0 #12000000" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Button.FutureCommunicationMode">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.CompactGlobalCommandBarLayout">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Grid.DesktopGlobalCommandBarLayout">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Grid.CompactGlobalCommandBarLayout">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+
+  <Style Selector="Button.CompactMailModeButton">
+    <Setter Property="Width" Value="38" />
+    <Setter Property="MinWidth" Value="38" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Padding" Value="9,7" />
+  </Style>
+
+  <Style Selector="Button.CompactGlobalPrimaryActionButton">
+    <Setter Property="Width" Value="38" />
+    <Setter Property="MinWidth" Value="38" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Padding" Value="10,7" />
+  </Style>
+
+  <Style Selector="Grid.CompactMailSearchField">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MaxWidth" Value="220" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <Style Selector="Grid.CompactMailSearchField TextBox.ToolbarSearchBox">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport TextBlock.CommunicationModeLabel">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Button.CommunicationModeButton.Active">
+    <Setter Property="Width" Value="34" />
+    <Setter Property="MinWidth" Value="34" />
+    <Setter Property="Padding" Value="8,5" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport TextBlock.GlobalPrimaryActionLabel">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Button.GlobalPrimaryActionButton">
+    <Setter Property="Width" Value="34" />
+    <Setter Property="MinWidth" Value="34" />
+    <Setter Property="Padding" Value="8,6" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Button.CompactToolbarOptionalAction">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport StackPanel#WorkspaceRegionControls">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Border.ApplicationStatusBar">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Padding" Value="10,5" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="0 -1 4 0 #0D000000" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport StackPanel.StatusBarModeGroup">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport TextBlock.StatusBarMailboxScope">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
   <Style Selector="Border.PaneResizeHandle">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Width" Value="8" />
@@ -1439,6 +1531,92 @@
     <Setter Property="CornerRadius" Value="8" />
     <Setter Property="Margin" Value="0,8,0,8" />
     <Setter Property="BoxShadow" Value="0 3 12 0 #12000000" />
+  </Style>
+
+  <Style Selector="Border.CompactAccountSwitcher">
+    <Setter Property="IsVisible" Value="False" />
+    <Setter Property="Background" Value="{StaticResource TapalBrushSurfaceRaised}" />
+    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushBorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="8,7,8,6" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Border.CompactAccountSwitcher">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+
+  <Style Selector="ListBox.CompactAccountList">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="ListBox.CompactAccountList ListBoxItem">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0,0,6,0" />
+  </Style>
+
+  <Style Selector="Border.CompactAccountChip">
+    <Setter Property="Background" Value="{StaticResource TapalBrushSurfaceCanvas}" />
+    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushBorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="MinWidth" Value="154" />
+    <Setter Property="MaxWidth" Value="220" />
+  </Style>
+
+  <Style Selector="ListBox.CompactAccountList ListBoxItem:selected Border.CompactAccountChip">
+    <Setter Property="Background" Value="{StaticResource TapalBrushSurfaceSelected}" />
+    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushAccentBorder}" />
+  </Style>
+
+  <Style Selector="ListBox.CompactAccountList ListBoxItem:focus Border.CompactAccountChip">
+    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushFocusRing}" />
+  </Style>
+
+  <Style Selector="Border.CompactAccountAvatar">
+    <Setter Property="Width" Value="26" />
+    <Setter Property="Height" Value="26" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Background" Value="{StaticResource TapalBrushAccentSubtle}" />
+    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushAccentBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="TextBlock.CompactAccountAvatarText">
+    <Setter Property="Foreground" Value="{StaticResource TapalBrushAccent}" />
+    <Setter Property="FontSize" Value="{StaticResource TapalTypeCaption}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBlock.CompactAccountName">
+    <Setter Property="Foreground" Value="{StaticResource TapalBrushTextPrimary}" />
+    <Setter Property="FontSize" Value="{StaticResource TapalTypeCaption}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
+  <Style Selector="TextBlock.CompactAccountAddress">
+    <Setter Property="Foreground" Value="{StaticResource TapalBrushTextSecondary}" />
+    <Setter Property="FontSize" Value="{StaticResource TapalTypeTiny}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
+  <Style Selector="TextBlock.CompactAccountCount">
+    <Setter Property="Foreground" Value="{StaticResource TapalBrushTextSecondary}" />
+    <Setter Property="FontSize" Value="{StaticResource TapalTypeCaption}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Border.AppleMessageListPane">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="none" />
   </Style>
 
   <Style Selector="Grid.AppleMessageListPane">
@@ -1898,6 +2076,40 @@
     <Setter Property="Background" Value="{StaticResource TapalBrushSurfaceRaised}" />
     <Setter Property="Margin" Value="0" />
     <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <Style Selector="Button.CompactReaderBackButton">
+    <Setter Property="IsVisible" Value="False" />
+    <Setter Property="Background" Value="{StaticResource TapalBrushSurfaceRaised}" />
+    <Setter Property="Foreground" Value="{StaticResource TapalBrushAccent}" />
+    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushBorderSubtle}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="12,9" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Button.CompactReaderBackButton">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Border.WorkspacePrimaryContentCard.ContentWorkspaceCard">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BoxShadow" Value="none" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Border.MessageHeader">
+    <Setter Property="Padding" Value="14,12" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Border.ReaderAvatar">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport StackPanel.ReaderBodyStack">
+    <Setter Property="Margin" Value="14,14,14,24" />
   </Style>
 
   <Style Selector="Border.MessageHeader">
@@ -3896,6 +4108,20 @@
     <Setter Property="Margin" Value="0,8,0,2" />
     <Setter Property="MinHeight" Value="148" />
     <Setter Property="BoxShadow" Value="0 3 12 0 #12000000" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Border.ConnectedDailyBrief">
+    <Setter Property="Margin" Value="0,4,0,2" />
+    <Setter Property="Padding" Value="8" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Grid.ConnectedDailyBriefLayout">
+    <Setter Property="RowSpacing" Value="6" />
+  </Style>
+
+  <Style Selector="Grid.MailWindow.CompactViewport Control.CompactDailyBriefSecondary">
+    <Setter Property="IsVisible" Value="False" />
   </Style>
 
   <Style Selector="TextBlock.ConnectedDailyBriefEyebrow">

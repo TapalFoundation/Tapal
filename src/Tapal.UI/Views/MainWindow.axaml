@@ -925,24 +925,32 @@
                                       VerticalContentAlignment="Stretch">
           <views:DeferredContentControl.DeferredTemplate>
             <DataTemplate x:DataType="vm:MainWindowViewModel">
-              <Grid Classes="MailWindow"
+              <Grid Name="MailWorkspaceRoot"
+                    Classes="MailWindow"
                     RowDefinitions="Auto,*,Auto"
                     ColumnDefinitions="*,Auto,Auto,Auto"
                     AutomationProperties.Name="Tapal communication workspace">
-        <Border Grid.Row="0"
+        <Border Name="GlobalCommandBar"
+                Grid.Row="0"
                 Grid.ColumnSpan="4"
                 Classes="AppleMailToolbar TopLevelCard GlobalCommandBarCard"
                 AutomationProperties.Name="Global Command Bar"
                 AutomationProperties.HelpText="Switch communication modes, search, start the current mode's primary action, and show or hide workspace regions."
                 Tag="WindowDragBackground"
                 PointerPressed="OnWindowDragRegionPointerPressed">
-            <Grid ColumnDefinitions="*,Auto,*"
+            <Grid>
+            <Grid Name="GlobalCommandBarLayout"
+                  Classes="DesktopGlobalCommandBarLayout"
+                  ColumnDefinitions="*,Auto,*"
                   ColumnSpacing="12"
                   Tag="WindowDragBackground">
-                <Border Classes="CommunicationModeSwitcher"
+                <Border Name="CommunicationModeSwitcher"
+                        Classes="CommunicationModeSwitcher"
                         HorizontalAlignment="Left"
                         AutomationProperties.Name="Communication mode">
-                    <StackPanel Orientation="Horizontal" Spacing="3">
+                    <StackPanel Name="CommunicationModeButtons"
+                                Orientation="Horizontal"
+                                Spacing="3">
                         <Button Classes="CommunicationModeButton Active"
                                 ToolTip.Tip="Mail"
                                 AutomationProperties.Name="Mail mode, selected"
@@ -950,53 +958,54 @@
                                 Command="{Binding OpenMailWorkspaceCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <Path Classes="IconPath" Data="{StaticResource IconMail}" Width="14" Height="14"/>
-                                <TextBlock Text="Mail"/>
+                                <TextBlock Text="Mail" Classes="CommunicationModeLabel"/>
                             </StackPanel>
                         </Button>
-                        <Button Classes="CommunicationModeButton"
+                        <Button Classes="CommunicationModeButton FutureCommunicationMode"
                                 IsEnabled="False"
                                 ToolTip.Tip="Chat, coming later"
                                 AutomationProperties.Name="Chat mode, unavailable"
                                 AutomationProperties.HelpText="Chat is reserved in the communication shell and is not available yet.">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <Path Classes="IconPath" Data="{StaticResource IconChat}" Width="14" Height="14"/>
-                                <TextBlock Text="Chat"/>
+                                <TextBlock Text="Chat" Classes="CommunicationModeLabel"/>
                             </StackPanel>
                         </Button>
-                        <Button Classes="CommunicationModeButton"
+                        <Button Classes="CommunicationModeButton FutureCommunicationMode"
                                 IsEnabled="False"
                                 ToolTip.Tip="Calls, coming later"
                                 AutomationProperties.Name="Calls mode, unavailable"
                                 AutomationProperties.HelpText="Calls are reserved in the communication shell and are not available yet.">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <Path Classes="IconPath" Data="{StaticResource IconCall}" Width="14" Height="14"/>
-                                <TextBlock Text="Calls"/>
+                                <TextBlock Text="Calls" Classes="CommunicationModeLabel"/>
                             </StackPanel>
                         </Button>
-                        <Button Classes="CommunicationModeButton"
+                        <Button Classes="CommunicationModeButton FutureCommunicationMode"
                                 IsEnabled="False"
                                 ToolTip.Tip="Meetings, coming later"
                                 AutomationProperties.Name="Meetings mode, unavailable"
                                 AutomationProperties.HelpText="Meetings are reserved in the communication shell and are not available yet.">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <Path Classes="IconPath" Data="{StaticResource IconCalendar}" Width="14" Height="14"/>
-                                <TextBlock Text="Meetings"/>
+                                <TextBlock Text="Meetings" Classes="CommunicationModeLabel"/>
                             </StackPanel>
                         </Button>
-                        <Button Classes="CommunicationModeButton"
+                        <Button Classes="CommunicationModeButton FutureCommunicationMode"
                                 IsEnabled="False"
                                 ToolTip.Tip="Files, coming later"
                                 AutomationProperties.Name="Files mode, unavailable"
                                 AutomationProperties.HelpText="Files are reserved in the communication shell and are not available yet.">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <Path Classes="IconPath" Data="{StaticResource IconFiles}" Width="14" Height="14"/>
-                                <TextBlock Text="Files"/>
+                                <TextBlock Text="Files" Classes="CommunicationModeLabel"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
                 </Border>
 
-                <Grid Grid.Column="1"
+                <Grid Name="GlobalSearchActionGrid"
+                      Grid.Column="1"
                       ColumnDefinitions="280,Auto,Auto"
                       ColumnSpacing="7"
                       HorizontalAlignment="Center">
@@ -1021,7 +1030,7 @@
                             Command="{Binding AddMailAccountCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <Path Classes="GlobalPrimaryActionIcon" Data="{StaticResource IconMail}" Width="14" Height="14"/>
-                            <TextBlock Text="Connect"/>
+                            <TextBlock Text="Connect" Classes="GlobalPrimaryActionLabel"/>
                         </StackPanel>
                     </Button>
                     <Button Grid.Column="1"
@@ -1033,11 +1042,11 @@
                             Command="{Binding ComposeNewCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <Path Classes="GlobalPrimaryActionIcon" Data="{StaticResource IconCompose}" Width="14" Height="14"/>
-                            <TextBlock Text="New"/>
+                            <TextBlock Text="New" Classes="GlobalPrimaryActionLabel"/>
                         </StackPanel>
                     </Button>
                     <Button Grid.Column="2"
-                            Classes="MailIconButton"
+                            Classes="MailIconButton CompactToolbarOptionalAction"
                             ToolTip.Tip="Refresh"
                             AutomationProperties.Name="Refresh"
                             AutomationProperties.HelpText="Refreshes mail for the selected account or folder. Keyboard shortcut: F5."
@@ -1047,7 +1056,8 @@
                     </Button>
                 </Grid>
 
-                <StackPanel Grid.Column="2"
+                <StackPanel Name="WorkspaceRegionControls"
+                            Grid.Column="2"
                             Orientation="Horizontal"
                             Spacing="4"
                             HorizontalAlignment="Right"
@@ -1096,16 +1106,70 @@
                     </Button>
                 </StackPanel>
             </Grid>
+            <Grid Name="CompactGlobalCommandBarLayout"
+                  Classes="CompactGlobalCommandBarLayout"
+                  ColumnDefinitions="38,*,38"
+                  ColumnSpacing="7"
+                  HorizontalAlignment="Left"
+                  ClipToBounds="True">
+                <Button Classes="CommunicationModeButton Active CompactMailModeButton"
+                        ToolTip.Tip="Mail"
+                        AutomationProperties.Name="Mail mode, selected"
+                        AutomationProperties.HelpText="Shows mail accounts, conversations, message content, and mail tools."
+                        Command="{Binding OpenMailWorkspaceCommand}">
+                    <Path Classes="IconPath" Data="{StaticResource IconMail}" Width="15" Height="15"/>
+                </Button>
+                <Grid Grid.Column="1"
+                      Classes="MailSearchField CompactMailSearchField"
+                      ColumnDefinitions="Auto,*">
+                    <Path Classes="IconPath" Data="{StaticResource IconSearch}" Width="14" Height="14" Margin="9,0,6,0" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="1"
+                             Classes="ToolbarSearchBox"
+                             Text="{Binding SearchText}"
+                             Watermark="Search mail"
+                             IsEnabled="{Binding HasRealAccounts}"
+                             AutomationProperties.Name="Search mail"
+                             AutomationProperties.HelpText="Searches the current mailbox. Active filters appear below as removable chips."
+                             MinWidth="0"
+                             HorizontalAlignment="Stretch"
+                             MinHeight="32"/>
+                </Grid>
+                <Button Grid.Column="2"
+                        Classes="GlobalPrimaryActionButton CompactGlobalPrimaryActionButton"
+                        ToolTip.Tip="Connect mail"
+                        AutomationProperties.Name="Connect mail"
+                        AutomationProperties.HelpText="Connect a mail account to begin using the Mail communication mode."
+                        IsVisible="{Binding IsNoAccountState}"
+                        Command="{Binding AddMailAccountCommand}">
+                    <Path Classes="GlobalPrimaryActionIcon" Data="{StaticResource IconMail}" Width="15" Height="15"/>
+                </Button>
+                <Button Grid.Column="2"
+                        Classes="GlobalPrimaryActionButton CompactGlobalPrimaryActionButton"
+                        ToolTip.Tip="New message"
+                        AutomationProperties.Name="New message"
+                        AutomationProperties.HelpText="Composes a new email message. Keyboard shortcut: Ctrl+N."
+                        IsVisible="{Binding HasRealAccounts}"
+                        Command="{Binding ComposeNewCommand}">
+                    <Path Classes="GlobalPrimaryActionIcon" Data="{StaticResource IconCompose}" Width="15" Height="15"/>
+                </Button>
+            </Grid>
+            </Grid>
         </Border>
 
-        <Border Grid.Row="2"
+        <Border Name="ApplicationStatusBar"
+                Grid.Row="2"
                 Grid.ColumnSpan="4"
                 Classes="ApplicationStatusBar TopLevelCard StatusBarCard"
                 IsVisible="{Binding IsStatusBarVisible}"
                 AutomationProperties.Name="Status Bar"
                 AutomationProperties.HelpText="Shows the active communication mode, the latest application status, and the current mailbox state.">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Grid Name="StatusBarLayout"
+                  ColumnDefinitions="Auto,*,Auto"
+                  ColumnSpacing="12">
+                <StackPanel Classes="StatusBarModeGroup"
+                            Orientation="Horizontal"
+                            Spacing="6"
+                            VerticalAlignment="Center">
                     <Path Classes="StatusBarIcon" Data="{StaticResource IconMail}" Width="12" Height="12"/>
                     <TextBlock Text="Mail" Classes="StatusBarMode"/>
                 </StackPanel>
@@ -1116,7 +1180,7 @@
                            VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="2"
                            Text="{Binding MailboxScopeStatus}"
-                           Classes="StatusBarScope"
+                           Classes="StatusBarScope StatusBarMailboxScope"
                            IsVisible="{Binding HasRealAccounts}"
                            VerticalAlignment="Center"/>
             </Grid>
@@ -1327,16 +1391,18 @@
                                       VerticalContentAlignment="Stretch">
           <views:DeferredContentControl.DeferredTemplate>
             <DataTemplate x:DataType="vm:MainWindowViewModel">
-        <Grid
+        <Grid Name="MailboxWorkspace"
               Grid.Column="0"
               ColumnDefinitions="Auto,Auto,Auto,Auto,*"
               IsVisible="{Binding IsInboxMailLayoutVisible}">
-            <Border Grid.Column="0"
+            <Border Name="AccountRailPane"
+                    Grid.Column="0"
                     Classes="AppleSourceList TopLevelCard AccountRailCard"
                     Width="{Binding SidebarPaneWidth}"
                     Opacity="{Binding SidebarPaneOpacity}"
                     ClipToBounds="True"
                     IsHitTestVisible="True"
+                    IsVisible="{Binding IsResponsiveSidebarPaneVisible}"
                     AutomationProperties.Name="Account Rail"
                     AutomationProperties.HelpText="Select All Inboxes or one connected email account.">
                 <Border.Transitions>
@@ -1421,11 +1487,12 @@
                 </Grid>
             </Border>
 
-            <Border Grid.Column="1"
+            <Border Name="AccountRailResizeHandle"
+                    Grid.Column="1"
                     Classes="PaneResizeHandle"
                     Tag="AccountRail"
                     Focusable="True"
-                    IsVisible="{Binding IsSidebarPaneVisible}"
+                    IsVisible="{Binding IsResponsiveSidebarPaneVisible}"
                     AutomationProperties.Name="Resize Account Rail"
                     AutomationProperties.HelpText="Drag left or right, or use the Left and Right Arrow keys, to resize the Account Rail."
                     PointerPressed="OnPaneResizePointerPressed"
@@ -1434,12 +1501,14 @@
                     PointerCaptureLost="OnPaneResizePointerCaptureLost"
                     KeyDown="OnPaneResizeKeyDown"/>
 
-            <Border Grid.Column="2"
+            <Border Name="ConversationListPane"
+                    Grid.Column="2"
                     Classes="AppleMessageListPane TopLevelCard ConversationListCard"
-                    Width="{Binding MessageListPaneWidth}"
-                    Opacity="{Binding MessageListPaneOpacity}"
+                    Width="{Binding ResponsiveMessageListPaneWidth}"
+                    Opacity="{Binding ResponsiveMessageListPaneOpacity}"
                     ClipToBounds="True"
                     IsHitTestVisible="True"
+                    IsVisible="{Binding IsResponsiveMessageListPaneVisible}"
                     AutomationProperties.Name="Conversation List"
                     AutomationProperties.HelpText="Filter and select conversations for the active account and mailbox.">
                 <Border.Transitions>
@@ -1449,15 +1518,56 @@
                     </Transitions>
                 </Border.Transitions>
                 <Grid>
-                <Grid RowDefinitions="Auto,*"
-                      Opacity="{Binding MessageListPaneContentOpacity}"
-                      IsHitTestVisible="{Binding IsMessageListPaneVisible}">
+                <Grid RowDefinitions="Auto,Auto,*"
+                      Opacity="{Binding ResponsiveMessageListPaneContentOpacity}"
+                      IsHitTestVisible="{Binding IsResponsiveMessageListPaneVisible}">
                     <Grid.Transitions>
                         <Transitions>
                             <DoubleTransition Property="Opacity" Duration="{Binding PaneTransitionDuration}"/>
                         </Transitions>
                     </Grid.Transitions>
-                    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="12,8,10,6">
+                    <Border Name="CompactAccountSwitcher"
+                            Grid.Row="0"
+                            Classes="CompactAccountSwitcher"
+                            AutomationProperties.Name="Mailbox account switcher"
+                            AutomationProperties.HelpText="Choose All accounts or one connected email account without leaving the conversation list.">
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Disabled">
+                            <ListBox ItemsSource="{Binding Accounts}"
+                                     SelectedItem="{Binding SelectedAccount}"
+                                     Classes="CompactAccountList"
+                                     AutomationProperties.Name="Compact email accounts"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="vm:AccountNodeViewModel">
+                                        <Border Classes="CompactAccountChip"
+                                                AutomationProperties.Name="{Binding AccessibilityLabel}"
+                                                AutomationProperties.HelpText="{Binding AccessibilityHelpText}">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                                                <Border Classes="CompactAccountAvatar">
+                                                    <TextBlock Text="{Binding Initials}" Classes="CompactAccountAvatarText"/>
+                                                </Border>
+                                                <StackPanel Grid.Column="1" Spacing="1">
+                                                    <TextBlock Text="{Binding Name}" Classes="CompactAccountName"/>
+                                                    <TextBlock Text="{Binding Address}" Classes="CompactAccountAddress"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Text="{Binding CountLabel}" Classes="CompactAccountCount"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </ScrollViewer>
+                    </Border>
+                    <Grid Grid.Row="1"
+                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                          Margin="12,8,10,6">
                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                             <Border Classes="MailboxScopeCard"
                                     ToolTip.Tip="{Binding MailboxScopeDetail}"
@@ -1581,7 +1691,8 @@
                                 IsVisible="{Binding IsConnectedDailyBriefVisible}"
                                 AutomationProperties.Name="{Binding ConnectedDailyBriefAccessibilityLabel}"
                                 AutomationProperties.HelpText="Daily mail brief with local unread, cleanup, and reminder states for the selected mailbox view.">
-                            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                            <Grid Classes="ConnectedDailyBriefLayout"
+                                  RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                   RowSpacing="8">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <StackPanel Spacing="2">
@@ -1612,9 +1723,12 @@
                                 </Border>
                                 <TextBlock Grid.Row="2"
                                            Text="{Binding ConnectedDailyBriefSummary}"
-                                           Classes="ConnectedDailyBriefBody"
+                                           Classes="ConnectedDailyBriefBody CompactDailyBriefSecondary"
+                                           IsVisible="{Binding IsCompactDailyBriefSecondaryVisible}"
                                            TextWrapping="Wrap"/>
                                 <Grid Grid.Row="3"
+                                      Classes="CompactDailyBriefSecondary"
+                                      IsVisible="{Binding IsCompactDailyBriefSecondaryVisible}"
                                       ColumnDefinitions="*,*,*"
                                       ColumnSpacing="6">
                                     <Border Classes="ConnectedDailyBriefMetric"
@@ -1646,7 +1760,8 @@
                                 </Grid>
                                 <TextBlock Grid.Row="4"
                                            Text="{Binding ConnectedDailyBriefLaneSummary}"
-                                           Classes="ConnectedDailyBriefLaneSummary"
+                                           Classes="ConnectedDailyBriefLaneSummary CompactDailyBriefSecondary"
+                                           IsVisible="{Binding IsCompactDailyBriefSecondaryVisible}"
                                            TextWrapping="Wrap"
                                            AutomationProperties.Name="{Binding ConnectedDailyBriefLaneAccessibilityLabel}"
                                            AutomationProperties.HelpText="Now, Action, Read, Later, and Review are Tapal's one local Daily Brief taxonomy."/>
@@ -1671,7 +1786,8 @@
                                                    Classes="ConnectedDailyBriefPrioritySender"
                                                    TextTrimming="CharacterEllipsis"/>
                                         <TextBlock Text="{Binding ConnectedDailyBriefPriorityRationale}"
-                                                   Classes="ConnectedDailyBriefPriorityRationale"
+                                                   Classes="ConnectedDailyBriefPriorityRationale CompactDailyBriefSecondary"
+                                                   IsVisible="{Binding IsCompactDailyBriefSecondaryVisible}"
                                                    TextWrapping="Wrap"/>
                                         <WrapPanel Orientation="Horizontal">
                                             <Button Content="Open"
@@ -2011,13 +2127,15 @@
                         </Border>
                     </Grid>
 
-                    <Grid Grid.Row="1" RowDefinitions="*,Auto">
-                        <ListBox Grid.Row="0"
+                    <Grid Grid.Row="2" RowDefinitions="*,Auto">
+                        <ListBox Name="ConversationMessageList"
+                                 Grid.Row="0"
                                  ItemsSource="{Binding Messages}"
                                  SelectedItem="{Binding SelectedMessage}"
                                  Classes="AppleMessageList"
                                  AutomationProperties.Name="Message list"
                                  AutomationProperties.HelpText="Choose a conversation to read. Use Ctrl+Down and Ctrl+Up to move between messages."
+                                 KeyDown="OnCompactMessageListKeyDown"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -2028,6 +2146,7 @@
                                 <DataTemplate DataType="vm:MessageRowViewModel">
                                     <Border Classes="AppleMessageRow"
                                             Classes.UnreadEmphasis="{Binding IsUnreadEmphasized}"
+                                            PointerPressed="OnCompactMessageRowPointerPressed"
                                             AutomationProperties.Name="{Binding AccessibilityLabel}"
                                             AutomationProperties.HelpText="{Binding AccessibilityHelpText}">
                                         <Grid ColumnDefinitions="12,34,*,Auto"
@@ -2246,11 +2365,12 @@
                 </Grid>
             </Border>
 
-            <Border Grid.Column="3"
+            <Border Name="ConversationListResizeHandle"
+                    Grid.Column="3"
                     Classes="PaneResizeHandle"
                     Tag="ConversationList"
                     Focusable="True"
-                    IsVisible="{Binding IsMessageListPaneVisible}"
+                    IsVisible="{Binding IsResponsiveMessageListPaneVisible}"
                     AutomationProperties.Name="Resize Conversation List"
                     AutomationProperties.HelpText="Drag left or right, or use the Left and Right Arrow keys, to resize the Conversation List."
                     PointerPressed="OnPaneResizePointerPressed"
@@ -2259,22 +2379,40 @@
                     PointerCaptureLost="OnPaneResizePointerCaptureLost"
                     KeyDown="OnPaneResizeKeyDown"/>
 
-            <Border Grid.Column="4"
+            <Border Name="ContentWorkspacePane"
+                    Grid.Column="4"
                     Classes="WorkspaceSectionCard WorkspacePrimaryContentCard TopLevelCard ContentWorkspaceCard ContentWorkspaceHost"
-                    Opacity="{Binding ContentWorkspaceOpacity}"
-                    IsHitTestVisible="{Binding IsContentWorkspaceVisible}"
+                    Opacity="{Binding ResponsiveContentWorkspaceOpacity}"
+                    IsHitTestVisible="{Binding IsResponsiveContentWorkspaceVisible}"
+                    IsVisible="{Binding IsResponsiveContentWorkspaceVisible}"
                     AutomationProperties.Name="Content Workspace"
                     AutomationProperties.HelpText="Read the selected conversation and use its message actions.">
-            <Grid Classes="AppleReadingPane" RowDefinitions="Auto,*">
-                <Border Grid.Row="0" Classes="MessageHeader" IsVisible="{Binding HasSelectedMessage}">
-                    <Grid ColumnDefinitions="44,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="10">
-                        <Border Classes="ContactAvatar ContactAvatarReader"
+            <Grid Classes="AppleReadingPane" RowDefinitions="Auto,Auto,*">
+                <Button Grid.Row="0"
+                        Classes="CompactReaderBackButton"
+                        ToolTip.Tip="Back to conversations"
+                        AutomationProperties.Name="Back to conversations"
+                        AutomationProperties.HelpText="Returns to the conversation list for the selected account and mailbox."
+                        Command="{Binding CloseCompactMailboxReaderCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <Path Classes="IconPath" Data="{StaticResource IconChevronLeft}" Width="15" Height="15"/>
+                        <TextBlock Text="Back to conversations"/>
+                    </StackPanel>
+                </Button>
+                <Border Grid.Row="1" Classes="MessageHeader" IsVisible="{Binding HasSelectedMessage}">
+                    <Grid Name="ReaderHeaderLayout"
+                          ColumnDefinitions="44,*,Auto"
+                          RowDefinitions="Auto,Auto"
+                          ColumnSpacing="12"
+                          RowSpacing="10">
+                        <Border Name="ReaderAvatar"
+                                Classes="ContactAvatar ContactAvatarReader ReaderAvatar"
                                 Background="{Binding SelectedMessageDetail.SenderAvatarColor}"
                                 AutomationProperties.Name="{Binding SelectedMessageDetail.SenderAvatarAccessibilityLabel}">
                             <TextBlock Text="{Binding SelectedMessageDetail.SenderAvatarInitials}"
                                        Classes="ContactAvatarText ContactAvatarReaderText"/>
                         </Border>
-                        <StackPanel Grid.Column="1" Spacing="2">
+                        <StackPanel Name="ReaderSenderSummary" Grid.Column="1" Spacing="2">
                             <TextBlock Text="{Binding SelectedMessageDetail.FromDisplay}" Classes="MessageHeaderSender"/>
                             <TextBlock Text="{Binding SelectedMessageDetail.Subject}" Classes="MessageHeaderSubject"/>
                             <TextBlock Text="{Binding SelectedMessageDetail.ToDisplay, StringFormat='To: {0}'}"
@@ -2284,7 +2422,7 @@
                                        Classes="MessageHeaderMeta"
                                        IsVisible="{Binding IsReaderHeaderCcVisible}"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Spacing="2" HorizontalAlignment="Right">
+                        <StackPanel Name="ReaderMetadata" Grid.Column="2" Spacing="2" HorizontalAlignment="Right">
                             <TextBlock Text="{Binding SelectedMessageDetail.DateLabel}" Classes="MessageHeaderMeta" HorizontalAlignment="Right"/>
                             <TextBlock Text="{Binding ReaderHeaderConversationCountLabel}" Classes="MessageHeaderMeta" HorizontalAlignment="Right"/>
                             <Button Content="{Binding MessageToolsToggleLabel}"
@@ -2295,7 +2433,8 @@
                                     AutomationProperties.HelpText="Shows advanced actions for the selected message, including move, junk, reminders, sender trust, labels, export, headers, source, attachments, and thread details."
                                     TabIndex="500"/>
                         </StackPanel>
-                        <ScrollViewer Grid.Row="1"
+                        <ScrollViewer Name="ReaderActionScroller"
+                                      Grid.Row="1"
                                       Grid.Column="1"
                                       Grid.ColumnSpan="2"
                                       Classes="ReaderActionScroller"
@@ -2394,9 +2533,9 @@
                     </Grid>
                 </Border>
 
-                <Grid Grid.Row="1">
+                <Grid Grid.Row="2">
                     <ScrollViewer>
-                        <StackPanel Margin="24,18,24,30" Spacing="18">
+                        <StackPanel Classes="ReaderBodyStack" Margin="24,18,24,30" Spacing="18">
                             <Border Classes="ReaderSummaryCard"
                                     IsVisible="{Binding IsReaderSummaryPreviewVisible}"
                                     AutomationProperties.Name="Reader summary preview"
@@ -2961,12 +3100,13 @@
           </views:DeferredContentControl.DeferredTemplate>
         </views:DeferredContentControl>
 
-            <Border Grid.Row="1"
+            <Border Name="ContextRailResizeHandle"
+                    Grid.Row="1"
                     Grid.Column="1"
                     Classes="PaneResizeHandle"
                     Tag="ContextRail"
                     Focusable="True"
-                    IsVisible="{Binding IsRightRailVisible}"
+                    IsVisible="{Binding IsResponsiveRightRailVisible}"
                     AutomationProperties.Name="Resize Context Rail"
                     AutomationProperties.HelpText="Drag left or right, or use the Left and Right Arrow keys, to resize the Context Rail."
                     PointerPressed="OnPaneResizePointerPressed"
@@ -2975,14 +3115,15 @@
                     PointerCaptureLost="OnPaneResizePointerCaptureLost"
                     KeyDown="OnPaneResizeKeyDown"/>
 
-            <Border Grid.Row="1"
+            <Border Name="ContextRailPane"
+                    Grid.Row="1"
                     Grid.Column="2"
                     Classes="AppleCompanionRail TopLevelCard ContextRailCard"
                     Width="{Binding RightRailPaneWidth}"
                     Opacity="{Binding RightRailPaneOpacity}"
                     ClipToBounds="True"
                     IsHitTestVisible="True"
-                    IsVisible="{Binding IsMailWorkspaceVisible}"
+                    IsVisible="{Binding IsResponsiveRightRailVisible}"
                     AutomationProperties.Name="Context Rail"
                     AutomationProperties.HelpText="Open cleanup, people, intelligence, setup, support, and application destinations.">
                 <Border.Transitions>

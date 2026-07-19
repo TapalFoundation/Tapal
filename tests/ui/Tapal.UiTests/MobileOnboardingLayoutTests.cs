@@ -15,7 +15,7 @@ public sealed class MobileOnboardingLayoutTests
         Assert.Contains("<ScrollViewer Padding=\"0,0,12,0\"", xaml, StringComparison.Ordinal);
         Assert.Contains("CompactOnboardingBreakpoint = 720", codeBehind, StringComparison.Ordinal);
         Assert.Contains("SizeChanged += OnMainWindowSizeChanged", codeBehind, StringComparison.Ordinal);
-        Assert.Contains("RefreshOnboardingResponsiveLayout(Bounds.Width)", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("RefreshResponsiveLayouts(Bounds.Width)", codeBehind, StringComparison.Ordinal);
         Assert.Contains("workspace.Classes.Add(\"CompactViewport\")", codeBehind, StringComparison.Ordinal);
         Assert.Contains("new ColumnDefinitions(useCompactLayout ? \"*,*\"", codeBehind, StringComparison.Ordinal);
         Assert.Contains("Grid.SetColumn(actionPane, useCompactLayout ? 0 : 2)", codeBehind, StringComparison.Ordinal);

@@ -1881,6 +1881,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty]
     private bool isStatusBarVisible = true;
 
+    [ObservableProperty]
+    private bool isCompactMailboxLayout;
+
+    [ObservableProperty]
+    private bool isCompactMailboxReaderOpen;
+
     private const double SidebarPaneMinimumWidth = 188;
     private const double SidebarPaneMaximumWidth = 340;
     private const double MessageListPaneMinimumWidth = 300;
@@ -1923,6 +1929,39 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
     public double MessageListPaneOpacity => IsMessageListPaneVisible ? 1 : 0;
 
     public double MessageListPaneContentOpacity => IsMessageListPaneVisible ? 1 : 0;
+
+    public bool IsResponsiveSidebarPaneVisible =>
+        !IsCompactMailboxLayout && IsSidebarPaneVisible;
+
+    public bool IsResponsiveMessageListPaneVisible =>
+        IsCompactMailboxLayout
+            ? !IsCompactMailboxReaderActive
+            : IsMessageListPaneVisible;
+
+    public double ResponsiveMessageListPaneWidth =>
+        IsCompactMailboxLayout ? double.NaN : MessageListPaneWidth;
+
+    public double ResponsiveMessageListPaneOpacity =>
+        IsResponsiveMessageListPaneVisible ? 1 : 0;
+
+    public double ResponsiveMessageListPaneContentOpacity =>
+        IsResponsiveMessageListPaneVisible ? 1 : 0;
+
+    public bool IsResponsiveContentWorkspaceVisible =>
+        IsCompactMailboxLayout
+            ? IsCompactMailboxReaderActive
+            : IsContentWorkspaceVisible;
+
+    public double ResponsiveContentWorkspaceOpacity =>
+        IsResponsiveContentWorkspaceVisible ? 1 : 0;
+
+    public bool IsResponsiveRightRailVisible =>
+        !IsCompactMailboxLayout && IsRightRailVisible;
+
+    public bool IsCompactMailboxReaderActive =>
+        IsCompactMailboxLayout && IsCompactMailboxReaderOpen && HasSelectedMessage;
+
+    public bool IsCompactDailyBriefSecondaryVisible => !IsCompactMailboxLayout;
 
     public double RightRailPaneWidth => IsRightRailVisible ? rightRailPaneExpandedWidth : 0;
 
@@ -2055,6 +2094,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         messageListPaneExpandedWidth = width;
         OnPropertyChanged(nameof(MessageListPaneWidth));
+        OnPropertyChanged(nameof(ResponsiveMessageListPaneWidth));
     }
 
     public void ResizeRightRailPane(double requestedWidth)
@@ -7490,6 +7530,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(MessageListPaneOpacity));
         OnPropertyChanged(nameof(MessageListPaneContentOpacity));
         OnPropertyChanged(nameof(IsMessageListCollapsed));
+        NotifyResponsiveMailboxLayoutChanged();
         NotifyPaneToggleAffordanceChanged();
         OnPropertyChanged(nameof(IsCalendarInspector));
         OnPropertyChanged(nameof(IsContactsInspector));
@@ -7666,6 +7707,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     partial void OnSelectedAccountChanged(AccountNodeViewModel? value)
     {
+        IsCompactMailboxReaderOpen = false;
         IsAccountRemovalConfirmationOpen = false;
         OnPropertyChanged(nameof(SelectedMailboxTitle));
         OnPropertyChanged(nameof(MailWindowTitle));
@@ -7797,6 +7839,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     partial void OnSelectedFolderChanged(FolderNodeViewModel? value)
     {
+        IsCompactMailboxReaderOpen = false;
         UpdateFolderFilterSelection(value);
         OnPropertyChanged(nameof(SelectedMailboxTitle));
         OnPropertyChanged(nameof(MailWindowTitle));
@@ -7829,9 +7872,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     partial void OnSelectedMessageChanged(MessageRowViewModel? value)
     {
+        if (value is null)
+        {
+            IsCompactMailboxReaderOpen = false;
+        }
+
         IsMessageToolsOpen = false;
         SelectedMessageLink = null;
         OnPropertyChanged(nameof(HasSelectedMessage));
+        NotifyResponsiveMailboxLayoutChanged();
         NotifyMessageToolsChanged();
         OnPropertyChanged(nameof(IsNoMessageSelectedState));
         OnPropertyChanged(nameof(DetailPaneTitle));
@@ -7842,6 +7891,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
             _ = ReadSelectedMessageAsync(BeginMailLoad());
         }
     }
+
+    [RelayCommand]
+    private void OpenCompactMailboxReader()
+    {
+        if (HasSelectedMessage)
+        {
+            IsCompactMailboxReaderOpen = true;
+        }
+    }
+
+    [RelayCommand]
+    private void CloseCompactMailboxReader() =>
+        IsCompactMailboxReaderOpen = false;
 
     partial void OnSelectedMessageDetailChanging(MessageDetailViewModel value)
     {
@@ -15631,6 +15693,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(SidebarPaneOpacity));
         OnPropertyChanged(nameof(SidebarPaneContentOpacity));
         OnPropertyChanged(nameof(IsSidebarCollapsed));
+        NotifyResponsiveMailboxLayoutChanged();
         NotifyPaneToggleAffordanceChanged();
     }
 
@@ -15641,6 +15704,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(MessageListPaneOpacity));
         OnPropertyChanged(nameof(MessageListPaneContentOpacity));
         OnPropertyChanged(nameof(IsMessageListCollapsed));
+        NotifyResponsiveMailboxLayoutChanged();
         NotifyPaneToggleAffordanceChanged();
     }
 
@@ -15650,14 +15714,29 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(RightRailPaneOpacity));
         OnPropertyChanged(nameof(RightRailContentOpacity));
         OnPropertyChanged(nameof(IsRightRailCollapsed));
+        NotifyResponsiveMailboxLayoutChanged();
         NotifyPaneToggleAffordanceChanged();
     }
 
     partial void OnIsContentWorkspaceVisibleChanged(bool value)
     {
         OnPropertyChanged(nameof(ContentWorkspaceOpacity));
+        NotifyResponsiveMailboxLayoutChanged();
         NotifyPaneToggleAffordanceChanged();
     }
+
+    partial void OnIsCompactMailboxLayoutChanged(bool value)
+    {
+        if (!value)
+        {
+            IsCompactMailboxReaderOpen = false;
+        }
+
+        NotifyResponsiveMailboxLayoutChanged();
+    }
+
+    partial void OnIsCompactMailboxReaderOpenChanged(bool value) =>
+        NotifyResponsiveMailboxLayoutChanged();
 
     partial void OnIsStatusBarVisibleChanged(bool value) =>
         NotifyPaneToggleAffordanceChanged();
@@ -15679,6 +15758,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(StatusBarToggleLabel));
         OnPropertyChanged(nameof(StatusBarToggleHelpText));
         OnPropertyChanged(nameof(StatusBarToggleToolTip));
+    }
+
+    private void NotifyResponsiveMailboxLayoutChanged()
+    {
+        OnPropertyChanged(nameof(IsResponsiveSidebarPaneVisible));
+        OnPropertyChanged(nameof(IsResponsiveMessageListPaneVisible));
+        OnPropertyChanged(nameof(ResponsiveMessageListPaneWidth));
+        OnPropertyChanged(nameof(ResponsiveMessageListPaneOpacity));
+        OnPropertyChanged(nameof(ResponsiveMessageListPaneContentOpacity));
+        OnPropertyChanged(nameof(IsResponsiveContentWorkspaceVisible));
+        OnPropertyChanged(nameof(ResponsiveContentWorkspaceOpacity));
+        OnPropertyChanged(nameof(IsResponsiveRightRailVisible));
+        OnPropertyChanged(nameof(IsCompactMailboxReaderActive));
+        OnPropertyChanged(nameof(IsCompactDailyBriefSecondaryVisible));
     }
 
     partial void OnIsCommandPaletteOpenChanged(bool value) =>
@@ -24384,7 +24477,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable
         suppressSelectionLoads = true;
         try
         {
-            SelectedFolder = Folders.FirstOrDefault();
+            SelectedFolder = Folders.FirstOrDefault(folder => folder.Kind == WellKnownFolder.Inbox) ??
+                Folders.FirstOrDefault();
         }
         finally
         {

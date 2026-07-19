@@ -4460,7 +4460,7 @@ public sealed class MainWindowViewModelTests
         var executiveHomeBlock = XamlSlice(xaml, "Classes=\"ExecutiveHomeSurface\"", "IsVisible=\"{Binding IsInboxMailLayoutVisible}\"");
         var inboxShellBlock = XamlSlice(xaml, "ColumnDefinitions=\"Auto,Auto,Auto,Auto,*\"", "Classes=\"AppleReadingPane\"");
         var inboxHostBlock = XamlSlice(xaml, "IsActive=\"{Binding IsInboxMailLayoutVisible}\"", "<Border Grid.Column=\"0\"");
-        var contentWorkspaceBlock = XamlSlice(xaml, "<Border Grid.Column=\"4\"", "<Grid Classes=\"AppleReadingPane\"");
+        var contentWorkspaceBlock = XamlSlice(xaml, "<Border Name=\"ContentWorkspacePane\"", "<Grid Classes=\"AppleReadingPane\"");
         var messageListBlock = XamlSlice(xaml, "Classes=\"AppleMessageListPane ", "Classes=\"AppleReadingPane\"");
         var readerBlock = XamlSlice(xaml, "Classes=\"AppleReadingPane\"", "Classes=\"AppleCompanionRail ");
         var rightRailBlock = XamlSlice(xaml, "Classes=\"AppleCompanionRail ", "Classes=\"CompanionInspector ");
@@ -4573,10 +4573,10 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("Width=\"{Binding SidebarPaneWidth}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Opacity=\"{Binding SidebarPaneOpacity}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Opacity=\"{Binding SidebarPaneContentOpacity}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Width=\"{Binding MessageListPaneWidth}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Opacity=\"{Binding MessageListPaneOpacity}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Opacity=\"{Binding MessageListPaneContentOpacity}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("IsHitTestVisible=\"{Binding IsMessageListPaneVisible}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Width=\"{Binding ResponsiveMessageListPaneWidth}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Opacity=\"{Binding ResponsiveMessageListPaneOpacity}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Opacity=\"{Binding ResponsiveMessageListPaneContentOpacity}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsHitTestVisible=\"{Binding IsResponsiveMessageListPaneVisible}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsHitTestVisible=\"True\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Classes=\"PaneResizeHandle\"", inboxShellBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Resize Account Rail\"", inboxShellBlock, StringComparison.Ordinal);
@@ -4597,11 +4597,11 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("AutomationProperties.Name=\"Account Rail\"", inboxShellBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Conversation List\"", inboxShellBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Content Workspace\"", xaml, StringComparison.Ordinal);
-        Assert.DoesNotContain("ContentWorkspaceOpacity", inboxHostBlock, StringComparison.Ordinal);
+        Assert.DoesNotContain("Opacity=\"{Binding ContentWorkspaceOpacity}\"", inboxHostBlock, StringComparison.Ordinal);
         Assert.DoesNotContain("IsContentWorkspaceVisible", inboxHostBlock, StringComparison.Ordinal);
         Assert.Contains("WorkspacePrimaryContentCard TopLevelCard ContentWorkspaceCard ContentWorkspaceHost", contentWorkspaceBlock, StringComparison.Ordinal);
-        Assert.Contains("Opacity=\"{Binding ContentWorkspaceOpacity}\"", contentWorkspaceBlock, StringComparison.Ordinal);
-        Assert.Contains("IsHitTestVisible=\"{Binding IsContentWorkspaceVisible}\"", contentWorkspaceBlock, StringComparison.Ordinal);
+        Assert.Contains("Opacity=\"{Binding ResponsiveContentWorkspaceOpacity}\"", contentWorkspaceBlock, StringComparison.Ordinal);
+        Assert.Contains("IsHitTestVisible=\"{Binding IsResponsiveContentWorkspaceVisible}\"", contentWorkspaceBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Context Rail\"", rightRailBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Status Bar\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsVisible=\"{Binding IsStatusBarVisible}\"", xaml, StringComparison.Ordinal);
@@ -5109,6 +5109,55 @@ public sealed class MainWindowViewModelTests
         Assert.True(viewModel.IsShortcutsRailItemActive);
         Assert.Equal("Shortcuts", viewModel.RightRailCurrentDestination);
         Assert.Equal("Viewing: Shortcuts", viewModel.RightRailCurrentDestinationDisplayLabel);
+    }
+
+    [Fact]
+    public async Task Compact_mailbox_moves_between_the_conversation_list_and_full_width_reader()
+    {
+        using var fixture = await ViewModelFixture.CreateAsync(seedMailbox: true);
+        var viewModel = fixture.ViewModel;
+
+        Assert.True(viewModel.HasSelectedMessage);
+        Assert.True(viewModel.IsCompactDailyBriefSecondaryVisible);
+        viewModel.IsCompactMailboxLayout = true;
+
+        Assert.False(viewModel.IsCompactDailyBriefSecondaryVisible);
+        Assert.True(viewModel.IsResponsiveMessageListPaneVisible);
+        Assert.False(viewModel.IsResponsiveContentWorkspaceVisible);
+        Assert.False(viewModel.IsResponsiveSidebarPaneVisible);
+        Assert.False(viewModel.IsResponsiveRightRailVisible);
+        Assert.True(double.IsNaN(viewModel.ResponsiveMessageListPaneWidth));
+
+        viewModel.OpenCompactMailboxReaderCommand.Execute(null);
+
+        Assert.True(viewModel.IsCompactMailboxReaderActive);
+        Assert.False(viewModel.IsResponsiveMessageListPaneVisible);
+        Assert.True(viewModel.IsResponsiveContentWorkspaceVisible);
+
+        viewModel.CloseCompactMailboxReaderCommand.Execute(null);
+
+        Assert.False(viewModel.IsCompactMailboxReaderActive);
+        Assert.True(viewModel.IsResponsiveMessageListPaneVisible);
+        Assert.False(viewModel.IsResponsiveContentWorkspaceVisible);
+
+        viewModel.OpenCompactMailboxReaderCommand.Execute(null);
+        viewModel.IsCompactMailboxLayout = false;
+
+        Assert.False(viewModel.IsCompactMailboxReaderOpen);
+        Assert.True(viewModel.IsCompactDailyBriefSecondaryVisible);
+        Assert.True(viewModel.IsResponsiveSidebarPaneVisible);
+        Assert.True(viewModel.IsResponsiveMessageListPaneVisible);
+        Assert.True(viewModel.IsResponsiveContentWorkspaceVisible);
+        Assert.True(viewModel.IsResponsiveRightRailVisible);
+        Assert.Equal(viewModel.MessageListPaneWidth, viewModel.ResponsiveMessageListPaneWidth);
+
+        var concreteAccount = Assert.Single(viewModel.Accounts, account => !account.IsUnified);
+        viewModel.SelectedAccount = concreteAccount;
+        await WaitUntilAsync(() =>
+            string.Equals(viewModel.SelectedFolder?.AccountId, concreteAccount.Id, StringComparison.Ordinal));
+
+        var selectedFolder = Assert.IsType<FolderNodeViewModel>(viewModel.SelectedFolder);
+        Assert.Equal(WellKnownFolder.Inbox, selectedFolder.Kind);
     }
 
     [Fact]
@@ -6956,7 +7005,7 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("ToggleMessageToolsCommand", xaml, StringComparison.Ordinal);
         Assert.Contains("MessageToolsToggleLabel", xaml, StringComparison.Ordinal);
         Assert.Contains("IsMessageToolsVisible", xaml, StringComparison.Ordinal);
-        Assert.Contains("Classes=\"ContactAvatar ContactAvatarReader\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"ContactAvatar ContactAvatarReader ReaderAvatar\"", xaml, StringComparison.Ordinal);
         Assert.Contains("SelectedMessageDetail.SenderAvatarColor", xaml, StringComparison.Ordinal);
         Assert.Contains("SelectedMessageDetail.SenderAvatarAccessibilityLabel", xaml, StringComparison.Ordinal);
         Assert.Contains("SelectedMessageDetail.SenderAvatarInitials", xaml, StringComparison.Ordinal);
