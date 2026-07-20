@@ -22,7 +22,7 @@ Please do not open a public issue for security reports.
 
 Preferred channel:
 
-[Report a vulnerability through GitHub Security Advisories](https://github.com/CyberionHelix/Tapal/security/advisories/new)
+[Report a vulnerability through GitHub Security Advisories](https://github.com/TapalFoundation/Tapal/security/advisories/new)
 
 Email fallback:
 

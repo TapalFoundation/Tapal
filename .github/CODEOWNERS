@@ -1,7 +1,7 @@
-* @CyberionHelix
+* @TapalFoundation/maintainers
 
-/SECURITY.md @CyberionHelix
-/src/Tapal.Mcp/ @CyberionHelix
-/src/Tapal.Platform*/ @CyberionHelix
-/src/Tapal.Providers.*/ @CyberionHelix
-/src/Tapal.Data/ @CyberionHelix
+/SECURITY.md @TapalFoundation/maintainers
+/src/Tapal.Mcp/ @TapalFoundation/maintainers
+/src/Tapal.Platform*/ @TapalFoundation/maintainers
+/src/Tapal.Providers.*/ @TapalFoundation/maintainers
+/src/Tapal.Data/ @TapalFoundation/maintainers

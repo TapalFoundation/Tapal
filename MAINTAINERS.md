@@ -2,7 +2,7 @@
 
 ## Core Maintainers
 
-- CyberionHelix project maintainers (`@CyberionHelix`)
+- Tapal Foundation maintainers (`@TapalFoundation/maintainers`)
 
 Core maintainers own repository policy, architecture decisions, releases, and
 security coordination. Area reviewers may approve scoped changes but cannot
