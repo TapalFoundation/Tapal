@@ -67,7 +67,7 @@ public sealed class CleaningUnsubscribeHistoryStore
     public async Task<IReadOnlyList<CleaningUnsubscribeHistoryItem>> ListRecentAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<CleaningUnsubscribeHistoryDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<CleaningUnsubscribeHistoryDocument>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion && candidate.Items is not null,
             cancellationToken);
         return document?.SchemaVersion == CurrentSchemaVersion
@@ -107,7 +107,10 @@ public sealed class CleaningUnsubscribeHistoryStore
                 .ToArray();
 
             var document = new CleaningUnsubscribeHistoryDocument(CurrentSchemaVersion, items);
-            await fileStore.SaveAsync(document, JsonOptions, cancellationToken);
+            await fileStore.SaveAsync(
+                document,
+                AppJsonSerializer.TypeInfo<CleaningUnsubscribeHistoryDocument>(JsonOptions),
+                cancellationToken);
             return item;
         }
         finally

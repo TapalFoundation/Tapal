@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Tapal.Core.Domain;
 
@@ -77,7 +79,7 @@ public static class ProviderNeutralMailOperationPayloads
                 $"but received '{payload.GetType().Name}'.");
         }
 
-        return JsonSerializer.Serialize(payload, expectedType);
+        return JsonSerializer.Serialize(payload, PayloadTypeInfoFor(kind));
     }
 
     public static TPayload Deserialize<TPayload>(QueuedMailOperation operation)
@@ -90,14 +92,33 @@ public static class ProviderNeutralMailOperationPayloads
                 $"but '{typeof(TPayload).Name}' was requested.");
         }
 
-        var payload = JsonSerializer.Deserialize<TPayload>(operation.SerializedPayload);
+        var payload = JsonSerializer.Deserialize(
+            operation.SerializedPayload,
+            (JsonTypeInfo<TPayload>)PayloadTypeInfoFor(operation.Kind));
         return payload ?? throw new InvalidOperationException($"Operation '{operation.Id}' has an invalid provider-neutral payload.");
     }
 
     public static object Deserialize(QueuedMailOperation operation)
     {
-        var expectedType = PayloadTypeFor(operation.Kind);
-        var payload = JsonSerializer.Deserialize(operation.SerializedPayload, expectedType);
+        var payload = JsonSerializer.Deserialize(
+            operation.SerializedPayload,
+            PayloadTypeInfoFor(operation.Kind));
         return payload ?? throw new InvalidOperationException($"Operation '{operation.Id}' has an invalid provider-neutral payload.");
     }
+
+    private static JsonTypeInfo PayloadTypeInfoFor(MessageOperationKind kind) =>
+        DomainJsonSerializerContext.Default.GetTypeInfo(PayloadTypeFor(kind)) ??
+        throw new InvalidOperationException($"No generated JSON contract exists for operation kind '{kind}'.");
 }
+
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(SendMailRequest))]
+[JsonSerializable(typeof(SaveDraftOperation))]
+[JsonSerializable(typeof(MoveMailOperation))]
+[JsonSerializable(typeof(DeleteMailOperation))]
+[JsonSerializable(typeof(FlagMailOperation))]
+[JsonSerializable(typeof(MarkReadMailOperation))]
+[JsonSerializable(typeof(ArchiveMailOperation))]
+[JsonSerializable(typeof(LabelMailOperation))]
+[JsonSerializable(typeof(ProviderOperationCanonicalMessage))]
+internal sealed partial class DomainJsonSerializerContext : JsonSerializerContext;

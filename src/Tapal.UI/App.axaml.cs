@@ -1,7 +1,5 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Data.Core;
-using Avalonia.Data.Core.Plugins;
 using Avalonia.Markup.Xaml;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -34,8 +32,6 @@ public partial class App : Avalonia.Application
     public override void OnFrameworkInitializationCompleted()
     {
         AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: entered.");
-        DisableAvaloniaDataAnnotationValidation();
-        AppStartupTrace.Write("App.OnFrameworkInitializationCompleted: validation plugins configured.");
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime diagnosticDesktop &&
             TryShowDiagnosticStartupWindow(diagnosticDesktop))
@@ -272,16 +268,4 @@ public partial class App : Avalonia.Application
         return true;
     }
 
-    private static void DisableAvaloniaDataAnnotationValidation()
-    {
-        // Get an array of plugins to remove
-        var dataValidationPluginsToRemove =
-            BindingPlugins.DataValidators.OfType<DataAnnotationsValidationPlugin>().ToArray();
-
-        // remove each entry found
-        foreach (var plugin in dataValidationPluginsToRemove)
-        {
-            BindingPlugins.DataValidators.Remove(plugin);
-        }
-    }
 }

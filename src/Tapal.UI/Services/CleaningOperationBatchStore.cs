@@ -74,7 +74,7 @@ public sealed class CleaningOperationBatchStore
     public async Task<IReadOnlyList<CleaningOperationBatchRecord>> ListRecentAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<CleaningOperationBatchDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<CleaningOperationBatchDocument>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion && candidate.Batches is not null,
             cancellationToken);
         return document?.SchemaVersion == CurrentSchemaVersion
@@ -100,7 +100,10 @@ public sealed class CleaningOperationBatchStore
                 .ToArray();
 
             var document = new CleaningOperationBatchDocument(CurrentSchemaVersion, batches);
-            await fileStore.SaveAsync(document, JsonOptions, cancellationToken);
+            await fileStore.SaveAsync(
+                document,
+                AppJsonSerializer.TypeInfo<CleaningOperationBatchDocument>(JsonOptions),
+                cancellationToken);
             return batch;
         }
         finally

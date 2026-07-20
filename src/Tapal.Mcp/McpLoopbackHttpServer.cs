@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Tapal.Mcp;
 
@@ -145,7 +146,7 @@ public sealed class McpLoopbackHttpServer : IMcpLoopbackServer
                 await WriteJsonAsync(
                     context,
                     HttpStatusCode.BadRequest,
-                    new { error = "Host must be loopback." },
+                    McpJson.Object(("error", "Host must be loopback.")),
                     cancellationToken);
                 return;
             }
@@ -155,7 +156,7 @@ public sealed class McpLoopbackHttpServer : IMcpLoopbackServer
                 await WriteJsonAsync(
                     context,
                     HttpStatusCode.MethodNotAllowed,
-                    new { error = "Use POST /mcp for JSON-RPC." },
+                    McpJson.Object(("error", "Use POST /mcp for JSON-RPC.")),
                     cancellationToken);
                 return;
             }
@@ -178,7 +179,7 @@ public sealed class McpLoopbackHttpServer : IMcpLoopbackServer
             await WriteJsonAsync(
                 context,
                 HttpStatusCode.InternalServerError,
-                new { error = exception.Message },
+                McpJson.Object(("error", exception.Message)),
                 CancellationToken.None);
         }
     }
@@ -194,12 +195,12 @@ public sealed class McpLoopbackHttpServer : IMcpLoopbackServer
     private static Task WriteJsonAsync(
         HttpListenerContext context,
         HttpStatusCode statusCode,
-        object value,
+        JsonNode value,
         CancellationToken cancellationToken) =>
         WriteRawJsonAsync(
             context,
             statusCode,
-            JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+            value.ToJsonString(new JsonSerializerOptions(JsonSerializerDefaults.Web)),
             cancellationToken);
 
     private static async Task WriteRawJsonAsync(

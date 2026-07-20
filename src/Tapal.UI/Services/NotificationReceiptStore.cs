@@ -143,7 +143,7 @@ public sealed class NotificationReceiptStore
                 return [];
             }
 
-            var document = JsonSerializer.Deserialize<NotificationReceiptDocument>(text, JsonOptions);
+            var document = AppJsonSerializer.Deserialize<NotificationReceiptDocument>(text, JsonOptions);
             return document?.SchemaVersion == CurrentSchemaVersion
                 ? document.Receipts
                 : [];
@@ -166,7 +166,7 @@ public sealed class NotificationReceiptStore
             var document = new NotificationReceiptDocument(CurrentSchemaVersion, receipts);
             await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             File.Move(temporaryPath, path, overwrite: true);
             return true;

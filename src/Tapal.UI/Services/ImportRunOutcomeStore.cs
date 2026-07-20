@@ -379,7 +379,7 @@ public sealed class ImportRunOutcomeStore
             var text = await File.ReadAllTextAsync(path, cancellationToken);
             var document = string.IsNullOrWhiteSpace(text)
                 ? null
-                : JsonSerializer.Deserialize<ImportRunOutcomeDocument>(text, JsonOptions);
+                : AppJsonSerializer.Deserialize<ImportRunOutcomeDocument>(text, JsonOptions);
             if (document?.SchemaVersion != CurrentSchemaVersion)
             {
                 return new Dictionary<string, ImportRunOutcomeState>(StringComparer.Ordinal);
@@ -417,7 +417,7 @@ public sealed class ImportRunOutcomeStore
             var document = new ImportRunOutcomeDocument(CurrentSchemaVersion, retained);
             await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             File.Move(temporaryPath, path, overwrite: true);
             return true;

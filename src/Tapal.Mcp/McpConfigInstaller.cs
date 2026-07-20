@@ -346,8 +346,6 @@ public sealed class McpConfigInstaller
             root["mcpServers"] = mcpServers;
         }
 
-        mcpServers[ServerName] = JsonSerializer.SerializeToNode(
-            generator.CreateStdioServerEntry(token),
-            JsonOptions);
+        mcpServers[ServerName] = generator.CreateStdioServerEntry(token);
     }
 }

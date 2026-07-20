@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Tapal.Core.Domain;
 
 namespace Tapal.Mcp;
@@ -24,7 +25,7 @@ public sealed class McpJsonRpcEndpoint
         this.auditSink = auditSink;
     }
 
-    public async Task<object?> HandleAsync(
+    public async Task<JsonNode?> HandleAsync(
         JsonElement request,
         string? token,
         CancellationToken cancellationToken)
@@ -53,24 +54,25 @@ public sealed class McpJsonRpcEndpoint
         {
             "initialize" => Success(
                 id,
-                new
-                {
-                    protocolVersion = "2025-06-18",
-                    capabilities = new { tools = new { listChanged = true } },
-                    serverInfo = new { name = "Tapal", version = ProductionDefaults.ProductInformationalVersion }
-                }),
-            "ping" => Success(id, new { }),
+                McpJson.Object(
+                    ("protocolVersion", "2025-06-18"),
+                    ("capabilities", McpJson.Object(
+                        ("tools", McpJson.Object(("listChanged", true))))),
+                    ("serverInfo", McpJson.Object(
+                        ("name", "Tapal"),
+                        ("version", ProductionDefaults.ProductInformationalVersion))))),
+            "ping" => Success(id, new JsonObject()),
             "tools/list" => await ListToolsAsync(id, client, cancellationToken),
             "tools/call" => await CallToolAsync(id, client, Params(request), cancellationToken),
             _ => Error(id, -32601, $"Unsupported MCP method: {method}")
         };
     }
 
-    public string Serialize(object response) =>
-        JsonSerializer.Serialize(response, SerializerOptions);
+    public string Serialize(JsonNode response) =>
+        response.ToJsonString(SerializerOptions);
 
-    private async Task<object> ListToolsAsync(
-        object? id,
+    private async Task<JsonNode> ListToolsAsync(
+        JsonNode? id,
         AgentClient client,
         CancellationToken cancellationToken)
     {
@@ -84,11 +86,14 @@ public sealed class McpJsonRpcEndpoint
                 "allowed",
                 $"{tools.Count} tools listed"),
             cancellationToken);
-        return Success(id, new { tools });
+        return Success(
+            id,
+            McpJson.Object(
+                ("tools", McpJson.Array(tools.Select(ToJson)))));
     }
 
-    private async Task<object> CallToolAsync(
-        object? id,
+    private async Task<JsonNode> CallToolAsync(
+        JsonNode? id,
         AgentClient client,
         JsonElement? parameters,
         CancellationToken cancellationToken)
@@ -116,15 +121,11 @@ public sealed class McpJsonRpcEndpoint
 
         return Success(
             id,
-            new
-            {
-                content = new[]
-                {
-                    new { type = "text", text = result.Message }
-                },
-                isError = result.IsError,
-                structuredContent = result.StructuredContent
-            });
+            McpJson.Object(
+                ("content", McpJson.Array(
+                    new[] { McpJson.Object(("type", "text"), ("text", result.Message)) })),
+                ("isError", result.IsError),
+                ("structuredContent", result.StructuredContent)));
     }
 
     private static JsonElement? Params(JsonElement request)
@@ -148,23 +149,19 @@ public sealed class McpJsonRpcEndpoint
         return dictionary;
     }
 
-    private static object Success(object? id, object result) =>
-        new
-        {
-            jsonrpc = "2.0",
-            id,
-            result
-        };
+    private static JsonObject Success(JsonNode? id, JsonNode result) =>
+        McpJson.Object(
+            ("jsonrpc", "2.0"),
+            ("id", id),
+            ("result", result));
 
-    private static object Error(object? id, int code, string message) =>
-        new
-        {
-            jsonrpc = "2.0",
-            id,
-            error = new { code, message }
-        };
+    private static JsonObject Error(JsonNode? id, int code, string message) =>
+        McpJson.Object(
+            ("jsonrpc", "2.0"),
+            ("id", id),
+            ("error", McpJson.Object(("code", code), ("message", message))));
 
-    private static object? ReadRequestId(JsonElement request)
+    private static JsonNode? ReadRequestId(JsonElement request)
     {
         if (!request.TryGetProperty("id", out var idElement))
         {
@@ -174,12 +171,24 @@ public sealed class McpJsonRpcEndpoint
         return ReadId(idElement);
     }
 
-    private static object? ReadId(JsonElement idElement) =>
+    private static JsonNode? ReadId(JsonElement idElement) =>
         idElement.ValueKind switch
         {
-            JsonValueKind.String => idElement.GetString(),
-            JsonValueKind.Number when idElement.TryGetInt64(out var number) => number,
+            JsonValueKind.String => JsonValue.Create(idElement.GetString()),
+            JsonValueKind.Number when idElement.TryGetInt64(out var number) => JsonValue.Create(number),
             JsonValueKind.Null => null,
-            _ => idElement.GetRawText()
+            _ => JsonValue.Create(idElement.GetRawText())
         };
+
+    private static JsonObject ToJson(McpToolDescriptor tool) =>
+        McpJson.Object(
+            ("name", tool.Name),
+            ("description", tool.Description),
+            ("inputSchema", tool.InputSchema),
+            ("annotations", McpJson.Object(
+                ("title", tool.Annotations.Title),
+                ("readOnlyHint", tool.Annotations.ReadOnlyHint),
+                ("destructiveHint", tool.Annotations.DestructiveHint),
+                ("idempotentHint", tool.Annotations.IdempotentHint),
+                ("openWorldHint", tool.Annotations.OpenWorldHint))));
 }

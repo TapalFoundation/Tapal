@@ -11,25 +11,35 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(TapalGmailOAuthClientId)' != ''">
-    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-      <_Parameter1>TapalGmailOAuthClientId</_Parameter1>
-      <_Parameter2>$(TapalGmailOAuthClientId)</_Parameter2>
-    </AssemblyAttribute>
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(TapalMicrosoftOAuthClientId)' != ''">
-    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-      <_Parameter1>TapalMicrosoftOAuthClientId</_Parameter1>
-      <_Parameter2>$(TapalMicrosoftOAuthClientId)</_Parameter2>
-    </AssemblyAttribute>
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(TapalMicrosoftOAuthTenant)' != ''">
-    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-      <_Parameter1>TapalMicrosoftOAuthTenant</_Parameter1>
-      <_Parameter2>$(TapalMicrosoftOAuthTenant)</_Parameter2>
-    </AssemblyAttribute>
-  </ItemGroup>
+  <Target Name="GenerateOAuthBuildConfiguration" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_TapalOAuthBuildConfigurationFile>$(IntermediateOutputPath)GeneratedOAuthBuildConfiguration.g.cs</_TapalOAuthBuildConfigurationFile>
+    </PropertyGroup>
+    <Error
+      Condition="'$(TapalGmailOAuthClientId)' != '' And '$([System.Text.RegularExpressions.Regex]::IsMatch(`$(TapalGmailOAuthClientId)`, `^[A-Za-z0-9._-]+$`))' != 'True'"
+      Text="TapalGmailOAuthClientId contains unsupported characters." />
+    <Error
+      Condition="'$(TapalMicrosoftOAuthClientId)' != '' And '$([System.Text.RegularExpressions.Regex]::IsMatch(`$(TapalMicrosoftOAuthClientId)`, `^[A-Za-z0-9._-]+$`))' != 'True'"
+      Text="TapalMicrosoftOAuthClientId contains unsupported characters." />
+    <Error
+      Condition="'$(TapalMicrosoftOAuthTenant)' != '' And '$([System.Text.RegularExpressions.Regex]::IsMatch(`$(TapalMicrosoftOAuthTenant)`, `^[A-Za-z0-9._-]+$`))' != 'True'"
+      Text="TapalMicrosoftOAuthTenant contains unsupported characters." />
+    <ItemGroup>
+      <_TapalOAuthBuildConfigurationLine Include="// &lt;auto-generated /&gt;" />
+      <_TapalOAuthBuildConfigurationLine Include="namespace Tapal.Providers.OAuth%3B" />
+      <_TapalOAuthBuildConfigurationLine Include="internal static class GeneratedOAuthBuildConfiguration" />
+      <_TapalOAuthBuildConfigurationLine Include="{" />
+      <_TapalOAuthBuildConfigurationLine Include="    internal const string GmailClientId = &quot;$(TapalGmailOAuthClientId)&quot;%3B" />
+      <_TapalOAuthBuildConfigurationLine Include="    internal const string MicrosoftClientId = &quot;$(TapalMicrosoftOAuthClientId)&quot;%3B" />
+      <_TapalOAuthBuildConfigurationLine Include="    internal const string MicrosoftTenant = &quot;$(TapalMicrosoftOAuthTenant)&quot;%3B" />
+      <_TapalOAuthBuildConfigurationLine Include="}" />
+      <Compile Include="$(_TapalOAuthBuildConfigurationFile)" />
+    </ItemGroup>
+    <WriteLinesToFile
+      File="$(_TapalOAuthBuildConfigurationFile)"
+      Lines="@(_TapalOAuthBuildConfigurationLine)"
+      Overwrite="true"
+      WriteOnlyWhenDifferent="true" />
+  </Target>
 
 </Project>

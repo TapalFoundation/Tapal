@@ -253,7 +253,7 @@ public sealed class SendDraftAttentionNotificationStateStore
                 return [];
             }
 
-            var document = JsonSerializer.Deserialize<SendDraftAttentionNotificationStateDocument>(text, JsonOptions);
+            var document = AppJsonSerializer.Deserialize<SendDraftAttentionNotificationStateDocument>(text, JsonOptions);
             return document?.SchemaVersion == CurrentSchemaVersion ? document.States : [];
         }
         catch (Exception exception) when (
@@ -274,7 +274,7 @@ public sealed class SendDraftAttentionNotificationStateStore
             var document = new SendDraftAttentionNotificationStateDocument(CurrentSchemaVersion, states);
             await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             File.Move(temporaryPath, path, overwrite: true);
             return true;

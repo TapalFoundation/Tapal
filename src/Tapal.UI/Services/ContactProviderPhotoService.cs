@@ -294,7 +294,7 @@ public sealed class ContactProviderPhotoService : IContactProviderPhotoService
         {
             await MetadataStore(path).SaveAsync(
                 metadata,
-                CacheMetadataJsonOptions,
+                AppJsonSerializer.TypeInfo<ContactProviderPhotoCacheMetadata>(CacheMetadataJsonOptions),
                 cancellationToken);
         }
         catch
@@ -333,7 +333,7 @@ public sealed class ContactProviderPhotoService : IContactProviderPhotoService
         try
         {
             var metadata = await MetadataStore(photoPath).LoadAsync<ContactProviderPhotoCacheMetadata>(
-                CacheMetadataJsonOptions,
+                AppJsonSerializer.TypeInfo<ContactProviderPhotoCacheMetadata>(CacheMetadataJsonOptions),
                 IsValidCacheMetadata,
                 cancellationToken);
             return metadata?.CachedAtUtc;

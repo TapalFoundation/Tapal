@@ -53,7 +53,7 @@ public sealed class SavedSearchStore
     public async Task<IReadOnlyList<SavedSearchDefinition>> LoadAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<SavedSearchDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<SavedSearchDocument>(JsonOptions),
             value =>
                 (value.SchemaVersion is 1 or CurrentSchemaVersion) &&
                 value.Searches is not null,
@@ -80,7 +80,10 @@ public sealed class SavedSearchStore
             CurrentSchemaVersion,
             DateTimeOffset.UtcNow,
             Normalize(searches));
-        await fileStore.SaveAsync(document, JsonOptions, cancellationToken);
+        await fileStore.SaveAsync(
+            document,
+            AppJsonSerializer.TypeInfo<SavedSearchDocument>(JsonOptions),
+            cancellationToken);
     }
 
     public static IReadOnlyList<SavedSearchDefinition> Normalize(

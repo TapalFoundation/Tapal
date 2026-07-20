@@ -223,7 +223,7 @@ public sealed class GmailPersonalInformationSyncService
             return;
         }
 
-        var providerState = JsonSerializer.Serialize(new PimSyncCheckpointState(
+        var providerState = GmailJsonSerializer.Serialize(new GmailPimSyncCheckpointState(
             Provider: "gmail",
             Resource: resource,
             Mode: mode,
@@ -352,20 +352,6 @@ public sealed class GmailPersonalInformationSyncService
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
-    private sealed record PimSyncCheckpointState(
-        string Provider,
-        string Resource,
-        string Mode,
-        DateTimeOffset StartsAfterUtc,
-        DateTimeOffset EndsBeforeUtc,
-        int MaxItems,
-        int ImportedCount,
-        int DeletedCount,
-        string? ProviderSyncCursor,
-        string? ProviderSyncCursorKind,
-        bool IsComplete,
-        DateTimeOffset CompletedAtUtc);
-
     private static string? ReusableCursor(
         SyncCheckpoint? checkpoint,
         string resource,
@@ -378,7 +364,7 @@ public sealed class GmailPersonalInformationSyncService
 
         try
         {
-            var state = JsonSerializer.Deserialize<PimSyncCheckpointState>(checkpoint.ProviderState);
+            var state = GmailJsonSerializer.Deserialize<GmailPimSyncCheckpointState>(checkpoint.ProviderState);
             if (state is null ||
                 !state.IsComplete ||
                 !string.Equals(state.Provider, "gmail", StringComparison.OrdinalIgnoreCase) ||

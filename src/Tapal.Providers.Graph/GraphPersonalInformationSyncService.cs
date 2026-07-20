@@ -226,7 +226,7 @@ public sealed class GraphPersonalInformationSyncService
             return;
         }
 
-        var providerState = JsonSerializer.Serialize(new PimSyncCheckpointState(
+        var providerState = GraphJsonSerializer.Serialize(new GraphPimSyncCheckpointState(
             Provider: "graph",
             Resource: resource,
             Mode: mode,
@@ -365,21 +365,6 @@ public sealed class GraphPersonalInformationSyncService
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
-    private sealed record PimSyncCheckpointState(
-        string Provider,
-        string Resource,
-        string Mode,
-        DateTimeOffset StartsAfterUtc,
-        DateTimeOffset EndsBeforeUtc,
-        int MaxItems,
-        int ImportedCount,
-        int DeletedCount,
-        string? ContactFolderId,
-        string? ProviderSyncCursor,
-        string? ProviderSyncCursorKind,
-        bool IsComplete,
-        DateTimeOffset CompletedAtUtc);
-
     private static string? ReusableCursor(
         SyncCheckpoint? checkpoint,
         string resource,
@@ -393,7 +378,7 @@ public sealed class GraphPersonalInformationSyncService
 
         try
         {
-            var state = JsonSerializer.Deserialize<PimSyncCheckpointState>(checkpoint.ProviderState);
+            var state = GraphJsonSerializer.Deserialize<GraphPimSyncCheckpointState>(checkpoint.ProviderState);
             if (state is null ||
                 !state.IsComplete ||
                 !string.Equals(state.Provider, "graph", StringComparison.OrdinalIgnoreCase) ||

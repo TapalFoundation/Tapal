@@ -161,7 +161,7 @@ public sealed class DiagnosticsBundleService
 
         await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
             path,
-            JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+            AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
             cancellationToken);
 
         return new DiagnosticsBundleResult(

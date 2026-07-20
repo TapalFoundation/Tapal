@@ -231,7 +231,7 @@ public sealed class SecurityAttentionNotificationStateStore
             var text = await File.ReadAllTextAsync(path, cancellationToken);
             var document = string.IsNullOrWhiteSpace(text)
                 ? null
-                : JsonSerializer.Deserialize<SecurityAttentionNotificationStateDocument>(text, JsonOptions);
+                : AppJsonSerializer.Deserialize<SecurityAttentionNotificationStateDocument>(text, JsonOptions);
             return document?.SchemaVersion == CurrentSchemaVersion ? document : null;
         }
         catch (Exception exception) when (
@@ -257,7 +257,7 @@ public sealed class SecurityAttentionNotificationStateStore
                 states);
             await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             File.Move(temporaryPath, path, overwrite: true);
             return true;

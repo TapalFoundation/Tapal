@@ -86,7 +86,8 @@ grep -q 'APK/AAB 16 KB compatibility is CI-enforced' "$public_summary" ||
   fail "Android 16 KB compatibility result is missing"
 grep -q 'Keep Android APK/AAB 16 KB package' "$public_summary" ||
   fail "Android 16 KB regression gate is missing"
-grep -q 'AOT/trim correctness' "$public_summary" || fail "Apple trim gate is missing"
+grep -q 'source-generated iOS trim/AOT contract' "$public_summary" ||
+  fail "Apple trim regression gate is missing"
 grep -q 'provider-matrix.sh --certified-real-accounts' "$status" || fail "strict provider gate is missing"
 grep -q 'ui-human-smoke.sh --certified' "$status" || fail "strict human UI gate is missing"
 grep -q 'stress-security-suite.sh --release' "$status" || fail "strict stress/security gate is missing"

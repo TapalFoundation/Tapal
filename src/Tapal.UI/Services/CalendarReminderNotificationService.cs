@@ -77,7 +77,7 @@ public sealed class CalendarReminderNotificationService
         CancellationToken cancellationToken)
     {
         var document = await privateStore.LoadAsync<CalendarReminderNotificationDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<CalendarReminderNotificationDocument>(JsonOptions),
             IsValidDocument,
             cancellationToken);
         return document?.Deliveries ?? [];
@@ -88,7 +88,10 @@ public sealed class CalendarReminderNotificationService
         CancellationToken cancellationToken)
     {
         var document = new CalendarReminderNotificationDocument(CurrentSchemaVersion, deliveries);
-        await privateStore.SaveAsync(document, JsonOptions, cancellationToken);
+        await privateStore.SaveAsync(
+            document,
+            AppJsonSerializer.TypeInfo<CalendarReminderNotificationDocument>(JsonOptions),
+            cancellationToken);
     }
 
     private static bool IsValidDocument(CalendarReminderNotificationDocument document) =>

@@ -288,7 +288,7 @@ public sealed class AccountConfigurationStore
         var orderedAccounts = accounts.OrderBy(item => item.DisplayName).ToArray();
         var bytes = await privateFileStore.EncryptToUtf8JsonAsync(
             orderedAccounts,
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<StoredImapSmtpAccount[]>(JsonOptions),
             cancellationToken);
 
         try
@@ -376,7 +376,7 @@ public sealed class AccountConfigurationStore
         CancellationToken cancellationToken)
     {
         var accounts = await privateFileStore.LoadAsync<StoredImapSmtpAccount[]>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<StoredImapSmtpAccount[]>(JsonOptions),
             AccountsAreValid,
             (legacyAccounts, token) => WriteAsync(legacyAccounts, token),
             cancellationToken);

@@ -707,7 +707,7 @@ public sealed class GraphMailSyncService
             AccountId: settings.AccountId,
             MessageId: localMessageId,
             CreatedAt: DateTimeOffset.UtcNow,
-            SerializedPayload: JsonSerializer.Serialize(payload),
+            SerializedPayload: GraphJsonSerializer.Serialize(payload),
             AttemptCount: 0);
 
         return store.EnqueueOperationAsync(operation, cancellationToken);
@@ -824,7 +824,7 @@ public sealed class GraphMailSyncService
 
     private static TPayload Deserialize<TPayload>(QueuedMailOperation operation)
     {
-        var payload = JsonSerializer.Deserialize<TPayload>(operation.SerializedPayload);
+        var payload = GraphJsonSerializer.Deserialize<TPayload>(operation.SerializedPayload);
         return payload ?? throw new InvalidOperationException($"Operation '{operation.Id}' has an invalid Microsoft Graph payload.");
     }
 

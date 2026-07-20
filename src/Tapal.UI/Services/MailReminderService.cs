@@ -227,7 +227,7 @@ public sealed class MailReminderService
     private async Task<IReadOnlyList<MailReminder>> ListAllAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<MailReminderDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<MailReminderDocument>(JsonOptions),
             value =>
                 value.SchemaVersion is 1 or CurrentSchemaVersion &&
                 value.Reminders is not null,
@@ -258,6 +258,9 @@ public sealed class MailReminderService
         CancellationToken cancellationToken)
     {
         var document = new MailReminderDocument(CurrentSchemaVersion, reminders);
-        await fileStore.SaveAsync(document, JsonOptions, cancellationToken);
+        await fileStore.SaveAsync(
+            document,
+            AppJsonSerializer.TypeInfo<MailReminderDocument>(JsonOptions),
+            cancellationToken);
     }
 }

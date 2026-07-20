@@ -55,7 +55,7 @@ public sealed class NotificationPreferenceService
             return Defaults();
         }
 
-        var preferences = JsonSerializer.Deserialize<NotificationPreferences>(text, JsonOptions);
+        var preferences = AppJsonSerializer.Deserialize<NotificationPreferences>(text, JsonOptions);
         return preferences?.SchemaVersion switch
         {
             CurrentSchemaVersion => Normalize(preferences),
@@ -214,7 +214,7 @@ public sealed class NotificationPreferenceService
 
         await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
             path,
-            JsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine,
+            AppJsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine,
             cancellationToken);
         return preferences;
     }

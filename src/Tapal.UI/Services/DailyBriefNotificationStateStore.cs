@@ -193,7 +193,7 @@ public sealed class DailyBriefNotificationStateStore
             var text = await File.ReadAllTextAsync(path, cancellationToken);
             var document = string.IsNullOrWhiteSpace(text)
                 ? null
-                : JsonSerializer.Deserialize<DailyBriefNotificationStateDocument>(text, JsonOptions);
+                : AppJsonSerializer.Deserialize<DailyBriefNotificationStateDocument>(text, JsonOptions);
             return document?.SchemaVersion == CurrentSchemaVersion ? document : null;
         }
         catch (Exception exception) when (
@@ -217,7 +217,7 @@ public sealed class DailyBriefNotificationStateStore
                 states);
             await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             File.Move(temporaryPath, path, overwrite: true);
             return true;

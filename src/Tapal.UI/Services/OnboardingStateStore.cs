@@ -53,14 +53,14 @@ public sealed class OnboardingStateStore
         var text = await File.ReadAllTextAsync(path, cancellationToken);
         return string.IsNullOrWhiteSpace(text)
             ? null
-            : JsonSerializer.Deserialize<PersistedOnboardingState>(text, JsonOptions);
+            : AppJsonSerializer.Deserialize<PersistedOnboardingState>(text, JsonOptions);
     }
 
     public async Task SaveAsync(PersistedOnboardingState state, CancellationToken cancellationToken)
     {
         await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
             path,
-            JsonSerializer.Serialize(state, JsonOptions) + Environment.NewLine,
+            AppJsonSerializer.Serialize(state, JsonOptions) + Environment.NewLine,
             cancellationToken);
     }
 }

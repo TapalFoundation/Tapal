@@ -239,7 +239,7 @@ public sealed class PriorityPersonNotificationStateStore
                 return null;
             }
 
-            var document = JsonSerializer.Deserialize<PriorityPersonNotificationStateDocument>(text, JsonOptions);
+            var document = AppJsonSerializer.Deserialize<PriorityPersonNotificationStateDocument>(text, JsonOptions);
             return document?.SchemaVersion == CurrentSchemaVersion ? document : null;
         }
         catch (Exception exception) when (
@@ -265,7 +265,7 @@ public sealed class PriorityPersonNotificationStateStore
                 states);
             await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             File.Move(temporaryPath, path, overwrite: true);
             return true;

@@ -49,7 +49,7 @@ public sealed class CleaningPreferenceService
     public async Task<CleaningPreferenceDocument> LoadAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<CleaningPreferenceDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<CleaningPreferenceDocument>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion && candidate.Preferences is not null,
             cancellationToken);
         return document?.SchemaVersion == CurrentSchemaVersion
@@ -110,6 +110,9 @@ public sealed class CleaningPreferenceService
         CleaningPreferenceDocument document,
         CancellationToken cancellationToken)
     {
-        await fileStore.SaveAsync(document, JsonOptions, cancellationToken);
+        await fileStore.SaveAsync(
+            document,
+            AppJsonSerializer.TypeInfo<CleaningPreferenceDocument>(JsonOptions),
+            cancellationToken);
     }
 }

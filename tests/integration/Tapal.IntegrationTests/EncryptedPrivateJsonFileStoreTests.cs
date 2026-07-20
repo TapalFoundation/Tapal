@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Tapal.App.Services;
 using Tapal.Core.Domain;
 using Tapal.Platform;
@@ -11,6 +12,8 @@ public sealed class EncryptedPrivateJsonFileStoreTests
     {
         WriteIndented = true
     };
+    private static readonly EncryptedPrivateJsonTestContext JsonContext =
+        new(new JsonSerializerOptions(JsonOptions));
 
     [Fact]
     public async Task Private_template_identity_and_saved_search_documents_migrate_without_plaintext_payloads()
@@ -265,13 +268,13 @@ public sealed class EncryptedPrivateJsonFileStoreTests
             var writes = Enumerable.Range(0, 32)
                 .Select(index => store.SaveAsync(
                     new PrivateFixtureDocument(1, index, $"Private value {index:D2}"),
-                    JsonOptions,
+                    JsonContext.PrivateFixtureDocument,
                     CancellationToken.None))
                 .ToArray();
             await Task.WhenAll(writes);
 
             var latest = await store.LoadAsync<PrivateFixtureDocument>(
-                JsonOptions,
+                JsonContext.PrivateFixtureDocument,
                 document => document.SchemaVersion == 1,
                 CancellationToken.None);
             Assert.NotNull(latest);
@@ -280,7 +283,7 @@ public sealed class EncryptedPrivateJsonFileStoreTests
             var staleWrites = Enumerable.Range(32, 16)
                 .Select(index => store.SaveAsync(
                     new PrivateFixtureDocument(1, index, $"Private value {index:D2}"),
-                    JsonOptions,
+                    JsonContext.PrivateFixtureDocument,
                     CancellationToken.None))
                 .ToList();
             staleWrites.Add(store.ClearAsync(CancellationToken.None));
@@ -289,7 +292,7 @@ public sealed class EncryptedPrivateJsonFileStoreTests
 
             await store.SaveAsync(
                 new PrivateFixtureDocument(1, 99, "Authenticated private value"),
-                JsonOptions,
+                JsonContext.PrivateFixtureDocument,
                 CancellationToken.None);
             var envelope = JsonSerializer.Deserialize<EncryptedPrivateJsonDocument>(
                 await File.ReadAllTextAsync(path),
@@ -304,7 +307,7 @@ public sealed class EncryptedPrivateJsonFileStoreTests
 
             await Assert.ThrowsAsync<InvalidDataException>(() =>
                 store.LoadAsync<PrivateFixtureDocument>(
-                    JsonOptions,
+                    JsonContext.PrivateFixtureDocument,
                     document => document.SchemaVersion == 1,
                     CancellationToken.None));
             Assert.Equal(tamperedText, await File.ReadAllTextAsync(path));
@@ -312,7 +315,7 @@ public sealed class EncryptedPrivateJsonFileStoreTests
             await platform.SecretStore.DeleteAsync(keyName, CancellationToken.None);
             await Assert.ThrowsAsync<InvalidDataException>(() =>
                 store.LoadAsync<PrivateFixtureDocument>(
-                    JsonOptions,
+                    JsonContext.PrivateFixtureDocument,
                     document => document.SchemaVersion == 1,
                     CancellationToken.None));
             Assert.Equal(tamperedText, await File.ReadAllTextAsync(path));
@@ -354,5 +357,10 @@ public sealed class EncryptedPrivateJsonFileStoreTests
         }
     }
 
-    private sealed record PrivateFixtureDocument(int SchemaVersion, int Sequence, string Value);
 }
+
+internal sealed record PrivateFixtureDocument(int SchemaVersion, int Sequence, string Value);
+
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(PrivateFixtureDocument))]
+internal sealed partial class EncryptedPrivateJsonTestContext : JsonSerializerContext;

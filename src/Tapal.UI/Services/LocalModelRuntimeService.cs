@@ -151,7 +151,7 @@ public sealed class LocalModelRuntimeService
     private async Task<IReadOnlyList<string>> ReadImportedPathsAsync(CancellationToken cancellationToken)
     {
         var document = await registryStore.LoadAsync<LocalModelRegistryDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<LocalModelRegistryDocument>(JsonOptions),
             IsValidRegistry,
             cancellationToken);
         return document?.ImportedPaths
@@ -166,7 +166,10 @@ public sealed class LocalModelRuntimeService
         var document = new LocalModelRegistryDocument(
             CurrentSchemaVersion,
             importedPaths.Distinct(StringComparer.Ordinal).OrderBy(path => path, StringComparer.Ordinal).ToArray());
-        await registryStore.SaveAsync(document, JsonOptions, cancellationToken);
+        await registryStore.SaveAsync(
+            document,
+            AppJsonSerializer.TypeInfo<LocalModelRegistryDocument>(JsonOptions),
+            cancellationToken);
     }
 
     private static bool IsValidRegistry(LocalModelRegistryDocument document) =>

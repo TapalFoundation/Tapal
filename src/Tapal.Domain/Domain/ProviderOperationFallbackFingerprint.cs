@@ -106,7 +106,7 @@ public static partial class ProviderOperationFallbackFingerprint
 
     private static string Fingerprint(SendMailRequest request)
     {
-        var normalized = new CanonicalMessage(
+        var normalized = new ProviderOperationCanonicalMessage(
             NormalizeAddress(request.From),
             NormalizeAddresses(request.To),
             NormalizeAddresses(request.Cc),
@@ -117,7 +117,7 @@ public static partial class ProviderOperationFallbackFingerprint
                 ? request.PlainTextBody
                 : request.HtmlBody!),
             request.Attachments
-                .Select(attachment => new CanonicalAttachment(
+                .Select(attachment => new ProviderOperationCanonicalAttachment(
                     NormalizeSubject(attachment.FileName),
                     attachment.ContentType.Trim().ToLowerInvariant(),
                     Convert.ToHexStringLower(SHA256.HashData(attachment.Content))))
@@ -125,7 +125,10 @@ public static partial class ProviderOperationFallbackFingerprint
                 .ThenBy(attachment => attachment.ContentType, StringComparer.Ordinal)
                 .ThenBy(attachment => attachment.ContentDigest, StringComparer.Ordinal)
                 .ToArray());
-        return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(normalized)));
+        return Convert.ToHexStringLower(SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(
+                normalized,
+                DomainJsonSerializerContext.Default.ProviderOperationCanonicalMessage)));
     }
 
     private static string NormalizeAddress(string value)
@@ -170,18 +173,19 @@ public static partial class ProviderOperationFallbackFingerprint
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex WhitespaceRegex();
 
-    private sealed record CanonicalMessage(
-        string From,
-        IReadOnlyList<string> To,
-        IReadOnlyList<string> Cc,
-        IReadOnlyList<string> Bcc,
-        string Subject,
-        string BodyKind,
-        string Body,
-        IReadOnlyList<CanonicalAttachment> Attachments);
-
-    private sealed record CanonicalAttachment(
-        string FileName,
-        string ContentType,
-        string ContentDigest);
 }
+
+internal sealed record ProviderOperationCanonicalMessage(
+    string From,
+    IReadOnlyList<string> To,
+    IReadOnlyList<string> Cc,
+    IReadOnlyList<string> Bcc,
+    string Subject,
+    string BodyKind,
+    string Body,
+    IReadOnlyList<ProviderOperationCanonicalAttachment> Attachments);
+
+internal sealed record ProviderOperationCanonicalAttachment(
+    string FileName,
+    string ContentType,
+    string ContentDigest);

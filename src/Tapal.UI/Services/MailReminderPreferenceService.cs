@@ -37,7 +37,7 @@ public sealed class MailReminderPreferenceService
     public async Task<MailReminderPreferences> LoadAsync(CancellationToken cancellationToken)
     {
         var preferences = await privateStore.LoadAsync<MailReminderPreferences>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<MailReminderPreferences>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion,
             cancellationToken);
         return preferences is null ? Defaults() : Normalize(preferences);
@@ -58,10 +58,13 @@ public sealed class MailReminderPreferenceService
                 followUpDelayDays,
                 followUpNote));
             _ = await privateStore.LoadAsync<MailReminderPreferences>(
-                JsonOptions,
+                AppJsonSerializer.TypeInfo<MailReminderPreferences>(JsonOptions),
                 candidate => candidate.SchemaVersion == CurrentSchemaVersion,
                 cancellationToken);
-            await privateStore.SaveAsync(preferences, JsonOptions, cancellationToken);
+            await privateStore.SaveAsync(
+                preferences,
+                AppJsonSerializer.TypeInfo<MailReminderPreferences>(JsonOptions),
+                cancellationToken);
             return preferences;
         }
         finally

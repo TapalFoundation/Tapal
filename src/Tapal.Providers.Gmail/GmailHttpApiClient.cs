@@ -3,20 +3,17 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Tapal.Core.Calendar;
 using Tapal.Core.Domain;
 
 namespace Tapal.Providers.Gmail;
 
-public sealed class GmailHttpApiClient : IGmailApiClient, IGmailOperationReconciliationClient, IGmailOperationStateClient, IGmailPersonalInformationStateClient, IGmailContactPhotoClient
+public sealed partial class GmailHttpApiClient : IGmailApiClient, IGmailOperationReconciliationClient, IGmailOperationStateClient, IGmailPersonalInformationStateClient, IGmailContactPhotoClient
 {
     private const string ContactPersonFields = "names,emailAddresses,organizations,biographies,metadata";
     private const string ContactUpdatePersonFields = "names,emailAddresses,organizations,biographies";
-
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        PropertyNameCaseInsensitive = true
-    };
 
     private readonly HttpClient httpClient;
     private readonly Uri baseUri;
@@ -138,7 +135,10 @@ public sealed class GmailHttpApiClient : IGmailApiClient, IGmailOperationReconci
 
         await EnsureSuccessAsync(response, cancellationToken);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var message = await JsonSerializer.DeserializeAsync<GmailMessageDto>(stream, JsonOptions, cancellationToken)
+        var message = await JsonSerializer.DeserializeAsync(
+                stream,
+                JsonTypeInfo<GmailMessageDto>(),
+                cancellationToken)
             ?? throw new InvalidOperationException("Gmail returned an empty message-state response.");
         return new GmailMessageState(
             Exists: !string.IsNullOrWhiteSpace(message.Id),
@@ -618,7 +618,7 @@ public sealed class GmailHttpApiClient : IGmailApiClient, IGmailOperationReconci
         if (body is not null)
         {
             request.Content = new StringContent(
-                JsonSerializer.Serialize(body, JsonOptions),
+                JsonSerializer.Serialize(body, JsonTypeInfo(body.GetType())),
                 Encoding.UTF8,
                 "application/json");
         }
@@ -826,9 +826,17 @@ public sealed class GmailHttpApiClient : IGmailApiClient, IGmailOperationReconci
         using var response = await httpClient.SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var result = await JsonSerializer.DeserializeAsync<T>(stream, JsonOptions, cancellationToken);
+        var result = await JsonSerializer.DeserializeAsync(stream, JsonTypeInfo<T>(), cancellationToken);
         return result ?? throw new InvalidOperationException("Gmail API returned an empty JSON response.");
     }
+
+    private static JsonTypeInfo JsonTypeInfo(Type type) =>
+        GmailHttpJsonSerializerContext.Default.GetTypeInfo(type) ??
+        throw new InvalidOperationException($"No generated Gmail JSON contract exists for '{type.Name}'.");
+
+    private static JsonTypeInfo<T> JsonTypeInfo<T>() =>
+        GmailHttpJsonSerializerContext.Default.GetTypeInfo(typeof(T)) as JsonTypeInfo<T> ??
+        throw new InvalidOperationException($"No generated Gmail JSON contract exists for '{typeof(T).Name}'.");
 
     private async Task SendNoContentAsync(
         HttpRequestMessage request,
@@ -1145,4 +1153,26 @@ public sealed class GmailHttpApiClient : IGmailApiClient, IGmailOperationReconci
     private sealed record GoogleBiographyDto(string? Value);
 
     private sealed record GooglePhotoDto(string? Url);
+
+    [JsonSourceGenerationOptions(
+        GenerationMode = JsonSourceGenerationMode.Metadata,
+        PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true)]
+    [JsonSerializable(typeof(GmailLabelsResponse))]
+    [JsonSerializable(typeof(GmailMessageListResponse))]
+    [JsonSerializable(typeof(GmailSendResponse))]
+    [JsonSerializable(typeof(GmailDraftResponse))]
+    [JsonSerializable(typeof(GmailCalendarEventsResponse))]
+    [JsonSerializable(typeof(GooglePeopleConnectionsResponse))]
+    [JsonSerializable(typeof(GmailCalendarEventResponse))]
+    [JsonSerializable(typeof(GooglePersonDto))]
+    [JsonSerializable(typeof(GmailMessageDto))]
+    [JsonSerializable(typeof(GmailRawMessageResponse))]
+    [JsonSerializable(typeof(GmailAttachmentResponse))]
+    [JsonSerializable(typeof(GmailRawMessageRequest))]
+    [JsonSerializable(typeof(GmailDraftCreateRequest))]
+    [JsonSerializable(typeof(GmailModifyRequest))]
+    [JsonSerializable(typeof(GmailCalendarEventRequest))]
+    [JsonSerializable(typeof(GooglePersonRequestDto))]
+    private sealed partial class GmailHttpJsonSerializerContext : JsonSerializerContext;
 }

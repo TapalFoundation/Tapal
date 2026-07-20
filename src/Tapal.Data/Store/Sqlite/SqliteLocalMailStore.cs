@@ -197,15 +197,12 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
                 var recoveryEvidencePath = Path.Combine(recoveryDirectory, "recovery.json");
                 await File.WriteAllTextAsync(
                     recoveryEvidencePath,
-                    JsonSerializer.Serialize(
-                        new
-                        {
-                            RecoveryId = recoveryId,
-                            PreservedAt = FormatInstant(preservedAt),
-                            ItemCount = preservedItemCount,
-                            Purpose = "Tapal local mailbox recovery evidence"
-                        },
-                        new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }),
+                    DataJsonSerializer.SerializeRecoveryEvidence(
+                        new LocalStoreRecoveryEvidence(
+                            recoveryId,
+                            FormatInstant(preservedAt),
+                            preservedItemCount,
+                            "Tapal local mailbox recovery evidence")),
                     cancellationToken);
                 RestrictFilePermissions(recoveryEvidencePath);
             }
@@ -898,7 +895,7 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
                 (SqliteTransaction)transaction,
                 ("$id", contact.Id),
                 ("$displayName", contact.DisplayName),
-                ("$emailJson", JsonSerializer.Serialize(contact.EmailAddresses)),
+                ("$emailJson", DataJsonSerializer.SerializeStrings(contact.EmailAddresses)),
                 ("$organization", contact.Organization),
                 ("$notes", contact.Notes),
                 ("$isFavorite", contact.IsFavorite ? 1 : 0),
@@ -993,7 +990,7 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
                 ("$endsAt", FormatInstant(calendarEvent.EndsAt)),
                 ("$location", calendarEvent.Location),
                 ("$organizerEmail", calendarEvent.OrganizerEmail),
-                ("$attendeeJson", JsonSerializer.Serialize(calendarEvent.AttendeeEmails)),
+                ("$attendeeJson", DataJsonSerializer.SerializeStrings(calendarEvent.AttendeeEmails)),
                 ("$recurrenceRule", calendarEvent.RecurrenceRule),
                 ("$reminderMinutesBefore", calendarEvent.ReminderMinutesBefore),
                 ("$timeZoneId", calendarEvent.TimeZoneId),
@@ -1248,7 +1245,7 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
                 cancellationToken,
                 (SqliteTransaction)transaction,
                 ("$generatedAtUtc", FormatInstant(generatedAtUtc)),
-                ("$messageIds", JsonSerializer.Serialize(batch)));
+                ("$messageIds", DataJsonSerializer.SerializeStrings(batch)));
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -1749,7 +1746,7 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
         {
             cancellationToken.ThrowIfCancellationRequested();
             var batch = normalizedIds.AsSpan(offset, Math.Min(batchSize, normalizedIds.Length - offset)).ToArray();
-            var serializedIds = JsonSerializer.Serialize(batch);
+            var serializedIds = DataJsonSerializer.SerializeStrings(batch);
             await using var connection = await OpenConnectionAsync(cancellationToken);
             var storageKeys = new HashSet<string>(StringComparer.Ordinal);
             await using (var command = CreateCommand(
@@ -3129,7 +3126,7 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
                 SELECT CAST(value AS TEXT) FROM json_each($messageIds);
                 """,
                 cancellationToken,
-                parameters: [("$messageIds", JsonSerializer.Serialize(batch))]);
+                parameters: [("$messageIds", DataJsonSerializer.SerializeStrings(batch))]);
         }
     }
 
@@ -3447,8 +3444,8 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
             ("$folderId", message.FolderId),
             ("$threadId", message.ThreadId),
             ("$fromAddress", message.From),
-            ("$toJson", JsonSerializer.Serialize(message.To)),
-            ("$ccJson", JsonSerializer.Serialize(message.Cc)),
+            ("$toJson", DataJsonSerializer.SerializeStrings(message.To)),
+            ("$ccJson", DataJsonSerializer.SerializeStrings(message.Cc)),
             ("$subject", message.Subject),
             ("$bodyPreview", message.BodyPreview),
             ("$dateUtc", FormatInstant(message.Date)),
@@ -4485,8 +4482,8 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
         parameters.FolderId.Value = message.FolderId;
         parameters.ThreadId.Value = message.ThreadId ?? (object)DBNull.Value;
         parameters.FromAddress.Value = message.From;
-        parameters.ToJson.Value = JsonSerializer.Serialize(message.To);
-        parameters.CcJson.Value = JsonSerializer.Serialize(message.Cc);
+        parameters.ToJson.Value = DataJsonSerializer.SerializeStrings(message.To);
+        parameters.CcJson.Value = DataJsonSerializer.SerializeStrings(message.Cc);
         parameters.Subject.Value = message.Subject;
         parameters.BodyPreview.Value = message.BodyPreview;
         parameters.DateUtc.Value = FormatInstant(message.Date);
@@ -4519,14 +4516,14 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
     }
 
     private static IReadOnlyList<string> DeserializeStringList(string json) =>
-        JsonSerializer.Deserialize<string[]>(json) ?? [];
+        DataJsonSerializer.DeserializeStrings(json) ?? [];
 
     private static string? SerializeReminderOffsets(CalendarEvent calendarEvent)
     {
         var offsets = NormalizeReminderOffsets(calendarEvent.ReminderOffsetsMinutesBefore, calendarEvent.ReminderMinutesBefore);
         return offsets.Count == 0
             ? null
-            : JsonSerializer.Serialize(offsets);
+            : DataJsonSerializer.SerializeIntegers(offsets);
     }
 
     private static IReadOnlyList<int> DeserializeReminderOffsets(string? json, int? fallback)
@@ -4535,7 +4532,7 @@ public sealed class SqliteLocalMailStore : ILocalMailStore, IAttachmentMemorySer
         {
             try
             {
-                return NormalizeReminderOffsets(JsonSerializer.Deserialize<int[]>(json), fallback);
+                return NormalizeReminderOffsets(DataJsonSerializer.DeserializeIntegers(json), fallback);
             }
             catch (JsonException)
             {

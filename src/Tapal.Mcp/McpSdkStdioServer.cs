@@ -76,7 +76,7 @@ public sealed class McpSdkStdioServer
                     IsError = result.IsError,
                     StructuredContent = result.StructuredContent is null
                         ? null
-                        : JsonSerializer.SerializeToElement(result.StructuredContent)
+                        : JsonDocument.Parse(result.StructuredContent.ToJsonString()).RootElement.Clone()
                 };
             });
 

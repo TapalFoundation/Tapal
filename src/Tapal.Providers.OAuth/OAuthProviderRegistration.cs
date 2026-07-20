@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Reflection;
 
 namespace Tapal.Providers.OAuth;
 
@@ -69,24 +68,13 @@ public sealed class EnvironmentOAuthProviderRegistrationSource : IOAuthProviderR
             return environmentValue;
         }
 
-        var metadataName = name switch
+        return name switch
         {
-            "TAPAL_GMAIL_OAUTH_CLIENT_ID" => "TapalGmailOAuthClientId",
-            "TAPAL_MICROSOFT_OAUTH_CLIENT_ID" => "TapalMicrosoftOAuthClientId",
-            "TAPAL_MICROSOFT_OAUTH_TENANT" => "TapalMicrosoftOAuthTenant",
+            "TAPAL_GMAIL_OAUTH_CLIENT_ID" => GeneratedOAuthBuildConfiguration.GmailClientId,
+            "TAPAL_MICROSOFT_OAUTH_CLIENT_ID" => GeneratedOAuthBuildConfiguration.MicrosoftClientId,
+            "TAPAL_MICROSOFT_OAUTH_TENANT" => GeneratedOAuthBuildConfiguration.MicrosoftTenant,
             _ => null
         };
-        if (metadataName is null)
-        {
-            return null;
-        }
-
-        return typeof(EnvironmentOAuthProviderRegistrationSource)
-            .Assembly
-            .GetCustomAttributes<AssemblyMetadataAttribute>()
-            .FirstOrDefault(attribute =>
-                string.Equals(attribute.Key, metadataName, StringComparison.Ordinal))
-            ?.Value;
     }
 
     private static void AddGmail(

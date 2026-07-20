@@ -86,13 +86,13 @@ public sealed class ComposerRecoveryService
 
         try
         {
-            var encrypted = JsonSerializer.Deserialize<EncryptedComposerRecoveryDocument>(fileContent, JsonOptions);
+            var encrypted = AppJsonSerializer.Deserialize<EncryptedComposerRecoveryDocument>(fileContent, JsonOptions);
             if (IsSupportedEncryptedDocument(encrypted))
             {
                 return await DecryptAsync(encrypted!, cancellationToken);
             }
 
-            var legacy = JsonSerializer.Deserialize<ComposerRecoverySnapshot>(fileContent, JsonOptions);
+            var legacy = AppJsonSerializer.Deserialize<ComposerRecoverySnapshot>(fileContent, JsonOptions);
             if (!IsSupportedSnapshot(legacy))
             {
                 throw new InvalidDataException("The composer recovery snapshot has an unsupported schema.");
@@ -135,7 +135,7 @@ public sealed class ComposerRecoveryService
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var plaintext = JsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions);
+        var plaintext = AppJsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions);
         var key = await ReadEncryptionKeyAsync(createIfMissing: true, cancellationToken);
         var nonce = RandomNumberGenerator.GetBytes(NonceSize);
         var ciphertext = new byte[plaintext.Length];
@@ -156,7 +156,7 @@ public sealed class ComposerRecoveryService
             {
                 await File.WriteAllTextAsync(
                     temporaryPath,
-                    JsonSerializer.Serialize(encrypted, JsonOptions) + Environment.NewLine,
+                    AppJsonSerializer.Serialize(encrypted, JsonOptions) + Environment.NewLine,
                     cancellationToken);
                 RestrictFilePermissions(temporaryPath);
                 File.Move(temporaryPath, path, overwrite: true);
@@ -216,7 +216,7 @@ public sealed class ComposerRecoveryService
             using var aes = new AesGcm(key, AuthenticationTagSize);
             aes.Decrypt(nonce, ciphertext, tag, plaintext, EncryptionContext);
 
-            var snapshot = JsonSerializer.Deserialize<ComposerRecoverySnapshot>(plaintext, JsonOptions);
+            var snapshot = AppJsonSerializer.Deserialize<ComposerRecoverySnapshot>(plaintext, JsonOptions);
             if (!IsSupportedSnapshot(snapshot) || snapshot!.SchemaVersion != encrypted.SchemaVersion)
             {
                 throw new InvalidDataException("The encrypted composer recovery snapshot has an unsupported schema.");

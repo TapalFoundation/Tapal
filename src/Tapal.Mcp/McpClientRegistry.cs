@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Tapal.Core.Security;
 using Tapal.Platform;
 
@@ -29,13 +30,9 @@ public interface IMcpClientRegistry
         CancellationToken cancellationToken);
 }
 
-public sealed class SecretStoreMcpClientRegistry : IMcpClientRegistry
+public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
 {
     private const string SecretName = "tapal.mcp.clients.v1";
-    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
 
     private readonly ISecretStore secretStore;
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -151,7 +148,9 @@ public sealed class SecretStoreMcpClientRegistry : IMcpClientRegistry
             return [];
         }
 
-        var storedClients = JsonSerializer.Deserialize<List<StoredAgentClient>>(json, SerializerOptions) ?? [];
+        var storedClients = JsonSerializer.Deserialize(
+            json,
+            McpClientRegistryJsonSerializerContext.Default.StoredAgentClientArray) ?? [];
         return storedClients.Select(ToAgentClient).ToArray();
     }
 
@@ -162,7 +161,9 @@ public sealed class SecretStoreMcpClientRegistry : IMcpClientRegistry
         var storedClients = clients.Select(ToStoredClient).ToArray();
         return secretStore.SaveAsync(
             SecretName,
-            JsonSerializer.Serialize(storedClients, SerializerOptions),
+            JsonSerializer.Serialize(
+                storedClients,
+                McpClientRegistryJsonSerializerContext.Default.StoredAgentClientArray),
             cancellationToken);
     }
 
@@ -243,4 +244,11 @@ public sealed class SecretStoreMcpClientRegistry : IMcpClientRegistry
         DateTimeOffset CreatedAt,
         DateTimeOffset? RevokedAt,
         DateTimeOffset? LastSeenAt);
+
+    [JsonSourceGenerationOptions(
+        GenerationMode = JsonSourceGenerationMode.Metadata,
+        PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+        WriteIndented = true)]
+    [JsonSerializable(typeof(StoredAgentClient[]))]
+    private sealed partial class McpClientRegistryJsonSerializerContext : JsonSerializerContext;
 }

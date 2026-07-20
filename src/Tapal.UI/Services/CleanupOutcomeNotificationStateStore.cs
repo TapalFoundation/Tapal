@@ -257,7 +257,7 @@ public sealed class CleanupOutcomeNotificationStateStore
                 return null;
             }
 
-            var document = JsonSerializer.Deserialize<CleanupOutcomeNotificationStateDocument>(text, JsonOptions);
+            var document = AppJsonSerializer.Deserialize<CleanupOutcomeNotificationStateDocument>(text, JsonOptions);
             return document?.SchemaVersion == CurrentSchemaVersion ? document : null;
         }
         catch (Exception exception) when (
@@ -281,7 +281,7 @@ public sealed class CleanupOutcomeNotificationStateStore
                 states);
             await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             File.Move(temporaryPath, path, overwrite: true);
             return true;

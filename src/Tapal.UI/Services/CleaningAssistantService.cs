@@ -155,7 +155,7 @@ public sealed class CleaningAssistantRunStore
     public async Task<IReadOnlyList<CleaningAssistantRunSnapshot>> ListRecentAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<CleaningAssistantRunDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<CleaningAssistantRunDocument>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion && candidate.Runs is not null,
             cancellationToken);
         return document?.SchemaVersion == CurrentSchemaVersion
@@ -183,7 +183,10 @@ public sealed class CleaningAssistantRunStore
                 .ToArray();
 
             var document = new CleaningAssistantRunDocument(CurrentSchemaVersion, runs);
-            await fileStore.SaveAsync(document, JsonOptions, cancellationToken);
+            await fileStore.SaveAsync(
+                document,
+                AppJsonSerializer.TypeInfo<CleaningAssistantRunDocument>(JsonOptions),
+                cancellationToken);
             return snapshot;
         }
         finally

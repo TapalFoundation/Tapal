@@ -15,8 +15,8 @@ public repository.
 | Windows | Desktop host builds from shared UI | Blocked on native human QA, installer/signing, notification/secure-store review, and provider certification |
 | Linux | Desktop host builds from shared UI | Blocked on distro packaging, secret-service matrix, human QA, and provider certification |
 | Android | Release host builds, uses Keystore-backed private storage, and has adaptive phone/tablet shells; APK/AAB 16 KB compatibility is CI-enforced | Blocked on OAuth callback routing, production notifications/background/file handoff, complete accessibility and real-device matrices, signing, and Play review |
-| iPhone | Simulator host builds and attaches the shared single view | Blocked on native services, AOT/trim correctness, adaptive UX, real-device tests, signing/provisioning, and App Store review |
-| iPadOS | Included through the iOS host's tablet device family | Blocked on the same native gates plus tablet multitasking, pointer/keyboard, split-view, rotation, and large-layout certification |
+| iPhone | Source-clean Release host builds, links, AOT-compiles, launches, and renders the compact welcome flow in an iOS 26.5 simulator | Blocked on physical-device testing, complete native services and interaction/accessibility certification, signing/provisioning, and App Store review |
+| iPadOS | The shared iOS Release host launches and renders its two-column tablet welcome flow in an iOS 26.5 simulator | Blocked on the same native gates plus tablet multitasking, pointer/keyboard, split-view, rotation, and large-layout certification |
 
 ## Green Automated Baseline
 
@@ -31,8 +31,9 @@ An automated pass proves only the source baseline. It is not a production claim.
 
 ## Open Release Gates
 
-- Remove iOS trim/AOT warnings with source-generated serialization and explicit
-  preservation only where justified.
+- Keep the source-generated iOS trim/AOT contract and explicit preservation
+  policy green; track the two preserved upstream `IL2104` diagnostics and
+  certify the resulting bundle on physical iPhone/iPad hardware.
 - Keep Android APK/AAB 16 KB package, ELF, and RELRO validation green for every
   packaged ABI and dependency update.
 - Implement and certify native mobile secure storage, OAuth handoff,

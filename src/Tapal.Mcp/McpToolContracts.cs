@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Tapal.Mcp;
 
@@ -9,12 +10,12 @@ public sealed record McpToolCall(
 public sealed record McpToolCallResult(
     bool IsError,
     string Message,
-    object? StructuredContent)
+    JsonNode? StructuredContent)
 {
-    public static McpToolCallResult Success(string message, object? structuredContent = null) =>
+    public static McpToolCallResult Success(string message, JsonNode? structuredContent = null) =>
         new(false, message, structuredContent);
 
-    public static McpToolCallResult Error(string message, object? structuredContent = null) =>
+    public static McpToolCallResult Error(string message, JsonNode? structuredContent = null) =>
         new(true, message, structuredContent);
 }
 

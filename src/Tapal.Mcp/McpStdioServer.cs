@@ -48,12 +48,12 @@ public sealed class McpStdioServer
             }
             catch (JsonException exception)
             {
-                await output.WriteLineAsync(endpoint.Serialize(new
-                {
-                    jsonrpc = "2.0",
-                    id = (object?)null,
-                    error = new { code = -32700, message = exception.Message }
-                }));
+                await output.WriteLineAsync(endpoint.Serialize(McpJson.Object(
+                    ("jsonrpc", "2.0"),
+                    ("id", null),
+                    ("error", McpJson.Object(
+                        ("code", -32700),
+                        ("message", exception.Message))))));
                 await output.FlushAsync();
             }
         }

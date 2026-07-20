@@ -54,7 +54,7 @@ public sealed class MailViewingPreferenceService
             return Defaults();
         }
 
-        var preferences = JsonSerializer.Deserialize<MailViewingPreferences>(text, JsonOptions);
+        var preferences = AppJsonSerializer.Deserialize<MailViewingPreferences>(text, JsonOptions);
         return preferences?.SchemaVersion switch
         {
             CurrentSchemaVersion => Normalize(preferences),
@@ -137,7 +137,7 @@ public sealed class MailViewingPreferenceService
             showReaderSummaryPreview));
         await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
             path,
-            JsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine,
+            AppJsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine,
             cancellationToken);
         return preferences;
     }

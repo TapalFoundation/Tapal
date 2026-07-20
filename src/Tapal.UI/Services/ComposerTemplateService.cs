@@ -114,7 +114,7 @@ public sealed class ComposerTemplateService
     private async Task<IReadOnlyList<ComposerTemplate>> ListCustomAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<ComposerTemplateDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<ComposerTemplateDocument>(JsonOptions),
             value => value.SchemaVersion == CurrentSchemaVersion && value.Templates is not null,
             cancellationToken);
         return document is not null
@@ -127,6 +127,9 @@ public sealed class ComposerTemplateService
         CancellationToken cancellationToken)
     {
         var document = new ComposerTemplateDocument(CurrentSchemaVersion, templates);
-        await fileStore.SaveAsync(document, JsonOptions, cancellationToken);
+        await fileStore.SaveAsync(
+            document,
+            AppJsonSerializer.TypeInfo<ComposerTemplateDocument>(JsonOptions),
+            cancellationToken);
     }
 }

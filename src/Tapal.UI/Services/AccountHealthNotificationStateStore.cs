@@ -217,7 +217,7 @@ public sealed class AccountHealthNotificationStateStore
                 return [];
             }
 
-            var document = JsonSerializer.Deserialize<AccountHealthNotificationStateDocument>(text, JsonOptions);
+            var document = AppJsonSerializer.Deserialize<AccountHealthNotificationStateDocument>(text, JsonOptions);
             return document?.SchemaVersion == CurrentSchemaVersion
                 ? document.States
                 : [];
@@ -240,7 +240,7 @@ public sealed class AccountHealthNotificationStateStore
             var document = new AccountHealthNotificationStateDocument(CurrentSchemaVersion, states);
             await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             File.Move(temporaryPath, path, overwrite: true);
             return true;

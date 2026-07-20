@@ -97,7 +97,7 @@ public sealed class SenderPreferenceService
     public async Task<SenderPreferenceDocument> LoadAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<SenderPreferenceDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<SenderPreferenceDocument>(JsonOptions),
             candidate => candidate.SchemaVersion is 1 or 2 or CurrentSchemaVersion,
             cancellationToken);
         if (document is null)
@@ -123,7 +123,10 @@ public sealed class SenderPreferenceService
         };
         if (document.SchemaVersion != CurrentSchemaVersion)
         {
-            await fileStore.SaveAsync(normalized, JsonOptions, cancellationToken);
+            await fileStore.SaveAsync(
+                normalized,
+                AppJsonSerializer.TypeInfo<SenderPreferenceDocument>(JsonOptions),
+                cancellationToken);
         }
 
         return normalized;
@@ -344,7 +347,10 @@ public sealed class SenderPreferenceService
         SenderPreferenceDocument document,
         CancellationToken cancellationToken)
     {
-        await fileStore.SaveAsync(Normalize(document), JsonOptions, cancellationToken);
+        await fileStore.SaveAsync(
+            Normalize(document),
+            AppJsonSerializer.TypeInfo<SenderPreferenceDocument>(JsonOptions),
+            cancellationToken);
     }
 
     private async Task<T> MutateAsync<T>(

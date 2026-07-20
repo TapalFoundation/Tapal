@@ -671,7 +671,7 @@ public sealed class GmailSyncService
             AccountId: settings.AccountId,
             MessageId: localMessageId,
             CreatedAt: DateTimeOffset.UtcNow,
-            SerializedPayload: JsonSerializer.Serialize(payload),
+            SerializedPayload: GmailJsonSerializer.Serialize(payload),
             AttemptCount: 0);
 
         return store.EnqueueOperationAsync(operation, cancellationToken);
@@ -763,7 +763,7 @@ public sealed class GmailSyncService
 
     private static TPayload Deserialize<TPayload>(QueuedMailOperation operation)
     {
-        var payload = JsonSerializer.Deserialize<TPayload>(operation.SerializedPayload);
+        var payload = GmailJsonSerializer.Deserialize<TPayload>(operation.SerializedPayload);
         return payload ?? throw new InvalidOperationException($"Operation '{operation.Id}' has an invalid Gmail payload.");
     }
 

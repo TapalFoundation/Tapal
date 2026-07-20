@@ -5,10 +5,11 @@ Avalonia and .NET. Mail is the first complete product mode; Chat, Calls,
 Meetings, and Files are visible future modes in the shared communication shell.
 
 Tapal is under active development and is **not production-ready**. The desktop
-mail client has broad automated coverage. Android, iPhone, and iPad hosts now
-build and attach the shared root view, but native secure storage, notifications,
-OAuth handoff, adaptive mobile certification, AOT cleanup, signing, store
-delivery, and real-device parity remain release blockers.
+mail client has broad automated coverage. Android, iPhone, and iPad Release
+hosts build and render adaptive shared views; the iOS host also has a tested
+trim/AOT policy and simulator startup evidence. Native notifications, OAuth
+handoff, complete mobile interaction and accessibility certification, signing,
+store delivery, and real-device parity remain release blockers.
 
 ## Product Principles
 

@@ -439,7 +439,7 @@ public sealed class LocalTaskStore : ILocalTaskStore
         CancellationToken cancellationToken)
     {
         var text = await File.ReadAllTextAsync(documentPath, cancellationToken);
-        var encrypted = JsonSerializer.Deserialize<EncryptedLocalTaskDocument>(text, JsonOptions);
+        var encrypted = AppJsonSerializer.Deserialize<EncryptedLocalTaskDocument>(text, JsonOptions);
         if (encrypted is null ||
             !IsSupportedSchema(encrypted.SchemaVersion) ||
             !string.Equals(encrypted.Algorithm, EncryptionAlgorithm, StringComparison.Ordinal))
@@ -458,7 +458,7 @@ public sealed class LocalTaskStore : ILocalTaskStore
             using var aes = new AesGcm(key, AuthenticationTagSize);
             aes.Decrypt(nonce, ciphertext, tag, plaintext, EncryptionContext);
 
-            var document = JsonSerializer.Deserialize<LocalTaskDocument>(plaintext, JsonOptions);
+            var document = AppJsonSerializer.Deserialize<LocalTaskDocument>(plaintext, JsonOptions);
             if (document is null ||
                 !IsSupportedSchema(document.SchemaVersion) ||
                 document.SchemaVersion != encrypted.SchemaVersion ||
@@ -492,7 +492,7 @@ public sealed class LocalTaskStore : ILocalTaskStore
         try
         {
             var document = new LocalTaskDocument(CurrentSchemaVersion, tasks);
-            var plaintext = JsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
+            var plaintext = AppJsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
             var key = await ReadEncryptionKeyAsync(createIfMissing: true, cancellationToken);
             var nonce = RandomNumberGenerator.GetBytes(NonceSize);
             var ciphertext = new byte[plaintext.Length];
@@ -516,7 +516,7 @@ public sealed class LocalTaskStore : ILocalTaskStore
                 Convert.ToBase64String(tag));
             await File.WriteAllTextAsync(
                 temporaryPath,
-                JsonSerializer.Serialize(encrypted, JsonOptions) + Environment.NewLine,
+                AppJsonSerializer.Serialize(encrypted, JsonOptions) + Environment.NewLine,
                 cancellationToken);
             RestrictFilePermissions(temporaryPath);
             File.Move(temporaryPath, path, overwrite: true);

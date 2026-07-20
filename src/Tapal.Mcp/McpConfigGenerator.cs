@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Tapal.Mcp;
 
@@ -153,20 +154,22 @@ public sealed class McpConfigGenerator
             : GenerateMcpServersJson(token, serverName);
 
     public string GenerateLoopbackHttp(string token) =>
-        JsonSerializer.Serialize(
-            new
-            {
-                url = options.LoopbackEndpoint.ToString(),
-                headers = new { Authorization = $"Bearer {token}" }
-            },
-            JsonOptions);
-
-    public object CreateStdioServerEntry(string token) =>
-        new
+        new JsonObject
         {
-            command = options.Command,
-            args = options.Arguments,
-            env = new Dictionary<string, string>
+            ["url"] = options.LoopbackEndpoint.ToString(),
+            ["headers"] = new JsonObject
+            {
+                ["Authorization"] = $"Bearer {token}"
+            }
+        }.ToJsonString(JsonOptions);
+
+    public JsonObject CreateStdioServerEntry(string token) =>
+        new()
+        {
+            ["command"] = options.Command,
+            ["args"] = new JsonArray(
+                options.Arguments.Select(argument => (JsonNode?)JsonValue.Create(argument)).ToArray()),
+            ["env"] = new JsonObject
             {
                 ["TAPAL_MCP_TOKEN"] = token
             }
@@ -189,23 +192,13 @@ public sealed class McpConfigGenerator
     }
 
     private string GenerateMcpServersJson(string token, string serverName) =>
-        JsonSerializer.Serialize(
-            new
+        new JsonObject
+        {
+            ["mcpServers"] = new JsonObject
             {
-                mcpServers = new Dictionary<string, object>
-                {
-                    [serverName] = new
-                    {
-                        command = options.Command,
-                        args = options.Arguments,
-                        env = new Dictionary<string, string>
-                        {
-                            ["TAPAL_MCP_TOKEN"] = token
-                        }
-                    }
-                }
-            },
-            JsonOptions);
+                [serverName] = CreateStdioServerEntry(token)
+            }
+        }.ToJsonString(JsonOptions);
 
     private static string GenerateBridgeNotice(McpConfigTarget target) =>
         target == McpConfigTarget.OllamaDesktop

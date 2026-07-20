@@ -45,7 +45,7 @@ public sealed class AppearancePreferenceService
             return Defaults();
         }
 
-        var preferences = JsonSerializer.Deserialize<AppearancePreferences>(text, JsonOptions);
+        var preferences = AppJsonSerializer.Deserialize<AppearancePreferences>(text, JsonOptions);
         return preferences?.SchemaVersion == CurrentSchemaVersion
             ? Normalize(preferences)
             : Defaults();
@@ -67,7 +67,7 @@ public sealed class AppearancePreferenceService
 
         await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
             path,
-            JsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine,
+            AppJsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine,
             cancellationToken);
         return preferences;
     }

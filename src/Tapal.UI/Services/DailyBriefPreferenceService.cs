@@ -40,7 +40,7 @@ public sealed class DailyBriefPreferenceService
     public async Task<DailyBriefPreferenceDocument> LoadAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<DailyBriefPreferenceDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<DailyBriefPreferenceDocument>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion,
             cancellationToken);
         return document is null ? EmptyDocument() : Normalize(document);
@@ -127,7 +127,10 @@ public sealed class DailyBriefPreferenceService
         try
         {
             var (document, result) = mutation(await LoadAsync(cancellationToken));
-            await fileStore.SaveAsync(Normalize(document), JsonOptions, cancellationToken);
+            await fileStore.SaveAsync(
+                Normalize(document),
+                AppJsonSerializer.TypeInfo<DailyBriefPreferenceDocument>(JsonOptions),
+                cancellationToken);
             return result;
         }
         finally

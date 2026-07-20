@@ -75,7 +75,7 @@ public sealed class AccountSettingsBackupService
             accounts.Select(ToBackupAccount).ToArray());
         await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
             path,
-            JsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
+            AppJsonSerializer.Serialize(document, JsonOptions) + Environment.NewLine,
             cancellationToken);
 
         return new AccountSettingsBackupResult(
@@ -97,7 +97,7 @@ public sealed class AccountSettingsBackupService
         }
 
         var text = await File.ReadAllTextAsync(path, cancellationToken);
-        var document = JsonSerializer.Deserialize<AccountSettingsBackupDocument>(text, JsonOptions) ??
+        var document = AppJsonSerializer.Deserialize<AccountSettingsBackupDocument>(text, JsonOptions) ??
             throw new InvalidOperationException("Account settings backup file could not be read.");
         if (document.SchemaVersion is not (1 or 2 or CurrentSchemaVersion))
         {

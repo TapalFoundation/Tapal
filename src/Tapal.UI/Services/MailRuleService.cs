@@ -92,7 +92,7 @@ public sealed class MailRuleService
     public async Task<IReadOnlyList<MailRuleDefinition>> LoadAsync(CancellationToken cancellationToken)
     {
         var document = await rulesFileStore.LoadAsync<MailRuleDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<MailRuleDocument>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion && candidate.Rules is not null,
             cancellationToken);
 
@@ -108,7 +108,10 @@ public sealed class MailRuleService
         {
             await LoadAsync(cancellationToken);
             var document = NewDocument(rules);
-            await rulesFileStore.SaveAsync(document, JsonOptions, cancellationToken);
+            await rulesFileStore.SaveAsync(
+                document,
+                AppJsonSerializer.TypeInfo<MailRuleDocument>(JsonOptions),
+                cancellationToken);
         }
         finally
         {
@@ -135,7 +138,7 @@ public sealed class MailRuleService
         }
 
         var text = await File.ReadAllTextAsync(DefaultExchangePath, cancellationToken);
-        var document = JsonSerializer.Deserialize<MailRuleDocument>(text, JsonOptions) ??
+        var document = AppJsonSerializer.Deserialize<MailRuleDocument>(text, JsonOptions) ??
             throw new InvalidOperationException("Mail rules import file could not be read.");
         if (document.SchemaVersion != CurrentSchemaVersion)
         {
@@ -209,7 +212,7 @@ public sealed class MailRuleService
     {
         await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
             DefaultExchangePath,
-            JsonSerializer.Serialize(NewDocument(rules), JsonOptions) + Environment.NewLine,
+            AppJsonSerializer.Serialize(NewDocument(rules), JsonOptions) + Environment.NewLine,
             cancellationToken);
     }
 

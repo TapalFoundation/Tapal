@@ -41,7 +41,7 @@ public sealed class ContactMergeResolutionStore
     public async Task<IReadOnlyList<ContactMergeResolution>> ListAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<ContactMergeResolutionDocument>(
-            JsonOptions,
+            AppJsonSerializer.TypeInfo<ContactMergeResolutionDocument>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion && candidate.Resolutions is not null,
             cancellationToken);
         return document?.SchemaVersion == CurrentSchemaVersion
@@ -145,6 +145,9 @@ public sealed class ContactMergeResolutionStore
         ContactMergeResolutionDocument document,
         CancellationToken cancellationToken)
     {
-        await fileStore.SaveAsync(document, JsonOptions, cancellationToken);
+        await fileStore.SaveAsync(
+            document,
+            AppJsonSerializer.TypeInfo<ContactMergeResolutionDocument>(JsonOptions),
+            cancellationToken);
     }
 }

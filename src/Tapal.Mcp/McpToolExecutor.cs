@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Tapal.Ai;
 using Tapal.Core.Calendar;
 using Tapal.Core.Contracts;
@@ -66,7 +67,9 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         {
             var denied = McpToolCallResult.Error(
                 "Rate limit exceeded.",
-                new { status = "rate_limited", retryAfterSeconds = Math.Ceiling(retryAfter.TotalSeconds) });
+                McpJson.Object(
+                    ("status", "rate_limited"),
+                    ("retryAfterSeconds", Math.Ceiling(retryAfter.TotalSeconds))));
             await RecordAsync(client, call.Name, "rate_limited", "Request denied by per-client rate limit", cancellationToken);
             return denied;
         }
@@ -77,7 +80,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             await RecordAsync(client, call.Name, "denied", authorization.Detail, cancellationToken);
             return McpToolCallResult.Error(
                 authorization.Detail,
-                new { status = "denied", tool = call.Name, clientId = client.Id });
+                McpJson.Object(
+                    ("status", "denied"),
+                    ("tool", call.Name),
+                    ("clientId", client.Id)));
         }
 
         if (authorization.Kind == McpAuthorizationKind.RequiresConfirmation)
@@ -85,13 +91,11 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             await RecordAsync(client, call.Name, "requires_confirmation", authorization.Detail, cancellationToken);
             return McpToolCallResult.Success(
                 authorization.Detail,
-                new
-                {
-                    status = "requires_confirmation",
-                    tool = call.Name,
-                    clientId = client.Id,
-                    policy = McpClientPolicies.Describe(client.Policy)
-                });
+                McpJson.Object(
+                    ("status", "requires_confirmation"),
+                    ("tool", call.Name),
+                    ("clientId", client.Id),
+                    ("policy", McpClientPolicies.Describe(client.Policy))));
         }
 
         try
@@ -110,7 +114,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             await RecordAsync(client, call.Name, "error", exception.Message, cancellationToken);
             return McpToolCallResult.Error(
                 exception.Message,
-                new { status = "error", tool = call.Name });
+                McpJson.Object(("status", "error"), ("tool", call.Name)));
         }
     }
 
@@ -160,52 +164,43 @@ public sealed class McpToolExecutor : IMcpToolExecutor
     {
         var accounts = await queryService.ListAccountsAsync(cancellationToken);
         var folders = await queryService.ListFoldersAsync(null, cancellationToken);
-        var result = accounts.Select(account => new
-        {
-            account.Id,
-            account.DisplayName,
-            account.PrimaryAddress,
-            ProviderKind = account.ProviderKind.ToString(),
-            account.IsEnabled,
-            Folders = folders
-                .Where(folder => folder.AccountId == account.Id)
-                .Select(folder => new
-                {
-                    folder.Id,
-                    folder.Name,
-                    Kind = folder.Kind.ToString(),
-                    folder.TotalCount,
-                    folder.UnreadCount
-                })
-                .ToArray()
-        }).ToArray();
-        var providerCapabilities = ProviderCapabilityMatrix.All
-            .Select(profile => new
-            {
-                profile.Id,
-                profile.DisplayName,
-                Kind = profile.Kind.ToString(),
-                profile.Status,
-                Capabilities = new
-                {
-                    profile.Capabilities.SupportsThreading,
-                    profile.Capabilities.SupportsLabels,
-                    profile.Capabilities.SupportsServerSearch,
-                    profile.Capabilities.SupportsIdle,
-                    profile.Capabilities.SupportsDrafts,
-                    profile.Capabilities.SupportsHtmlCompose,
-                    profile.Capabilities.SupportsAttachments,
-                    profile.Capabilities.SupportsCalendarInvites,
-                    profile.Capabilities.SupportsContacts,
-                    profile.Capabilities.SupportsPermanentDelete
-                },
-                profile.SetupNotes
-            })
-            .ToArray();
+        var result = McpJson.Array(accounts.Select(account =>
+            McpJson.Object(
+                ("id", account.Id),
+                ("displayName", account.DisplayName),
+                ("primaryAddress", account.PrimaryAddress),
+                ("providerKind", account.ProviderKind.ToString()),
+                ("isEnabled", account.IsEnabled),
+                ("folders", McpJson.Array(folders
+                    .Where(folder => folder.AccountId == account.Id)
+                    .Select(folder => McpJson.Object(
+                        ("id", folder.Id),
+                        ("name", folder.Name),
+                        ("kind", folder.Kind.ToString()),
+                        ("totalCount", folder.TotalCount),
+                        ("unreadCount", folder.UnreadCount))))))));
+        var providerCapabilities = McpJson.Array(ProviderCapabilityMatrix.All.Select(profile =>
+            McpJson.Object(
+                ("id", profile.Id),
+                ("displayName", profile.DisplayName),
+                ("kind", profile.Kind.ToString()),
+                ("status", profile.Status),
+                ("capabilities", McpJson.Object(
+                    ("supportsThreading", profile.Capabilities.SupportsThreading),
+                    ("supportsLabels", profile.Capabilities.SupportsLabels),
+                    ("supportsServerSearch", profile.Capabilities.SupportsServerSearch),
+                    ("supportsIdle", profile.Capabilities.SupportsIdle),
+                    ("supportsDrafts", profile.Capabilities.SupportsDrafts),
+                    ("supportsHtmlCompose", profile.Capabilities.SupportsHtmlCompose),
+                    ("supportsAttachments", profile.Capabilities.SupportsAttachments),
+                    ("supportsCalendarInvites", profile.Capabilities.SupportsCalendarInvites),
+                    ("supportsContacts", profile.Capabilities.SupportsContacts),
+                    ("supportsPermanentDelete", profile.Capabilities.SupportsPermanentDelete))),
+                ("setupNotes", profile.SetupNotes))));
 
         return McpToolCallResult.Success(
-            $"{result.Length} account(s)",
-            new { accounts = result, providerCapabilities });
+            $"{result.Count} account(s)",
+            McpJson.Object(("accounts", result), ("providerCapabilities", providerCapabilities)));
     }
 
     private async Task<McpToolCallResult> MailAccountStatsAsync(
@@ -217,19 +212,17 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         var account = accounts.FirstOrDefault(item => item.Id == accountId) ?? accounts.FirstOrDefault();
         if (account is null)
         {
-            return McpToolCallResult.Success("No accounts", new { account = (object?)null });
+            return McpToolCallResult.Success("No accounts", McpJson.Object(("account", null)));
         }
 
         var folders = await queryService.ListFoldersAsync(account.Id, cancellationToken);
         return McpToolCallResult.Success(
             $"Stats for {account.DisplayName}",
-            new
-            {
-                account = ToAccountDto(account),
-                total = folders.Sum(folder => folder.TotalCount),
-                unread = folders.Sum(folder => folder.UnreadCount),
-                folders = folders.Select(ToFolderDto).ToArray()
-            });
+            McpJson.Object(
+                ("account", ToAccountDto(account)),
+                ("total", folders.Sum(folder => folder.TotalCount)),
+                ("unread", folders.Sum(folder => folder.UnreadCount)),
+                ("folders", McpJson.Array(folders.Select(ToFolderDto)))));
     }
 
     private async Task<McpToolCallResult> MailCountAsync(
@@ -246,11 +239,9 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"{folders.Sum(folder => folder.TotalCount)} message(s)",
-            new
-            {
-                total = folders.Sum(folder => folder.TotalCount),
-                unread = folders.Sum(folder => folder.UnreadCount)
-            });
+            McpJson.Object(
+                ("total", folders.Sum(folder => folder.TotalCount)),
+                ("unread", folders.Sum(folder => folder.UnreadCount))));
     }
 
     private async Task<McpToolCallResult> MailCountAllAsync(CancellationToken cancellationToken)
@@ -258,30 +249,25 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         var folders = await queryService.ListFoldersAsync(null, cancellationToken);
         return McpToolCallResult.Success(
             $"{folders.Sum(folder => folder.TotalCount)} message(s)",
-            new
-            {
-                total = folders.Sum(folder => folder.TotalCount),
-                unread = folders.Sum(folder => folder.UnreadCount)
-            });
+            McpJson.Object(
+                ("total", folders.Sum(folder => folder.TotalCount)),
+                ("unread", folders.Sum(folder => folder.UnreadCount))));
     }
 
     private async Task<McpToolCallResult> MailStatsAllAsync(CancellationToken cancellationToken)
     {
         var accounts = await queryService.ListAccountsAsync(cancellationToken);
         var folders = await queryService.ListFoldersAsync(null, cancellationToken);
+        var accountStats = McpJson.Array(accounts.Select(account => McpJson.Object(
+            ("account", ToAccountDto(account)),
+            ("total", folders.Where(folder => folder.AccountId == account.Id).Sum(folder => folder.TotalCount)),
+            ("unread", folders.Where(folder => folder.AccountId == account.Id).Sum(folder => folder.UnreadCount)))));
         return McpToolCallResult.Success(
             "Mailbox stats",
-            new
-            {
-                accounts = accounts.Select(account => new
-                {
-                    account = ToAccountDto(account),
-                    total = folders.Where(folder => folder.AccountId == account.Id).Sum(folder => folder.TotalCount),
-                    unread = folders.Where(folder => folder.AccountId == account.Id).Sum(folder => folder.UnreadCount)
-                }).ToArray(),
-                total = folders.Sum(folder => folder.TotalCount),
-                unread = folders.Sum(folder => folder.UnreadCount)
-            });
+            McpJson.Object(
+                ("accounts", accountStats),
+                ("total", folders.Sum(folder => folder.TotalCount)),
+                ("unread", folders.Sum(folder => folder.UnreadCount))));
     }
 
     private async Task<McpToolCallResult> ListMessagesAsync(
@@ -305,7 +291,9 @@ public sealed class McpToolExecutor : IMcpToolExecutor
                 : folders.FirstOrDefault(item => item.Id == folderId);
             if (folder is null)
             {
-                return McpToolCallResult.Error("Folder not found.", new { status = "not_found", accountId, folderId });
+                return McpToolCallResult.Error(
+                    "Folder not found.",
+                    McpJson.Object(("status", "not_found"), ("accountId", accountId), ("folderId", folderId)));
             }
 
             messages = await queryService.ListMessagesAsync(accountId, folder.Id, page, cancellationToken);
@@ -313,14 +301,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"{messages.Total} message(s)",
-            new
-            {
-                messages.Offset,
-                messages.Limit,
-                messages.Total,
-                messages.HasMore,
-                items = messages.Items.Select(ToSummaryDto).ToArray()
-            });
+            PageJson(messages, messages.Items.Select(ToSummaryDto)));
     }
 
     private async Task<McpToolCallResult> ReadMessageAsync(
@@ -331,29 +312,26 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         var message = await queryService.ReadMessageAsync(messageId, cancellationToken);
         if (message is null)
         {
-            return McpToolCallResult.Error("Message not found.", new { status = "not_found", messageId });
+            return McpToolCallResult.Error(
+                "Message not found.",
+                McpJson.Object(("status", "not_found"), ("messageId", messageId)));
         }
 
         return McpToolCallResult.Success(
             message.Summary.Subject,
-            new
-            {
-                summary = ToSummaryDto(message.Summary),
-                message.PlainTextBody,
-                message.HtmlBody,
-                calendarEvents = icsCalendarService
+            McpJson.Object(
+                ("summary", ToSummaryDto(message.Summary)),
+                ("plainTextBody", message.PlainTextBody),
+                ("htmlBody", message.HtmlBody),
+                ("calendarEvents", McpJson.Array(icsCalendarService
                     .ParseInvites($"{message.PlainTextBody}\n{message.HtmlBody}")
-                    .Select(ToCalendarInviteDto)
-                    .ToArray(),
-                attachments = message.Attachments.Select(attachment => new
-                {
-                    attachment.Id,
-                    attachment.FileName,
-                    attachment.ContentType,
-                    attachment.SizeBytes
-                }).ToArray(),
-                message.IsBodyTruncated
-            });
+                    .Select(ToCalendarInviteDto))),
+                ("attachments", McpJson.Array(message.Attachments.Select(attachment => McpJson.Object(
+                    ("id", attachment.Id),
+                    ("fileName", attachment.FileName),
+                    ("contentType", attachment.ContentType),
+                    ("sizeBytes", attachment.SizeBytes))))),
+                ("isBodyTruncated", message.IsBodyTruncated)));
     }
 
     private async Task<McpToolCallResult> SearchAsync(
@@ -376,14 +354,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"{messages.Total} search result(s)",
-            new
-            {
-                messages.Offset,
-                messages.Limit,
-                messages.Total,
-                messages.HasMore,
-                items = messages.Items.Select(ToSummaryDto).ToArray()
-            });
+            PageJson(messages, messages.Items.Select(ToSummaryDto)));
     }
 
     private async Task<McpToolCallResult> TriageAsync(
@@ -394,20 +365,17 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             new PageRequest(0, IntArg(arguments, 50, "limit")),
             cancellationToken);
         var triage = categorizationService.Triage(messages.Items);
+        var triagedMessages = McpJson.Array(triage.Messages.Select(message => McpJson.Object(
+            ("summary", ToSummaryDto(message.Summary)),
+            ("priority", message.Priority.ToString()),
+            ("label", message.Label))));
 
         return McpToolCallResult.Success(
             "Inbox triage",
-            new
-            {
-                inboxSample = messages.Items.Count,
-                triage.TotalUnread,
-                messages = triage.Messages.Select(message => new
-                {
-                    summary = ToSummaryDto(message.Summary),
-                    priority = message.Priority.ToString(),
-                    message.Label
-                }).ToArray()
-            });
+            McpJson.Object(
+                ("inboxSample", messages.Items.Count),
+                ("totalUnread", triage.TotalUnread),
+                ("messages", triagedMessages)));
     }
 
     private async Task<McpToolCallResult> CategorizeAsync(
@@ -421,7 +389,9 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             var message = await queryService.ReadMessageAsync(messageId, cancellationToken);
             if (message is null)
             {
-                return McpToolCallResult.Error("Message not found.", new { status = "not_found", messageId });
+                return McpToolCallResult.Error(
+                    "Message not found.",
+                    McpJson.Object(("status", "not_found"), ("messageId", messageId)));
             }
 
             messages.Add(message.Summary);
@@ -434,10 +404,11 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             "Categorized messages",
-            new
-            {
-                categorization = categorizationService.Categorize(messages, limit: IntArg(arguments, messages.Count, "limit"))
-            });
+            McpJson.Object(
+                ("categorization", McpGeneratedJson.ToNode(
+                    categorizationService.Categorize(
+                        messages,
+                        limit: IntArg(arguments, messages.Count, "limit"))))));
     }
 
     private async Task<McpToolCallResult> ComposeAsync(
@@ -526,7 +497,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"Updated {messageIds.Count} message(s)",
-            new { status = "updated", messageIds, isRead });
+            McpJson.Object(("status", "updated"), ("messageIds", messageIds), ("isRead", isRead)));
     }
 
     private async Task<McpToolCallResult> FlagAsync(
@@ -554,7 +525,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"Updated {messageIds.Count} message(s)",
-            new { status = "updated", messageIds, isFlagged });
+            McpJson.Object(
+                ("status", "updated"),
+                ("messageIds", messageIds),
+                ("isFlagged", isFlagged)));
     }
 
     private async Task<McpToolCallResult> MoveAsync(
@@ -586,7 +560,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"Moved {messageIds.Count} message(s)",
-            new { status = "moved", messageIds, folderId });
+            McpJson.Object(("status", "moved"), ("messageIds", messageIds), ("folderId", folderId)));
     }
 
     private async Task<McpToolCallResult> BatchAsync(
@@ -600,13 +574,13 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             return McpToolCallResult.Error("mail_batch requires an operations array.");
         }
 
-        var results = new List<object>();
+        var results = new List<JsonObject>();
         var count = 0;
         foreach (var operation in operationsElement.EnumerateArray())
         {
             if (++count > 25)
             {
-                results.Add(new { status = "skipped", reason = "Batch limit reached" });
+                results.Add(McpJson.Object(("status", "skipped"), ("reason", "Batch limit reached")));
                 break;
             }
 
@@ -617,7 +591,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
                     : null;
             if (string.IsNullOrWhiteSpace(name) || name == "mail_batch")
             {
-                results.Add(new { status = "error", reason = "Invalid batch tool" });
+                results.Add(McpJson.Object(("status", "error"), ("reason", "Invalid batch tool")));
                 continue;
             }
 
@@ -626,10 +600,14 @@ public sealed class McpToolExecutor : IMcpToolExecutor
                 ? ToDictionary(argumentElement)
                 : new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             var result = await ExecuteAsync(client, new McpToolCall(name, args), cancellationToken);
-            results.Add(new { tool = name, result.IsError, result.Message, result.StructuredContent });
+            results.Add(McpJson.Object(
+                ("tool", name),
+                ("isError", result.IsError),
+                ("message", result.Message),
+                ("structuredContent", result.StructuredContent)));
         }
 
-        return McpToolCallResult.Success("Batch complete", new { results });
+        return McpToolCallResult.Success("Batch complete", McpJson.Object(("results", results)));
     }
 
     private async Task<McpToolCallResult> TrashAsync(
@@ -665,7 +643,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"Moved {moved.Count} message(s) to Trash",
-            new { status = "trashed", messageIds = moved });
+            McpJson.Object(("status", "trashed"), ("messageIds", moved)));
     }
 
     private async Task<McpToolCallResult> BulkDeleteAsync(
@@ -682,12 +660,16 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             var preview = categorizationService.PreviewCleanup(categorization, category);
             if (!BoolArg(arguments, false, "approved", "confirm"))
             {
-                return McpToolCallResult.Success("Bulk cleanup preview", new { status = "preview", preview });
+                return McpToolCallResult.Success(
+                    "Bulk cleanup preview",
+                    McpJson.Object(
+                        ("status", "preview"),
+                        ("preview", McpGeneratedJson.ToNode(preview))));
             }
 
             arguments = new Dictionary<string, JsonElement>(arguments, StringComparer.Ordinal)
             {
-                ["messageIds"] = JsonSerializer.SerializeToElement(preview.MessageIds)
+                ["messageIds"] = McpJson.Element(McpJson.Array(preview.MessageIds))
             };
         }
 
@@ -697,7 +679,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             var previewIds = MessageIds(arguments);
             return McpToolCallResult.Success(
                 $"Previewing {previewIds.Count} message(s)",
-                new { status = "preview", messageIds = previewIds, permanent = false });
+                McpJson.Object(
+                    ("status", "preview"),
+                    ("messageIds", previewIds),
+                    ("permanent", false)));
         }
 
         return await TrashAsync(arguments, cancellationToken);
@@ -710,7 +695,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         var page = await queryService.ListUnifiedInboxAsync(
             new PageRequest(0, IntArg(arguments, 100, "limit")),
             cancellationToken);
-        var invites = new List<object>();
+        var invites = new List<JsonObject>();
         foreach (var summary in page.Items)
         {
             var message = await queryService.ReadMessageAsync(summary.Id, cancellationToken);
@@ -720,17 +705,15 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             }
 
             var parsed = icsCalendarService.ParseInvites($"{message.PlainTextBody}\n{message.HtmlBody}");
-            invites.AddRange(parsed.Select(invite => new
-            {
-                messageId = summary.Id,
-                summary.Subject,
-                invite = ToCalendarInviteDto(invite)
-            }));
+            invites.AddRange(parsed.Select(invite => McpJson.Object(
+                ("messageId", summary.Id),
+                ("subject", summary.Subject),
+                ("invite", ToCalendarInviteDto(invite)))));
         }
 
         return McpToolCallResult.Success(
             $"{invites.Count} invite(s)",
-            new { items = invites });
+            McpJson.Object(("items", invites)));
     }
 
     private async Task<McpToolCallResult> CalendarRespondAsync(
@@ -764,7 +747,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             queued.Message,
-            new { queued.StructuredContent, replyIcs, invite = ToCalendarInviteDto(invite) });
+            McpJson.Object(
+                ("structuredContent", queued.StructuredContent),
+                ("replyIcs", replyIcs),
+                ("invite", ToCalendarInviteDto(invite))));
     }
 
     private async Task<McpToolCallResult> CalendarListAsync(CancellationToken cancellationToken)
@@ -778,18 +764,14 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             "Tapal local calendar",
-            new
-            {
-                calendars = new[]
+            McpJson.Object(
+                ("calendars", McpJson.Array(new[]
                 {
-                    new
-                    {
-                        id = "tapal-local",
-                        name = "Tapal Local Calendar",
-                        upcomingEvents = upcoming.Total
-                    }
-                }
-            });
+                    McpJson.Object(
+                        ("id", "tapal-local"),
+                        ("name", "Tapal Local Calendar"),
+                        ("upcomingEvents", upcoming.Total))
+                }))));
     }
 
     private async Task<McpToolCallResult> CalendarEventsAsync(
@@ -808,12 +790,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"{events.Items.Count} calendar event(s)",
-            new
-            {
-                events = events.Items.Select(ToCalendarEventDto).ToArray(),
-                events.Total,
-                events.HasMore
-            });
+            McpJson.Object(
+                ("events", McpJson.Array(events.Items.Select(ToCalendarEventDto))),
+                ("total", events.Total),
+                ("hasMore", events.HasMore)));
     }
 
     private async Task<McpToolCallResult> CalendarSearchAsync(
@@ -833,12 +813,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"{events.Items.Count} matching calendar event(s)",
-            new
-            {
-                events = events.Items.Select(ToCalendarEventDto).ToArray(),
-                events.Total,
-                events.HasMore
-            });
+            McpJson.Object(
+                ("events", McpJson.Array(events.Items.Select(ToCalendarEventDto))),
+                ("total", events.Total),
+                ("hasMore", events.HasMore)));
     }
 
     private async Task<McpToolCallResult> CalendarCreateEventAsync(
@@ -871,7 +849,9 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             ReminderOffsetsMinutesBefore: reminderOffsets);
 
         await service.UpsertCalendarEventsAsync([calendarEvent], cancellationToken);
-        return McpToolCallResult.Success("Calendar event saved", new { calendarEvent = ToCalendarEventDto(calendarEvent) });
+        return McpToolCallResult.Success(
+            "Calendar event saved",
+            McpJson.Object(("calendarEvent", ToCalendarEventDto(calendarEvent))));
     }
 
     private async Task<McpToolCallResult> CalendarDeleteEventAsync(
@@ -881,7 +861,9 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         var service = RequirePersonalInformationService();
         var eventId = RequiredString(arguments, "eventId", "id");
         await service.DeleteCalendarEventAsync(eventId, cancellationToken);
-        return McpToolCallResult.Success("Calendar event deleted", new { eventId });
+        return McpToolCallResult.Success(
+            "Calendar event deleted",
+            McpJson.Object(("eventId", eventId)));
     }
 
     private async Task<McpToolCallResult> ContactListAsync(
@@ -897,12 +879,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"{contacts.Items.Count} contact(s)",
-            new
-            {
-                contacts = contacts.Items.Select(ToContactDto).ToArray(),
-                contacts.Total,
-                contacts.HasMore
-            });
+            McpJson.Object(
+                ("contacts", McpJson.Array(contacts.Items.Select(ToContactDto))),
+                ("total", contacts.Total),
+                ("hasMore", contacts.HasMore)));
     }
 
     private async Task<McpToolCallResult> ContactSearchAsync(
@@ -918,12 +898,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             $"{contacts.Items.Count} matching contact(s)",
-            new
-            {
-                contacts = contacts.Items.Select(ToContactDto).ToArray(),
-                contacts.Total,
-                contacts.HasMore
-            });
+            McpJson.Object(
+                ("contacts", McpJson.Array(contacts.Items.Select(ToContactDto))),
+                ("total", contacts.Total),
+                ("hasMore", contacts.HasMore)));
     }
 
     private async Task<McpToolCallResult> ContactCardAsync(
@@ -934,8 +912,10 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         var email = RequiredString(arguments, "email", "emailAddress");
         var card = await service.GetContactCardAsync(email, cancellationToken);
         return card is null
-            ? McpToolCallResult.Success("No contact", new { contact = (object?)null })
-            : McpToolCallResult.Success("Contact card", new { contact = ToContactCardDto(card) });
+            ? McpToolCallResult.Success("No contact", McpJson.Object(("contact", null)))
+            : McpToolCallResult.Success(
+                "Contact card",
+                McpJson.Object(("contact", ToContactCardDto(card))));
     }
 
     private async Task<McpToolCallResult> AiOverviewAsync(
@@ -946,18 +926,18 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         var overview = await service.GetOverviewAsync(AiOptions(arguments), cancellationToken);
         return McpToolCallResult.Success(
             "AI overview",
-            new
-            {
-                connector = overview.Connector,
-                digest = overview.Digest,
-                featuredThread = overview.FeaturedThread,
-                priorityInbox = overview.PriorityInbox.Select(ToAiPriorityDto).ToArray(),
-                followUps = overview.FollowUps,
-                unsubscribeSuggestions = overview.UnsubscribeSuggestions,
-                meetingExtractions = overview.MeetingExtractions,
-                embeddingIndex = overview.EmbeddingIndex,
-                policy = "AI tools suggest only; mail sends, deletes, and destructive cleanup remain gated by normal Tapal policy."
-            });
+            McpJson.Object(
+                ("connector", McpGeneratedJson.ToNode(overview.Connector)),
+                ("digest", McpGeneratedJson.ToNode(overview.Digest)),
+                ("featuredThread", overview.FeaturedThread is null
+                    ? null
+                    : McpGeneratedJson.ToNode(overview.FeaturedThread)),
+                ("priorityInbox", McpJson.Array(overview.PriorityInbox.Select(ToAiPriorityDto))),
+                ("followUps", McpGeneratedJson.ToNode(overview.FollowUps.ToArray())),
+                ("unsubscribeSuggestions", McpGeneratedJson.ToNode(overview.UnsubscribeSuggestions.ToArray())),
+                ("meetingExtractions", McpGeneratedJson.ToNode(overview.MeetingExtractions.ToArray())),
+                ("embeddingIndex", McpGeneratedJson.ToNode(overview.EmbeddingIndex)),
+                ("policy", "AI tools suggest only; mail sends, deletes, and destructive cleanup remain gated by normal Tapal policy.")));
     }
 
     private async Task<McpToolCallResult> AiSummarizeThreadAsync(
@@ -968,8 +948,12 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         var threadId = RequiredString(arguments, "threadId", "thread");
         var summary = await service.SummarizeThreadAsync(threadId, AiOptions(arguments), cancellationToken);
         return summary is null
-            ? McpToolCallResult.Success("No thread summary", new { threadId, summary = (object?)null })
-            : McpToolCallResult.Success("Thread summary", new { summary });
+            ? McpToolCallResult.Success(
+                "No thread summary",
+                McpJson.Object(("threadId", threadId), ("summary", null)))
+            : McpToolCallResult.Success(
+                "Thread summary",
+                McpJson.Object(("summary", McpGeneratedJson.ToNode(summary))));
     }
 
     private async Task<McpToolCallResult> AiWorkflowAsync(
@@ -987,13 +971,11 @@ public sealed class McpToolExecutor : IMcpToolExecutor
             cancellationToken);
         return McpToolCallResult.Success(
             "AI workflow complete",
-            new
-            {
-                result,
-                policy = result.Disposition == AiActionDisposition.RequiresApproval
+            McpJson.Object(
+                ("result", McpGeneratedJson.ToNode(result)),
+                ("policy", result.Disposition == AiActionDisposition.RequiresApproval
                     ? "Suggestions require explicit Tapal approval before any mail mutation."
-                    : "Suggestions only; no mail mutation was performed."
-            });
+                    : "Suggestions only; no mail mutation was performed.")));
     }
 
     private async Task<(MailAccount Account, SendMailRequest Request)> BuildOutboundRequestAsync(
@@ -1048,13 +1030,11 @@ public sealed class McpToolExecutor : IMcpToolExecutor
 
         return McpToolCallResult.Success(
             send ? "Send queued" : "Draft queued",
-            new
-            {
-                status = "queued",
-                operationId = operation.Id,
-                kind = operation.Kind.ToString(),
-                request.Subject
-            });
+            McpJson.Object(
+                ("status", "queued"),
+                ("operationId", operation.Id),
+                ("kind", operation.Kind.ToString()),
+                ("subject", request.Subject)));
     }
 
     private async Task<string> DraftsFolderProviderPathAsync(
@@ -1247,7 +1227,7 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         throw new InvalidOperationException("Tapal AI service is not available.");
 
     private static McpToolCallResult EmptyCalendar(string message) =>
-        McpToolCallResult.Success(message, new { items = Array.Empty<object>() });
+        McpToolCallResult.Success(message, McpJson.Object(("items", new JsonArray())));
 
     private static AiAnalysisOptions AiOptions(IReadOnlyDictionary<string, JsonElement> arguments) =>
         new(
@@ -1272,6 +1252,14 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         new(
             Math.Max(0, IntArg(arguments, 0, "offset")),
             Math.Clamp(IntArg(arguments, DefaultPageSize, "limit"), 1, MaxPageSize));
+
+    private static JsonObject PageJson<T>(PageResult<T> page, IEnumerable<JsonObject> items) =>
+        McpJson.Object(
+            ("offset", page.Offset),
+            ("limit", page.Limit),
+            ("total", page.Total),
+            ("hasMore", page.HasMore),
+            ("items", McpJson.Array(items)));
 
     private static IReadOnlyList<string> MessageIds(IReadOnlyDictionary<string, JsonElement> arguments)
     {
@@ -1465,112 +1453,96 @@ public sealed class McpToolExecutor : IMcpToolExecutor
         return [];
     }
 
-    private static object ToAccountDto(MailAccount account) =>
-        new
-        {
-            account.Id,
-            account.DisplayName,
-            account.PrimaryAddress,
-            ProviderKind = account.ProviderKind.ToString(),
-            account.IsEnabled
-        };
+    private static JsonObject ToAccountDto(MailAccount account) =>
+        McpJson.Object(
+            ("id", account.Id),
+            ("displayName", account.DisplayName),
+            ("primaryAddress", account.PrimaryAddress),
+            ("providerKind", account.ProviderKind.ToString()),
+            ("isEnabled", account.IsEnabled));
 
-    private static object ToFolderDto(MailFolder folder) =>
-        new
-        {
-            folder.Id,
-            folder.AccountId,
-            folder.Name,
-            Kind = folder.Kind.ToString(),
-            folder.ProviderPath,
-            folder.TotalCount,
-            folder.UnreadCount
-        };
+    private static JsonObject ToFolderDto(MailFolder folder) =>
+        McpJson.Object(
+            ("id", folder.Id),
+            ("accountId", folder.AccountId),
+            ("name", folder.Name),
+            ("kind", folder.Kind.ToString()),
+            ("providerPath", folder.ProviderPath),
+            ("totalCount", folder.TotalCount),
+            ("unreadCount", folder.UnreadCount));
 
-    private static object ToSummaryDto(MailMessageSummary summary) =>
-        new
-        {
-            summary.Id,
-            summary.AccountId,
-            summary.FolderId,
-            summary.From,
-            summary.To,
-            summary.Cc,
-            summary.Subject,
-            summary.BodyPreview,
-            summary.Date,
-            summary.IsRead,
-            summary.IsFlagged,
-            summary.HasAttachments,
-            summary.ThreadId
-        };
+    private static JsonObject ToSummaryDto(MailMessageSummary summary) =>
+        McpJson.Object(
+            ("id", summary.Id),
+            ("accountId", summary.AccountId),
+            ("folderId", summary.FolderId),
+            ("from", summary.From),
+            ("to", summary.To),
+            ("cc", summary.Cc),
+            ("subject", summary.Subject),
+            ("bodyPreview", summary.BodyPreview),
+            ("date", summary.Date),
+            ("isRead", summary.IsRead),
+            ("isFlagged", summary.IsFlagged),
+            ("hasAttachments", summary.HasAttachments),
+            ("threadId", summary.ThreadId));
 
-    private static object ToCalendarInviteDto(ParsedCalendarInvite invite) =>
-        new
-        {
-            invite.Method,
-            invite.Status,
-            invite.Event.Id,
-            invite.Event.ExternalUid,
-            invite.Event.Summary,
-            invite.Event.StartsAt,
-            invite.Event.EndsAt,
-            invite.Event.Location,
-            invite.Event.OrganizerEmail,
-            invite.Event.AttendeeEmails,
-            invite.Event.RecurrenceRule,
-            invite.Event.ReminderMinutesBefore,
-            invite.Event.ReminderOffsetsMinutesBefore,
-            invite.Event.TimeZoneId,
-            invite.Event.AvailabilityStatus
-        };
+    private static JsonObject ToCalendarInviteDto(ParsedCalendarInvite invite) =>
+        McpJson.Object(
+            ("method", invite.Method),
+            ("status", invite.Status),
+            ("id", invite.Event.Id),
+            ("externalUid", invite.Event.ExternalUid),
+            ("summary", invite.Event.Summary),
+            ("startsAt", invite.Event.StartsAt),
+            ("endsAt", invite.Event.EndsAt),
+            ("location", invite.Event.Location),
+            ("organizerEmail", invite.Event.OrganizerEmail),
+            ("attendeeEmails", invite.Event.AttendeeEmails),
+            ("recurrenceRule", invite.Event.RecurrenceRule),
+            ("reminderMinutesBefore", invite.Event.ReminderMinutesBefore),
+            ("reminderOffsetsMinutesBefore", invite.Event.ReminderOffsetsMinutesBefore),
+            ("timeZoneId", invite.Event.TimeZoneId),
+            ("availabilityStatus", invite.Event.AvailabilityStatus));
 
-    private static object ToCalendarEventDto(CalendarEvent calendarEvent) =>
-        new
-        {
-            calendarEvent.Id,
-            calendarEvent.ExternalUid,
-            calendarEvent.Summary,
-            calendarEvent.StartsAt,
-            calendarEvent.EndsAt,
-            calendarEvent.Location,
-            calendarEvent.OrganizerEmail,
-            calendarEvent.AttendeeEmails,
-            calendarEvent.RecurrenceRule,
-            calendarEvent.ReminderMinutesBefore,
-            calendarEvent.ReminderOffsetsMinutesBefore,
-            calendarEvent.TimeZoneId,
-            calendarEvent.AvailabilityStatus
-        };
+    private static JsonObject ToCalendarEventDto(CalendarEvent calendarEvent) =>
+        McpJson.Object(
+            ("id", calendarEvent.Id),
+            ("externalUid", calendarEvent.ExternalUid),
+            ("summary", calendarEvent.Summary),
+            ("startsAt", calendarEvent.StartsAt),
+            ("endsAt", calendarEvent.EndsAt),
+            ("location", calendarEvent.Location),
+            ("organizerEmail", calendarEvent.OrganizerEmail),
+            ("attendeeEmails", calendarEvent.AttendeeEmails),
+            ("recurrenceRule", calendarEvent.RecurrenceRule),
+            ("reminderMinutesBefore", calendarEvent.ReminderMinutesBefore),
+            ("reminderOffsetsMinutesBefore", calendarEvent.ReminderOffsetsMinutesBefore),
+            ("timeZoneId", calendarEvent.TimeZoneId),
+            ("availabilityStatus", calendarEvent.AvailabilityStatus));
 
-    private static object ToContactDto(Contact contact) =>
-        new
-        {
-            contact.Id,
-            contact.DisplayName,
-            contact.EmailAddresses
-        };
+    private static JsonObject ToContactDto(Contact contact) =>
+        McpJson.Object(
+            ("id", contact.Id),
+            ("displayName", contact.DisplayName),
+            ("emailAddresses", contact.EmailAddresses));
 
-    private static object ToContactCardDto(ContactCard card) =>
-        new
-        {
-            contact = ToContactDto(card.Contact),
-            card.RelatedMessageCount,
-            card.LastMessageAt
-        };
+    private static JsonObject ToContactCardDto(ContactCard card) =>
+        McpJson.Object(
+            ("contact", ToContactDto(card.Contact)),
+            ("relatedMessageCount", card.RelatedMessageCount),
+            ("lastMessageAt", card.LastMessageAt));
 
-    private static object ToAiPriorityDto(AiPriorityInboxItem item) =>
-        new
-        {
-            messageId = item.Message.Id,
-            item.Message.Subject,
-            item.Message.From,
-            item.Message.Date,
-            item.Message.IsRead,
-            item.Message.IsFlagged,
-            item.Score,
-            item.Reason
-        };
+    private static JsonObject ToAiPriorityDto(AiPriorityInboxItem item) =>
+        McpJson.Object(
+            ("messageId", item.Message.Id),
+            ("subject", item.Message.Subject),
+            ("from", item.Message.From),
+            ("date", item.Message.Date),
+            ("isRead", item.Message.IsRead),
+            ("isFlagged", item.Message.IsFlagged),
+            ("score", item.Score),
+            ("reason", item.Reason));
 
     private static CalendarInviteResponse ParseInviteResponse(string value) =>
         value.ToLowerInvariant() switch

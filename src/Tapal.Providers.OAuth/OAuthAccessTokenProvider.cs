@@ -7,7 +7,6 @@ namespace Tapal.Providers.OAuth;
 
 public sealed class OAuthAccessTokenProvider : IOAuthAccessTokenProvider, IOAuthCredentialRevocationService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan RefreshSkew = TimeSpan.FromMinutes(2);
     private const int MaxTokenResponseBytes = 64 * 1024;
 
@@ -177,7 +176,7 @@ public sealed class OAuthAccessTokenProvider : IOAuthAccessTokenProvider, IOAuth
             await secretStore.SaveAsync(refreshSecretName, token.RefreshToken!, cancellationToken);
             await secretStore.SaveAsync(
                 MetadataSecretName(credentialSecretName),
-                JsonSerializer.Serialize(metadata, JsonOptions),
+                OAuthJsonSerializer.Serialize(metadata),
                 cancellationToken);
         }
         catch
@@ -240,7 +239,7 @@ public sealed class OAuthAccessTokenProvider : IOAuthAccessTokenProvider, IOAuth
         await secretStore.SaveAsync(metadata.RefreshTokenSecretName, nextRefreshToken, cancellationToken);
         await secretStore.SaveAsync(
             MetadataSecretName(credentialSecretName),
-            JsonSerializer.Serialize(nextMetadata, JsonOptions),
+            OAuthJsonSerializer.Serialize(nextMetadata),
             cancellationToken);
         return token.AccessToken!;
     }
@@ -257,7 +256,7 @@ public sealed class OAuthAccessTokenProvider : IOAuthAccessTokenProvider, IOAuth
 
         try
         {
-            return JsonSerializer.Deserialize<OAuthTokenMetadata>(serialized, JsonOptions) ??
+            return OAuthJsonSerializer.DeserializeMetadata(serialized) ??
                    throw new JsonException("OAuth token metadata was empty.");
         }
         catch (JsonException exception)
@@ -339,7 +338,7 @@ public sealed class OAuthAccessTokenProvider : IOAuthAccessTokenProvider, IOAuth
         }
 
         limited.Position = 0;
-        return await JsonSerializer.DeserializeAsync<OAuthTokenEndpointResponse>(limited, JsonOptions, cancellationToken) ??
+        return await OAuthJsonSerializer.DeserializeTokenResponseAsync(limited, cancellationToken) ??
                new OAuthTokenEndpointResponse(null, null, null, null, null, null, "invalid_response", null);
     }
 

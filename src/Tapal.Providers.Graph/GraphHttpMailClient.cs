@@ -4,18 +4,14 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Tapal.Core.Calendar;
 using Tapal.Core.Domain;
 
 namespace Tapal.Providers.Graph;
 
-public sealed class GraphHttpMailClient : IGraphMailClient, IGraphOperationReconciliationClient, IGraphOperationStateClient, IGraphPersonalInformationStateClient, IGraphContactPhotoClient, IGraphContactFolderClient
+public sealed partial class GraphHttpMailClient : IGraphMailClient, IGraphOperationReconciliationClient, IGraphOperationStateClient, IGraphPersonalInformationStateClient, IGraphContactPhotoClient, IGraphContactFolderClient
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
     private readonly HttpClient httpClient;
     private readonly Uri baseUri;
 
@@ -138,7 +134,10 @@ public sealed class GraphHttpMailClient : IGraphMailClient, IGraphOperationRecon
 
         await EnsureSuccessAsync(response, cancellationToken);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var message = await JsonSerializer.DeserializeAsync<GraphMessageDto>(stream, JsonOptions, cancellationToken)
+        var message = await JsonSerializer.DeserializeAsync(
+                stream,
+                JsonTypeInfo<GraphMessageDto>(),
+                cancellationToken)
             ?? throw new InvalidOperationException("Microsoft Graph returned an empty message-state response.");
         return new GraphMessageState(
             Exists: !string.IsNullOrWhiteSpace(message.Id),
@@ -683,7 +682,7 @@ public sealed class GraphHttpMailClient : IGraphMailClient, IGraphOperationRecon
         if (body is not null)
         {
             request.Content = new StringContent(
-                JsonSerializer.Serialize(body, JsonOptions),
+                JsonSerializer.Serialize(body, JsonTypeInfo(body.GetType())),
                 Encoding.UTF8,
                 "application/json");
         }
@@ -698,9 +697,17 @@ public sealed class GraphHttpMailClient : IGraphMailClient, IGraphOperationRecon
         using var response = await httpClient.SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var result = await JsonSerializer.DeserializeAsync<T>(stream, JsonOptions, cancellationToken);
+        var result = await JsonSerializer.DeserializeAsync(stream, JsonTypeInfo<T>(), cancellationToken);
         return result ?? throw new InvalidOperationException("Microsoft Graph returned an empty JSON response.");
     }
+
+    private static JsonTypeInfo JsonTypeInfo(Type type) =>
+        GraphHttpJsonSerializerContext.Default.GetTypeInfo(type) ??
+        throw new InvalidOperationException($"No generated Microsoft Graph JSON contract exists for '{type.Name}'.");
+
+    private static JsonTypeInfo<T> JsonTypeInfo<T>() =>
+        GraphHttpJsonSerializerContext.Default.GetTypeInfo(typeof(T)) as JsonTypeInfo<T> ??
+        throw new InvalidOperationException($"No generated Microsoft Graph JSON contract exists for '{typeof(T).Name}'.");
 
     private async Task SendNoContentAsync(
         HttpRequestMessage request,
@@ -1122,7 +1129,7 @@ public sealed class GraphHttpMailClient : IGraphMailClient, IGraphOperationRecon
 
         try
         {
-            var state = JsonSerializer.Deserialize<GraphContactDeltaCursorState>(providerState, JsonOptions);
+            var state = JsonSerializer.Deserialize(providerState, JsonTypeInfo<GraphContactDeltaCursorState>());
             return (state?.Folders ?? [])
                 .Where(item => !string.IsNullOrWhiteSpace(item.Key) && !string.IsNullOrWhiteSpace(item.Value))
                 .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
@@ -1140,7 +1147,9 @@ public sealed class GraphHttpMailClient : IGraphMailClient, IGraphOperationRecon
             .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
         return folders.Count == 0
             ? null
-            : JsonSerializer.Serialize(new GraphContactDeltaCursorState(folders), JsonOptions);
+            : JsonSerializer.Serialize(
+                new GraphContactDeltaCursorState(folders),
+                JsonTypeInfo<GraphContactDeltaCursorState>());
     }
 
     private static int PositiveInteger(string? value, int defaultValue) =>
@@ -1391,4 +1400,28 @@ public sealed class GraphHttpMailClient : IGraphMailClient, IGraphOperationRecon
         string? EndDate,
         int? NumberOfOccurrences,
         string? RecurrenceTimeZone);
+
+    [JsonSourceGenerationOptions(
+        GenerationMode = JsonSourceGenerationMode.Metadata,
+        PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true)]
+    [JsonSerializable(typeof(GraphCollectionResponse<GraphFolderDto>))]
+    [JsonSerializable(typeof(GraphCollectionResponse<GraphCategoryDto>))]
+    [JsonSerializable(typeof(GraphCollectionResponse<GraphMessageDto>))]
+    [JsonSerializable(typeof(GraphCollectionResponse<GraphCalendarEventDto>))]
+    [JsonSerializable(typeof(GraphCollectionResponse<GraphContactDto>))]
+    [JsonSerializable(typeof(GraphCollectionResponse<GraphContactFolderDto>))]
+    [JsonSerializable(typeof(GraphMessageDto))]
+    [JsonSerializable(typeof(GraphCalendarEventResponse))]
+    [JsonSerializable(typeof(GraphContactDto))]
+    [JsonSerializable(typeof(GraphSendMailRequest))]
+    [JsonSerializable(typeof(GraphOutgoingMessage))]
+    [JsonSerializable(typeof(GraphMoveRequest))]
+    [JsonSerializable(typeof(GraphReadPatch))]
+    [JsonSerializable(typeof(GraphFlagPatch))]
+    [JsonSerializable(typeof(GraphCategoriesPatch))]
+    [JsonSerializable(typeof(GraphCalendarEventRequest))]
+    [JsonSerializable(typeof(GraphContactRequest))]
+    [JsonSerializable(typeof(GraphContactDeltaCursorState))]
+    private sealed partial class GraphHttpJsonSerializerContext : JsonSerializerContext;
 }

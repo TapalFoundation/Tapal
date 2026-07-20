@@ -30,7 +30,7 @@ public sealed class LocalIdentityStore
     public async Task<IReadOnlyList<LocalIdentityProfile>> ListAsync(CancellationToken cancellationToken)
     {
         return await fileStore.LoadAsync<LocalIdentityProfile[]>(
-                   JsonOptions,
+                   AppJsonSerializer.TypeInfo<LocalIdentityProfile[]>(JsonOptions),
                    profiles => profiles.All(profile =>
                        !string.IsNullOrWhiteSpace(profile.AccountId) && profile.Identities is not null),
                    cancellationToken) ?? [];
@@ -54,7 +54,7 @@ public sealed class LocalIdentityStore
 
             await fileStore.SaveAsync(
                 profiles.OrderBy(item => item.AccountId).ToArray(),
-                JsonOptions,
+                AppJsonSerializer.TypeInfo<LocalIdentityProfile[]>(JsonOptions),
                 cancellationToken);
         }
         finally

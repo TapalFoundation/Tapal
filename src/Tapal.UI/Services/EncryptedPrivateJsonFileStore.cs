@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Tapal.Platform;
 
 namespace Tapal.App.Services;
@@ -43,26 +44,26 @@ public sealed class EncryptedPrivateJsonFileStore
     }
 
     public async Task<T?> LoadAsync<T>(
-        JsonSerializerOptions jsonOptions,
+        JsonTypeInfo<T> jsonTypeInfo,
         Func<T, bool> validator,
         CancellationToken cancellationToken)
         where T : class
     {
         return await LoadAsync(
-            jsonOptions,
+            jsonTypeInfo,
             validator,
             legacyMigration: null,
             cancellationToken);
     }
 
     internal async Task<T?> LoadAsync<T>(
-        JsonSerializerOptions jsonOptions,
+        JsonTypeInfo<T> jsonTypeInfo,
         Func<T, bool> validator,
         Func<T, CancellationToken, Task>? legacyMigration,
         CancellationToken cancellationToken)
         where T : class
     {
-        ArgumentNullException.ThrowIfNull(jsonOptions);
+        ArgumentNullException.ThrowIfNull(jsonTypeInfo);
         ArgumentNullException.ThrowIfNull(validator);
         if (!File.Exists(path))
         {
@@ -80,7 +81,9 @@ public sealed class EncryptedPrivateJsonFileStore
             EncryptedPrivateJsonDocument? encrypted = null;
             try
             {
-                encrypted = JsonSerializer.Deserialize<EncryptedPrivateJsonDocument>(fileContent, jsonOptions);
+                encrypted = AppJsonSerializer.Deserialize<EncryptedPrivateJsonDocument>(
+                    fileContent,
+                    jsonTypeInfo.Options);
             }
             catch (JsonException)
             {
@@ -89,7 +92,7 @@ public sealed class EncryptedPrivateJsonFileStore
 
             if (IsSupportedEnvelope(encrypted))
             {
-                return await DecryptAsync<T>(encrypted!, jsonOptions, validator, cancellationToken);
+                return await DecryptAsync(encrypted!, jsonTypeInfo, validator, cancellationToken);
             }
 
             if (encrypted is { EnvelopeVersion: > 0 } || !string.IsNullOrWhiteSpace(encrypted?.Algorithm))
@@ -97,7 +100,7 @@ public sealed class EncryptedPrivateJsonFileStore
                 throw new InvalidDataException("The encrypted private document has an unsupported envelope.");
             }
 
-            var legacy = JsonSerializer.Deserialize<T>(fileContent, jsonOptions);
+            var legacy = JsonSerializer.Deserialize(fileContent, jsonTypeInfo);
             if (legacy is null || !validator(legacy))
             {
                 throw new InvalidDataException("The private document has an unsupported schema.");
@@ -105,7 +108,7 @@ public sealed class EncryptedPrivateJsonFileStore
 
             if (legacyMigration is null)
             {
-                await SaveAsync(legacy, jsonOptions, cancellationToken);
+                await SaveAsync(legacy, jsonTypeInfo, cancellationToken);
             }
             else
             {
@@ -126,12 +129,12 @@ public sealed class EncryptedPrivateJsonFileStore
 
     public async Task SaveAsync<T>(
         T value,
-        JsonSerializerOptions jsonOptions,
+        JsonTypeInfo<T> jsonTypeInfo,
         CancellationToken cancellationToken)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(value);
-        ArgumentNullException.ThrowIfNull(jsonOptions);
+        ArgumentNullException.ThrowIfNull(jsonTypeInfo);
         var mutation = Interlocked.Increment(ref latestIssuedMutation);
         await mutationGate.WaitAsync(cancellationToken);
         try
@@ -141,7 +144,7 @@ public sealed class EncryptedPrivateJsonFileStore
                 return;
             }
 
-            await WriteEncryptedAsync(value, jsonOptions, cancellationToken);
+            await WriteEncryptedAsync(value, jsonTypeInfo, cancellationToken);
         }
         finally
         {
@@ -173,10 +176,10 @@ public sealed class EncryptedPrivateJsonFileStore
 
     private async Task WriteEncryptedAsync<T>(
         T value,
-        JsonSerializerOptions jsonOptions,
+        JsonTypeInfo<T> jsonTypeInfo,
         CancellationToken cancellationToken)
     {
-        var encryptedBytes = await EncryptToUtf8JsonAsync(value, jsonOptions, cancellationToken);
+        var encryptedBytes = await EncryptToUtf8JsonAsync(value, jsonTypeInfo, cancellationToken);
         try
         {
             await OwnerOnlyFileWriter.WriteAllBytesAtomicAsync(
@@ -192,12 +195,12 @@ public sealed class EncryptedPrivateJsonFileStore
 
     internal async Task<byte[]> EncryptToUtf8JsonAsync<T>(
         T value,
-        JsonSerializerOptions jsonOptions,
+        JsonTypeInfo<T> jsonTypeInfo,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(value);
-        ArgumentNullException.ThrowIfNull(jsonOptions);
-        var plaintext = JsonSerializer.SerializeToUtf8Bytes(value, jsonOptions);
+        ArgumentNullException.ThrowIfNull(jsonTypeInfo);
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(value, jsonTypeInfo);
         var key = await ReadEncryptionKeyAsync(createIfMissing: true, cancellationToken);
         var nonce = RandomNumberGenerator.GetBytes(NonceSize);
         var ciphertext = new byte[plaintext.Length];
@@ -212,7 +215,7 @@ public sealed class EncryptedPrivateJsonFileStore
                 Convert.ToBase64String(nonce),
                 Convert.ToBase64String(ciphertext),
                 Convert.ToBase64String(tag));
-            return JsonSerializer.SerializeToUtf8Bytes(encrypted, jsonOptions);
+            return AppJsonSerializer.SerializeToUtf8Bytes(encrypted, jsonTypeInfo.Options);
         }
         finally
         {
@@ -223,7 +226,7 @@ public sealed class EncryptedPrivateJsonFileStore
 
     private async Task<T> DecryptAsync<T>(
         EncryptedPrivateJsonDocument encrypted,
-        JsonSerializerOptions jsonOptions,
+        JsonTypeInfo<T> jsonTypeInfo,
         Func<T, bool> validator,
         CancellationToken cancellationToken)
         where T : class
@@ -239,7 +242,7 @@ public sealed class EncryptedPrivateJsonFileStore
             using var aes = new AesGcm(key, AuthenticationTagSize);
             aes.Decrypt(nonce, ciphertext, tag, plaintext, encryptionContext);
 
-            var value = JsonSerializer.Deserialize<T>(plaintext, jsonOptions);
+            var value = JsonSerializer.Deserialize(plaintext, jsonTypeInfo);
             if (value is null || !validator(value))
             {
                 throw new InvalidDataException("The encrypted private document has an unsupported schema.");

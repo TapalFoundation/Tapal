@@ -35,7 +35,11 @@ jobs:
       - name: Restore iOS simulator host
         run: dotnet restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --runtime iossimulator-arm64 -p:Configuration=Release
       - name: Build iOS simulator Release
-        run: dotnet build src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --framework net10.0-ios --configuration Release --runtime iossimulator-arm64 --no-restore -m:1 /nodeReuse:false
+        run: |
+          mkdir -p artifacts
+          dotnet build src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --framework net10.0-ios --configuration Release --runtime iossimulator-arm64 --no-restore -m:1 /nodeReuse:false -fl -flp:"logfile=artifacts/ios-release-build.log;verbosity=normal"
+      - name: Verify exact iOS trim diagnostics
+        run: bash scripts/check-ios-trim-diagnostics.sh artifacts/ios-release-build.log
       - name: Verify iPhone and iPad device families
         run: |
           plist="src/Tapal.Platform.iOS/Info.plist"
