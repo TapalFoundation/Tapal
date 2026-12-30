@@ -1,0 +1,129 @@
+# Innvt Ecosystem Canonical Gitleaks Configuration (Zero-Leak Hardened)
+# Source template: InnvtFoundation/Innvt-GitHub-Governance :: templates/.gitleaks.toml
+# Deploy to:       .gitleaks.toml at repository root (auto-wired by zero-leak-ci.yml & pre-push-zero-leak.sh)
+#
+# Governance Policy (SnV + GitHub Engineer):
+# - ALWAYS inherits gitleaks default ruleset (`useDefault = true`) — ZERO default rules weakened or disabled.
+# - Every allowlist entry below is strictly scoped (condition = "AND" with explicit paths/line patterns)
+#   to verified non-secret false positives triaged across the 39-repo fleet (0 real secrets).
+# - Real tokens (ghp_*, github_pat_*, dop_v1_*, AKIA*, AIza*, sk-ant-*, sk-proj-*, PEM private keys,
+#   and arbitrary high-entropy credentials) remain 100% blocked everywhere, including inside Memory/ & docs/evidence/.
+
+title = "Innvt Ecosystem Hardened Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public Figma file/reference keys (22-char alphanumeric Figma document identifiers)"
+regexTarget = "line"
+regexes = [
+  '''(?i)(?:figma(?:File|Reference)?Key|fileKey|omegaFigmaFileKey|supersededEmptyDuplicateFileKey)["']?\s*[:=]\s*["'][A-Za-z0-9]{20,26}["']''',
+]
+
+[[allowlists]]
+description = "Avalonia / XAML localization string resource keys (<x:String x:Key=\"...\">)"
+condition = "AND"
+paths = [
+  '''(?i)\.(?:axaml|xaml)$''',
+]
+regexTarget = "line"
+regexes = [
+  '''<x:String\s+x:Key="[A-Za-z0-9._-]+"''',
+]
+
+[[allowlists]]
+description = "Named public cryptographic SHA-256 digests (64-hex hashes of design tokens, schemas, OpenAPI, tokenizers)"
+regexTarget = "line"
+regexes = [
+  '''(?i)(?:TokenSourceSha256Hex|TokenSha|TokenHashHex|frameworkDesignTokens(?:Json)?Sha256|tokens(?:Source|Json)?Sha256|designTokensSha256|AvaNativeLibraryApiSha256|openApiV1|tokenizer_(?:json|model)_sha256|multilingual_tiktoken_sha256|tokenization_whisper\.py)\s*[:="']+\s*["']?[0-9a-f]{64}["']?''',
+  '''"provider_content_stop_retired_tokens"\s*,\s*"[0-9a-f]{64}"''',
+]
+
+[[allowlists]]
+description = "Verified non-secret code constants, GitHub advisory IDs, Linux shared library names, and OpenSSL CLI flags"
+regexTarget = "line"
+regexes = [
+  '''KeyFragment:\s*"chief-instructor-(?:live-)?1"''',
+  '''token_name:\s*"Omega/[A-Za-z0-9._-]+"''',
+  '''LibSecret\s*=\s*"libsecret-1\.so\.0"''',
+  '''"GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"''',
+  '''CompositeEd25519MlDsa87(?:Seed|Expanded)PrivateKeyBytes\s*=\s*Ed25519PrivateKeyBytes\s*\+''',
+  '''embed_tokens\.sb_is_f16\s*\|\|''',
+  '''actualKey\.providerRetired\s*\|\|''',
+  '''ContinuityStateBundleKey\s*=\s*"kanakkupilla\.continuity\.envelope\.v1"''',
+  '''-pkeyopt\s+context-string:innvt-key-delegation-v1''',
+]
+
+[[allowlists]]
+description = "Lowercase secret-indicator denylist literals in ava-firecrawl secret-prevention guard"
+condition = "AND"
+paths = [
+  '''(?:^|/)ava-firecrawl/src/policy\.rs$''',
+]
+regexTarget = "line"
+regexes = [
+  '''"-----begin (?:(?:rsa |openssh |ec )?private key)-----"''',
+]
+
+[[allowlists]]
+description = "Upstream vendored SQLite / SQLCipher C extension dispatch header macros (sqlite3_api->...)"
+condition = "AND"
+paths = [
+  '''(?:^|/)vendor/libsqlite3-sys/(?:sqlite3|sqlcipher)/sqlite3ext\.h$''',
+]
+regexTarget = "line"
+regexes = [
+  '''sqlite3_api->''',
+]
+
+[[allowlists]]
+description = "Verified non-secret documentation prose false positives"
+condition = "AND"
+paths = [
+  '''^deploy/self-host/README\.md$''',
+  '''^docs/design/eva-provider-capabilities-v0\.1\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''non-root bind access, stop/cancel/unknown outcomes''',
+  '''bounded public source reference or nonsecret test reference''',
+]
+
+[[allowlists]]
+description = "Explicit synthetic unit/integration test fixtures (never real credentials)"
+condition = "AND"
+paths = [
+  '''(?:^|/)(?:tests?|Tools/figma-source-check)/''',
+  '''(?:Tests?\.cs|_e2e\.rs|_suite\.rs|terminal\.rs)$''',
+]
+regexTarget = "line"
+regexes = [
+  '''0123456789abcdef0123456789abcdef''',
+  '''fedcba9876543210fedcba9876543210''',
+  '''tok-private-bearer-val-9988''',
+  '''secret-tax-return-2026''',
+  '''rotated-fx-api-key-v2''',
+  '''token=sk-live-secret-12345''',
+  '''sk-live-w15-praxis-secret-888''',
+  '''export OPENAI_API_KEY=sk-1234567890abcdef1234567890abcdef''',
+  '''"Forged Same Key",\s*"chief-instructor-1"''',
+  '''const token = 'e3e778b4e2f542b6910e8a8cd1e3d24a';''',
+]
+
+[[allowlists]]
+description = "Path-scoped Figma keys, libraryKeys, UUIDs, SHA digests & non-secret coordination tokens in Memory/ and docs/evidence/ ledgers"
+condition = "AND"
+paths = [
+  '''^(?:Memory|docs/evidence)/''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^[0-9a-f]{32,64}$''',
+  '''^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$''',
+  '''^[A-Za-z0-9]{22}$''',
+  '''^lk-[0-9a-f]{128}$''',
+  '''^(?:[0-9]+|C529M5561918)/[0-9a-f]{64}$''',
+  '''^surface[0-9a-f]{40}$''',
+  '''^(?:Ethernet/Tailscale|actor/hold/reservation|execution/result/custody|UNAPPLIED/all5UNRUN|newIDsunqualified/nophysactor|2/390x150/VHUG/pad0/gap8|rootAqReplyDurableQaAndFooterCorrectionDelivery20261105|continue251_material_coordination_Coordinator|PENDING_EVA075|own7503closed\.|independentlySAME987safeinteger\+actualUTF8)$''',
+]

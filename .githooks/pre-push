@@ -20,38 +20,44 @@ if [[ -z "$remote_url" && -n "$remote_name" ]]; then
 fi
 
 # 1. Hard-block unauthorized, cross-company, or stale remotes
+remote_url_lc="$(printf '%s' "$remote_url" | tr '[:upper:]' '[:lower:]')"
+
 if [[ "$remote_url" =~ (CyberionHelix|CyberionVanguard|CyberionAtlas|CyberionCognito|CyberionImmerse|CyberionNexus|CyberionHorizon|CyberionMarketplace|CyberionSoft|CyberionCore|github\.com-cyberionsoft|github-cyb) ]]; then
   echo "[ZERO-LEAK BLOCK] Push blocked: cross-company Cyberion remote detected ($remote_url)." >&2
   exit 1
 fi
 
-if [[ "$remote_url" =~ InnvtFoundation/Jovith(\.git)?$ ]]; then
+if [[ "$remote_url_lc" =~ innvtfoundation/jovith(\.git)?$ ]]; then
   echo "[ZERO-LEAK BLOCK] Push blocked: deprecated PUBLIC repo InnvtFoundation/Jovith is permanently blocked." >&2
   exit 1
 fi
 
-if [[ "$remote_url" =~ (github\.com|github-innvt)[:/]Kanakkupilla/ ]]; then
-  echo "[ZERO-LEAK BLOCK] Push blocked: stale org 'Kanakkupilla/*' — use KanakkupillaFoundation/* (OSS) or InnvtFoundation/Kanakkupilla-{Server,Tools} (Private)." >&2
+if [[ "$remote_url_lc" =~ (github\.com|github-innvt)[:/]kanakkupilla/ ]]; then
+  echo "[ZERO-LEAK BLOCK] Push blocked: stale org 'Kanakkupilla/*' — use KanakkupillaFoundation/{App,Website} (OSS) or KanakkupillaFoundation/{Server,Tools} (Private)." >&2
   exit 1
 fi
 
-if [[ "$remote_url" =~ (github\.com|github-innvt)[:/]innvt/Innvt(\.git)?$ ]]; then
+if [[ "$remote_url_lc" =~ (github\.com|github-innvt)[:/]innvt/innvt(\.git)?$ ]]; then
   echo "[ZERO-LEAK BLOCK] Push blocked: stale org 'innvt/Innvt' — use InnvtFoundation/Innvt.git." >&2
   exit 1
 fi
 
-if [[ "$remote_url" =~ (github\.com|github-innvt)[:/]BrahmandFoundation/ ]]; then
+if [[ "$remote_url_lc" =~ (github\.com|github-innvt)[:/]brahmandfoundation/ ]]; then
   echo "[ZERO-LEAK BLOCK] Push blocked: 'BrahmandFoundation' is an unrelated third-party org — use TheBrahmandFoundation/*." >&2
   exit 1
 fi
 
-if [[ "$remote_url" =~ (github\.com|github-innvt)[:/]InnvtPrivate/ ]]; then
-  echo "[ZERO-LEAK BLOCK] Push blocked: 'InnvtPrivate' org was dropped — use strictly-private InnvtFoundation/<private-repo>." >&2
+if [[ "$remote_url_lc" =~ (github\.com|github-innvt)[:/]innvtprivate/ ]]; then
+  echo "[ZERO-LEAK BLOCK] Push blocked: 'InnvtPrivate' org was dropped — use strictly-private <Brand>Foundation/*-Server or InnvtFoundation/<core|ops>." >&2
+  exit 1
+fi
+
+if [[ "$remote_url_lc" =~ (github\.com|github-innvt)[:/]innvtfoundation/(tapal|kanakkupilla|aquavelle|godha|folium|rashtreeya|palma|brahmand|veillumina)-(server|tools)(\.git)?$ ]]; then
+  echo "[ZERO-LEAK BLOCK] Push blocked: per-product dedicated Server/Tools repos live strictly private inside their OWN Brand Foundation (NOT InnvtFoundation)!" >&2
   exit 1
 fi
 
 # 2. Classify local workspace and enforce strict per-zone remote allowlists
-remote_url_lc="$(printf '%s' "$remote_url" | tr '[:upper:]' '[:lower:]')"
 scan_mode="oss"
 
 # 2a. External partner isolation: PuliyanmakkalShotokanKarate -> PuliyanmakkalFoundation/* ONLY
@@ -93,59 +99,137 @@ elif [[ "$repo_root" =~ /Innvt/Security(/|$) ]]; then
   fi
   scan_mode="private"
 
-# 2d. Strictly-private Innvt core, *-Server, *-Tools, and Category 6/Management ops:
-#     ONLY strictly-private repos under InnvtFoundation/* — EXPLICITLY blocking public InnvtFoundation/Innvt!
+# 2d. Strictly-private Innvt core (Framework, SharedServices) and Category 6/Management ops:
+#     Matched BEFORE generic /Repositories/(Server|Tools) so SharedServices/Repositories/Server also locks cleanly.
+#     Exact 1:1 repo allowlist — EXPLICITLY blocking public InnvtFoundation/Innvt, Innvt-Security-SnV, and cross-repo pushes!
 elif [[ "$repo_root" =~ /(Framework|SharedServices)(/|$) ]] \
-     || [[ "$repo_root" =~ /Repositories/(Server|Tools|Management)(/|$) ]] \
+     || [[ "$repo_root" =~ /Innvt/Repositories/Management(/|$) ]] \
      || [[ "$repo_root" =~ /Innvt/(Servers|GitHub|Deployment|DNS)(/|$) ]]; then
   if [[ "$remote_url_lc" =~ (github\.com|github-innvt)[:/]innvtfoundation/innvt(\.git)?$ ]]; then
     echo "[ZERO-LEAK BLOCK] Strictly-Private Innvt workspace ($repo_root) CANNOT push to PUBLIC repo InnvtFoundation/Innvt!" >&2
     exit 1
   fi
-  if [[ ! "$remote_url" =~ (github\.com|github-innvt)[:/]InnvtFoundation/(Framework|SharedServices|(Tapal|Kanakkupilla|Aquavelle|Godha|Folium|Rashtreeya|Palma|Brahmand|Veillumina)-(Server|Tools)|Innvt-(Servers-Ops|GitHub-Governance|Deployment-Control|DNS-Control|Management)|dys_apiGateway|tpt_microService)(\.git)?$ ]]; then
-    echo "[ZERO-LEAK BLOCK] Strictly-Private Innvt workspace ($repo_root) CANNOT push to unauthorized remote ($remote_url)!" >&2
-    echo "  Allowed destination: strictly-private InnvtFoundation/<Framework|SharedServices|*-Server|*-Tools|Innvt-*-Ops|Innvt-Management> (NEVER InnvtFoundation/Innvt, Innvt-Security-SnV, or any Brand Foundation)." >&2
+  expected_core_re=""
+  expected_core_label=""
+  if [[ "$repo_root" =~ /Framework(/|$) ]]; then
+    expected_core_re='(github\.com|github-innvt)[:/]InnvtFoundation/Framework(\.git)?$'
+    expected_core_label='InnvtFoundation/Framework (private)'
+  elif [[ "$repo_root" =~ /SharedServices(/|$) ]]; then
+    expected_core_re='(github\.com|github-innvt)[:/]InnvtFoundation/SharedServices(\.git)?$'
+    expected_core_label='InnvtFoundation/SharedServices (private)'
+  elif [[ "$repo_root" =~ /Innvt/Servers(/|$) ]]; then
+    expected_core_re='(github\.com|github-innvt)[:/]InnvtFoundation/Innvt-Servers-Ops(\.git)?$'
+    expected_core_label='InnvtFoundation/Innvt-Servers-Ops (private)'
+  elif [[ "$repo_root" =~ /Innvt/GitHub(/|$) ]]; then
+    expected_core_re='(github\.com|github-innvt)[:/]InnvtFoundation/Innvt-GitHub-Governance(\.git)?$'
+    expected_core_label='InnvtFoundation/Innvt-GitHub-Governance (private)'
+  elif [[ "$repo_root" =~ /Innvt/Deployment(/|$) ]]; then
+    expected_core_re='(github\.com|github-innvt)[:/]InnvtFoundation/Innvt-Deployment-Control(\.git)?$'
+    expected_core_label='InnvtFoundation/Innvt-Deployment-Control (private)'
+  elif [[ "$repo_root" =~ /Innvt/DNS(/|$) ]]; then
+    expected_core_re='(github\.com|github-innvt)[:/]InnvtFoundation/Innvt-DNS-Control(\.git)?$'
+    expected_core_label='InnvtFoundation/Innvt-DNS-Control (private)'
+  elif [[ "$repo_root" =~ /Innvt/Repositories/Management(/|$) ]]; then
+    expected_core_re='(github\.com|github-innvt)[:/]InnvtFoundation/Innvt-Management(\.git)?$'
+    expected_core_label='InnvtFoundation/Innvt-Management (private)'
+  fi
+  if [[ -z "$expected_core_re" || ! "$remote_url" =~ $expected_core_re ]]; then
+    echo "[ZERO-LEAK BLOCK] Strictly-Private Innvt workspace ($repo_root) may push ONLY to ${expected_core_label:-unregistered} (got: $remote_url)!" >&2
     exit 1
   fi
   scan_mode="private"
 
-# 2e. Public OSS brand repos: each may push ONLY to its own Brand Foundation (or InnvtFoundation/Innvt for InnvtWebsite)
+# 2e. Per-product dedicated strictly-private Server & Tools repos:
+#     Each may push ONLY to its OWN Brand Foundation's private *-Server / *-Tools (or Server / Tools) repo
+#     — EXPLICITLY blocking public App/Website repos inside the same Brand Foundation AND blocking InnvtFoundation!
+elif [[ "$repo_root" =~ /Repositories/(Server|Tools)(/|$) ]]; then
+  expected_srv_re=""
+  expected_srv_label=""
+  if [[ "$repo_root" =~ /Tapal/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]TapalFoundation/Tapal-Server(\.git)?$'
+    expected_srv_label='TapalFoundation/Tapal-Server (private)'
+  elif [[ "$repo_root" =~ /Tapal/Repositories/Tools(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]TapalFoundation/Tapal-Tools(\.git)?$'
+    expected_srv_label='TapalFoundation/Tapal-Tools (private)'
+  elif [[ "$repo_root" =~ /Kanakkupilla/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]KanakkupillaFoundation/(Kanakkupilla-)?Server(\.git)?$'
+    expected_srv_label='KanakkupillaFoundation/Server (private)'
+  elif [[ "$repo_root" =~ /Kanakkupilla/Repositories/Tools(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]KanakkupillaFoundation/(Kanakkupilla-)?Tools(\.git)?$'
+    expected_srv_label='KanakkupillaFoundation/Tools (private)'
+  elif [[ "$repo_root" =~ /Aquavelle/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]AquavelleFoundation/Aquavelle-Server(\.git)?$'
+    expected_srv_label='AquavelleFoundation/Aquavelle-Server (private)'
+  elif [[ "$repo_root" =~ /Aquavelle/Repositories/Tools(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]AquavelleFoundation/Aquavelle-Tools(\.git)?$'
+    expected_srv_label='AquavelleFoundation/Aquavelle-Tools (private)'
+  elif [[ "$repo_root" =~ /Godha/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]GodhaFoundation/Godha-Server(\.git)?$'
+    expected_srv_label='GodhaFoundation/Godha-Server (private)'
+  elif [[ "$repo_root" =~ /Godha/Repositories/Tools(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]GodhaFoundation/Godha-Tools(\.git)?$'
+    expected_srv_label='GodhaFoundation/Godha-Tools (private)'
+  elif [[ "$repo_root" =~ /Rashtreeya/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]RashtreeyaFoundation/Rashtreeya-Server(\.git)?$'
+    expected_srv_label='RashtreeyaFoundation/Rashtreeya-Server (private)'
+  elif [[ "$repo_root" =~ /Palma/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]PalmaFoundation/Palma-Server(\.git)?$'
+    expected_srv_label='PalmaFoundation/Palma-Server (private)'
+  elif [[ "$repo_root" =~ /Folium/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]FoliumFoundation/Folium-Server(\.git)?$'
+    expected_srv_label='FoliumFoundation/Folium-Server (private)'
+  elif [[ "$repo_root" =~ /Brahmand/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]TheBrahmandFoundation/Brahmand-Server(\.git)?$'
+    expected_srv_label='TheBrahmandFoundation/Brahmand-Server (private)'
+  elif [[ "$repo_root" =~ /Veillumina/Repositories/Server(/|$) ]]; then
+    expected_srv_re='(github\.com|github-innvt)[:/]VeilluminaFoundation/Veillumina-Server(\.git)?$'
+    expected_srv_label='VeilluminaFoundation/Veillumina-Server (private)'
+  fi
+
+  if [[ -z "$expected_srv_re" || ! "$remote_url" =~ $expected_srv_re ]]; then
+    echo "[ZERO-LEAK BLOCK] Strictly-Private Server/Tools workspace ($repo_root) may push ONLY to its dedicated private repo (${expected_srv_label:-unregistered}) — got: $remote_url!" >&2
+    exit 1
+  fi
+  scan_mode="private"
+
+# 2f. Public OSS brand repos: each may push ONLY to its own Brand Foundation's public App/Website repos
+#     (explicitly blocking private *-Server/*-Tools repos inside the same org!) or jirankurian/jirankurian.in / InnvtFoundation/Innvt
 else
   expected_oss_re=""
   expected_oss_label=""
   if [[ "$repo_root" =~ /Tapal/Repositories/(App|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]TapalFoundation/'
-    expected_oss_label='TapalFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]TapalFoundation/(Tapal|Tapal-Website)(\.git)?$'
+    expected_oss_label='TapalFoundation/{Tapal,Tapal-Website}'
   elif [[ "$repo_root" =~ /Kanakkupilla/Repositories/(App|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]KanakkupillaFoundation/'
-    expected_oss_label='KanakkupillaFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]KanakkupillaFoundation/(App|Website)(\.git)?$'
+    expected_oss_label='KanakkupillaFoundation/{App,Website}'
   elif [[ "$repo_root" =~ /Aquavelle/Repositories/(App|Shared|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]AquavelleFoundation/'
-    expected_oss_label='AquavelleFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]AquavelleFoundation/(Aquavelle|Aquavelle-Website)(\.git)?$'
+    expected_oss_label='AquavelleFoundation/{Aquavelle,Aquavelle-Website}'
   elif [[ "$repo_root" =~ /MinistersOfState/Repositories/(Game|App|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]MinistersOfStateFoundation/'
-    expected_oss_label='MinistersOfStateFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]MinistersOfStateFoundation/(MinistersOfState|MinistersOfState-Website)(\.git)?$'
+    expected_oss_label='MinistersOfStateFoundation/{MinistersOfState,MinistersOfState-Website}'
   elif [[ "$repo_root" =~ /Brahmand/Repositories/(Engine|App|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]TheBrahmandFoundation/'
-    expected_oss_label='TheBrahmandFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]TheBrahmandFoundation/(Brahmand|Brahmand-Website)(\.git)?$'
+    expected_oss_label='TheBrahmandFoundation/{Brahmand,Brahmand-Website}'
   elif [[ "$repo_root" =~ /Rashtreeya/Repositories/(App|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]RashtreeyaFoundation/'
-    expected_oss_label='RashtreeyaFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]RashtreeyaFoundation/(Rashtreeya|Rashtreeya-Website)(\.git)?$'
+    expected_oss_label='RashtreeyaFoundation/{Rashtreeya,Rashtreeya-Website}'
   elif [[ "$repo_root" =~ /Palma/Repositories/(App|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]PalmaFoundation/'
-    expected_oss_label='PalmaFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]PalmaFoundation/(Palma|Palma-Website)(\.git)?$'
+    expected_oss_label='PalmaFoundation/{Palma,Palma-Website}'
   elif [[ "$repo_root" =~ /Godha/Repositories/(App|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]GodhaFoundation/'
-    expected_oss_label='GodhaFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]GodhaFoundation/(Godha|Godha-Website)(\.git)?$'
+    expected_oss_label='GodhaFoundation/{Godha,Godha-Website}'
   elif [[ "$repo_root" =~ /Folium/Repositories/(App|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]FoliumFoundation/'
-    expected_oss_label='FoliumFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]FoliumFoundation/(Folium|Folium-Website)(\.git)?$'
+    expected_oss_label='FoliumFoundation/{Folium,Folium-Website}'
   elif [[ "$repo_root" =~ /Veillumina/Repositories/(Website|App)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]VeilluminaFoundation/'
-    expected_oss_label='VeilluminaFoundation/*'
+    expected_oss_re='(github\.com|github-innvt)[:/]VeilluminaFoundation/(Veillumina|Veillumina-Website)(\.git)?$'
+    expected_oss_label='VeilluminaFoundation/{Veillumina,Veillumina-Website}'
   elif [[ "$repo_root" =~ /JiranKurian/Repositories/(Website|App)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/](JiranKurianFoundation/|jirankurian/jirankurian\.in(\.git)?$)'
-    expected_oss_label='JiranKurianFoundation/* or jirankurian/jirankurian.in'
+    expected_oss_re='(github\.com|github-innvt)[:/]jirankurian/jirankurian\.in(\.git)?$'
+    expected_oss_label='jirankurian/jirankurian.in'
   elif [[ "$repo_root" =~ /Innvt/Repositories/Home(/|$) ]]; then
     expected_oss_re='(github\.com|github-innvt)[:/]InnvtFoundation/Innvt(\.git)?$'
     expected_oss_label='InnvtFoundation/Innvt'
@@ -277,9 +361,16 @@ PY
 
 # 4. Optional local gitleaks defense-in-depth scan if installed
 if command -v gitleaks >/dev/null 2>&1; then
-  if ! gitleaks git --redact --no-banner . >/dev/null 2>&1; then
-    echo "[ZERO-LEAK BLOCK] Local gitleaks scan failed. Run 'gitleaks git --redact --verbose .' to inspect." >&2
-    exit 1
+  if [[ -f "${repo_root}/.gitleaks.toml" ]]; then
+    if ! gitleaks git --redact --no-banner --config "${repo_root}/.gitleaks.toml" . >/dev/null 2>&1; then
+      echo "[ZERO-LEAK BLOCK] Local gitleaks scan failed. Run 'gitleaks git --redact --verbose --config .gitleaks.toml .' to inspect." >&2
+      exit 1
+    fi
+  else
+    if ! gitleaks git --redact --no-banner . >/dev/null 2>&1; then
+      echo "[ZERO-LEAK BLOCK] Local gitleaks scan failed. Run 'gitleaks git --redact --verbose .' to inspect." >&2
+      exit 1
+    fi
   fi
 fi
 

@@ -125,7 +125,12 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       - name: Scan full repository history
-        run: gitleaks git --redact --verbose .
+        run: |
+          if [ -f .gitleaks.toml ]; then
+            gitleaks git --redact --verbose --config .gitleaks.toml .
+          else
+            gitleaks git --redact --verbose .
+          fi
 
   oss-license-and-spdx:
     name: Apache-2.0, SPDX/REUSE & dependency license check
@@ -137,15 +142,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify Apache-2.0 LICENSE, SECURITY.md & CODEOWNERS
+      - name: Verify OSI LICENSE (Apache-2.0 default; grandfathered MIT/MPL-2.0), SECURITY.md & CODEOWNERS
         run: |
           set -euo pipefail
           test -f LICENSE || { echo "Missing LICENSE file." >&2; exit 1; }
-          grep -Fq "Apache License" LICENSE || { echo "Public OSS repo LICENSE must be Apache-2.0." >&2; exit 1; }
+          if grep -Eiq "PROPRIETARY LICENSE|STRICTLY PRIVATE" LICENSE; then
+            echo "Public OSS repo cannot carry a Proprietary/Strictly-Private LICENSE." >&2
+            exit 1
+          fi
+          if ! grep -Eq "Apache License|MIT License|Mozilla Public License" LICENSE; then
+            echo "Public OSS repo LICENSE must be an approved OSI license (Apache-2.0 default; pre-existing MIT / MPL-2.0 allowed)." >&2
+            exit 1
+          fi
           test -f SECURITY.md || { echo "Missing SECURITY.md (CNSA 2.0 policy)." >&2; exit 1; }
           test -f .github/CODEOWNERS || test -f CODEOWNERS || { echo "Missing CODEOWNERS file." >&2; exit 1; }
           for co in .github/CODEOWNERS CODEOWNERS; do
-            if [ -f "$co" ] && grep -v '^[[:space:]]*#' "$co" | grep -Fq "jirankurian-A0018-CYB"; then
+            if [ -f "$co" ] && grep -Eq '^[[:space:]]*[^#]*jirankurian-A0018-CYB' "$co"; then
               echo "CODEOWNERS must use @jirankurian, never an external/corporate handle." >&2
               exit 1
             fi
