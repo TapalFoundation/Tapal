@@ -43,7 +43,7 @@ jobs:
         # included Framework provisioning remain mandatory source prerequisites.
         run: bash scripts/tapal-sdk-phase.sh desktop-build
       - name: Analyze
-        uses: github/codeql-action/analyze@eec0bff2f6c15bf3f1e8a0152f94d17664a06a06 # v4
+        uses: github/codeql-action/analyze@6530cf330144226370f985059ecc05a27c93ec2c # v4
 
   secrets:
     name: Full-history secret scan
