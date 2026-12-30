@@ -29,94 +29,160 @@ public sealed class MailViewingPreferenceService
     public const int MinimumPreviewLineCount = 0;
     public const int MaximumPreviewLineCount = 3;
 
+    public static PreferenceContract<MailViewingPreferences> Contract { get; } =
+        new(
+            "mail-viewing",
+            Defaults(),
+            PreferenceScope.Device,
+            PreferenceCommitMode.Immediate,
+            PreferencePersistenceKind.OwnerOnlyLocal,
+            PreferenceSynchronization.LocalOnly,
+            PreferenceTransferPolicy.NotAvailable,
+            PreferenceAuditPolicy.ContentFree,
+            PreferencePlatformAvailability.AllDeclaredHosts,
+            PreferenceLifecycleCapability.CurrentValue |
+            PreferenceLifecycleCapability.Preview |
+            PreferenceLifecycleCapability.Apply |
+            PreferenceLifecycleCapability.Reset |
+            PreferenceLifecycleCapability.Restart |
+            PreferenceLifecycleCapability.Audit |
+            PreferenceLifecycleCapability.RedactedSupport,
+            "Viewing settings reset");
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true
     };
 
+    private static readonly PreferenceStateFileReader.RequiredField[] RequiredFields =
+    [
+        new("groupConversations", JsonValueKind.True, 1),
+        new("previewLineCount", JsonValueKind.Number, 2),
+        new("markSelectedMessageRead", JsonValueKind.True, 3),
+        new("readerHeaderMode", JsonValueKind.String, 4),
+        new("useSmartAddresses", JsonValueKind.True, 5),
+        new("emphasizeUnreadMessages", JsonValueKind.True, 6),
+        new("showReaderSummaryPreview", JsonValueKind.True, 7)
+    ];
+
     private readonly string path;
+    private readonly SemaphoreSlim mutationGate = new(1, 1);
 
     public MailViewingPreferenceService(IPlatformServices platformServices)
     {
         path = Path.Combine(platformServices.Paths.ConfigDirectory, "mail-viewing-preferences.json");
     }
 
-    public async Task<MailViewingPreferences> LoadAsync(CancellationToken cancellationToken)
+    public Task<MailViewingPreferences> LoadAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => LoadAsyncProfileDocumentCore1(cancellationToken), cancellationToken);
+
+    private async Task<MailViewingPreferences> LoadAsyncProfileDocumentCore1(CancellationToken cancellationToken) =>
+        (await LoadWithStatusAsync(cancellationToken)).Preferences;
+
+    internal Task<(MailViewingPreferences Preferences, bool Recovered)> LoadWithStatusAsync(
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => LoadWithStatusAsyncProfileDocumentCore2(cancellationToken), cancellationToken);
+
+    private async Task<(MailViewingPreferences Preferences, bool Recovered)> LoadWithStatusAsyncProfileDocumentCore2(
+        CancellationToken cancellationToken)
     {
-        if (!File.Exists(path))
+        string? text;
+        try
         {
-            return Defaults();
+            text = await PreferenceStateFileReader.ReadExistingTextAsync(path, cancellationToken);
+        }
+        catch (InvalidDataException)
+        {
+            // Presentation recovery is in memory only. An inaccessible file is
+            // never replaced as a side effect of opening the settings screen.
+            return (Defaults(), true);
         }
 
-        var text = await File.ReadAllTextAsync(path, cancellationToken);
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return Defaults();
-        }
+        if (text is null) return (Defaults(), false);
 
-        var preferences = AppJsonSerializer.Deserialize<MailViewingPreferences>(text, JsonOptions);
-        return preferences?.SchemaVersion switch
+        try
         {
-            CurrentSchemaVersion => Normalize(preferences),
-            6 => Normalize(new MailViewingPreferences(
-                CurrentSchemaVersion,
-                preferences.GroupConversations,
-                preferences.PreviewLineCount,
-                preferences.MarkSelectedMessageRead,
-                preferences.ReaderHeaderMode,
-                preferences.UseSmartAddresses,
-                preferences.EmphasizeUnreadMessages,
-                DefaultShowReaderSummaryPreview)),
-            5 => Normalize(new MailViewingPreferences(
-                CurrentSchemaVersion,
-                preferences.GroupConversations,
-                preferences.PreviewLineCount,
-                preferences.MarkSelectedMessageRead,
-                preferences.ReaderHeaderMode,
-                preferences.UseSmartAddresses,
-                DefaultEmphasizeUnreadMessages,
-                DefaultShowReaderSummaryPreview)),
-            4 => Normalize(new MailViewingPreferences(
-                CurrentSchemaVersion,
-                preferences.GroupConversations,
-                preferences.PreviewLineCount,
-                preferences.MarkSelectedMessageRead,
-                preferences.ReaderHeaderMode,
-                DefaultUseSmartAddresses,
-                DefaultEmphasizeUnreadMessages,
-                DefaultShowReaderSummaryPreview)),
-            3 => Normalize(new MailViewingPreferences(
-                CurrentSchemaVersion,
-                preferences.GroupConversations,
-                preferences.PreviewLineCount,
-                preferences.MarkSelectedMessageRead,
-                DefaultReaderHeaderMode,
-                DefaultUseSmartAddresses,
-                DefaultEmphasizeUnreadMessages,
-                DefaultShowReaderSummaryPreview)),
-            2 => Normalize(new MailViewingPreferences(
-                CurrentSchemaVersion,
-                preferences.GroupConversations,
-                preferences.PreviewLineCount,
-                DefaultMarkSelectedMessageRead,
-                DefaultReaderHeaderMode,
-                DefaultUseSmartAddresses,
-                DefaultEmphasizeUnreadMessages,
-                DefaultShowReaderSummaryPreview)),
-            1 => Normalize(new MailViewingPreferences(
-                CurrentSchemaVersion,
-                preferences.GroupConversations,
-                DefaultPreviewLineCount,
-                DefaultMarkSelectedMessageRead,
-                DefaultReaderHeaderMode,
-                DefaultUseSmartAddresses,
-                DefaultEmphasizeUnreadMessages,
-                DefaultShowReaderSummaryPreview)),
-            _ => Defaults()
-        };
+            PreferenceStateFileReader.ValidateDocument(text, CurrentSchemaVersion, RequiredFields);
+            var preferences = AppJsonSerializer.Deserialize<MailViewingPreferences>(text, JsonOptions);
+            var loaded = preferences?.SchemaVersion switch
+            {
+                CurrentSchemaVersion => Normalize(preferences),
+                6 => Normalize(new MailViewingPreferences(
+                    CurrentSchemaVersion,
+                    preferences.GroupConversations,
+                    preferences.PreviewLineCount,
+                    preferences.MarkSelectedMessageRead,
+                    preferences.ReaderHeaderMode,
+                    preferences.UseSmartAddresses,
+                    preferences.EmphasizeUnreadMessages,
+                    DefaultShowReaderSummaryPreview)),
+                5 => Normalize(new MailViewingPreferences(
+                    CurrentSchemaVersion,
+                    preferences.GroupConversations,
+                    preferences.PreviewLineCount,
+                    preferences.MarkSelectedMessageRead,
+                    preferences.ReaderHeaderMode,
+                    preferences.UseSmartAddresses,
+                    DefaultEmphasizeUnreadMessages,
+                    DefaultShowReaderSummaryPreview)),
+                4 => Normalize(new MailViewingPreferences(
+                    CurrentSchemaVersion,
+                    preferences.GroupConversations,
+                    preferences.PreviewLineCount,
+                    preferences.MarkSelectedMessageRead,
+                    preferences.ReaderHeaderMode,
+                    DefaultUseSmartAddresses,
+                    DefaultEmphasizeUnreadMessages,
+                    DefaultShowReaderSummaryPreview)),
+                3 => Normalize(new MailViewingPreferences(
+                    CurrentSchemaVersion,
+                    preferences.GroupConversations,
+                    preferences.PreviewLineCount,
+                    preferences.MarkSelectedMessageRead,
+                    DefaultReaderHeaderMode,
+                    DefaultUseSmartAddresses,
+                    DefaultEmphasizeUnreadMessages,
+                    DefaultShowReaderSummaryPreview)),
+                2 => Normalize(new MailViewingPreferences(
+                    CurrentSchemaVersion,
+                    preferences.GroupConversations,
+                    preferences.PreviewLineCount,
+                    DefaultMarkSelectedMessageRead,
+                    DefaultReaderHeaderMode,
+                    DefaultUseSmartAddresses,
+                    DefaultEmphasizeUnreadMessages,
+                    DefaultShowReaderSummaryPreview)),
+                1 => Normalize(new MailViewingPreferences(
+                    CurrentSchemaVersion,
+                    preferences.GroupConversations,
+                    DefaultPreviewLineCount,
+                    DefaultMarkSelectedMessageRead,
+                    DefaultReaderHeaderMode,
+                    DefaultUseSmartAddresses,
+                    DefaultEmphasizeUnreadMessages,
+                    DefaultShowReaderSummaryPreview)),
+                _ => throw new JsonException("Viewing preferences are incomplete.")
+            };
+            return (loaded, false);
+        }
+        catch (JsonException)
+        {
+            return (Defaults(), true);
+        }
     }
 
-    public async Task<MailViewingPreferences> SaveAsync(
+    public Task<MailViewingPreferences> SaveAsync(
+        bool groupConversations,
+        int previewLineCount,
+        bool markSelectedMessageRead,
+        string readerHeaderMode,
+        bool useSmartAddresses,
+        bool emphasizeUnreadMessages,
+        bool showReaderSummaryPreview,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => SaveAsyncProfileDocumentCore3(groupConversations, previewLineCount, markSelectedMessageRead, readerHeaderMode, useSmartAddresses, emphasizeUnreadMessages, showReaderSummaryPreview, cancellationToken), cancellationToken);
+
+    private async Task<MailViewingPreferences> SaveAsyncProfileDocumentCore3(
         bool groupConversations,
         int previewLineCount,
         bool markSelectedMessageRead,
@@ -135,14 +201,16 @@ public sealed class MailViewingPreferenceService
             useSmartAddresses,
             emphasizeUnreadMessages,
             showReaderSummaryPreview));
-        await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
-            path,
-            AppJsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine,
-            cancellationToken);
+        await WriteAsync(preferences, allowExplicitReset: false, cancellationToken);
         return preferences;
     }
 
     public Task<MailViewingPreferences> SaveAsync(
+        bool groupConversations,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => SaveAsyncProfileDocumentCore4(groupConversations, cancellationToken), cancellationToken);
+
+    private Task<MailViewingPreferences> SaveAsyncProfileDocumentCore4(
         bool groupConversations,
         CancellationToken cancellationToken) =>
         SaveAsync(
@@ -154,6 +222,80 @@ public sealed class MailViewingPreferenceService
             DefaultEmphasizeUnreadMessages,
             DefaultShowReaderSummaryPreview,
             cancellationToken);
+
+    public Task<MailViewingPreferences> ResetAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ResetAsyncProfileDocumentCore5(cancellationToken), cancellationToken);
+
+    private async Task<MailViewingPreferences> ResetAsyncProfileDocumentCore5(CancellationToken cancellationToken)
+    {
+        var defaults = Defaults();
+        await WriteAsync(defaults, allowExplicitReset: true, cancellationToken);
+        return defaults;
+    }
+
+    private async Task WriteAsync(
+        MailViewingPreferences preferences,
+        bool allowExplicitReset,
+        CancellationToken cancellationToken)
+    {
+        await mutationGate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
+            if (!allowExplicitReset)
+            {
+                var existing = await PreferenceStateFileReader.ReadExistingTextAsync(path, cancellationToken);
+                if (existing is not null)
+                {
+                    try
+                    {
+                        PreferenceStateFileReader.ValidateDocument(existing, CurrentSchemaVersion, RequiredFields);
+                        _ = AppJsonSerializer.Deserialize<MailViewingPreferences>(existing, JsonOptions)
+                            ?? throw new JsonException("Viewing preferences are incomplete.");
+                    }
+                    catch (JsonException exception)
+                    {
+                        throw new InvalidDataException("The existing viewing preferences were left unchanged; use Reset to replace them.", exception);
+                    }
+                }
+            }
+            else if (await NeedsDamagedStateBackupAsync(cancellationToken))
+            {
+                await OwnerOnlyFileWriter.BackupDamagedFileBeforeResetAsync(path, cancellationToken);
+            }
+
+            await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
+                path,
+                AppJsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine,
+                cancellationToken);
+        }
+        finally
+        {
+            mutationGate.Release();
+        }
+    }
+
+    private async Task<bool> NeedsDamagedStateBackupAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var existing = await PreferenceStateFileReader.ReadExistingTextAsync(path, cancellationToken);
+            if (existing is null)
+            {
+                return false;
+            }
+
+            PreferenceStateFileReader.ValidateDocument(existing, CurrentSchemaVersion, RequiredFields);
+            _ = AppJsonSerializer.Deserialize<MailViewingPreferences>(existing, JsonOptions)
+                ?? throw new JsonException("Viewing preferences are incomplete.");
+            return false;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException)
+        {
+            return true;
+        }
+    }
 
     public static MailViewingPreferences Defaults() =>
         new(

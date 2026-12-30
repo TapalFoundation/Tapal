@@ -9,6 +9,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Core/Innvt.Framework.Core.csproj" />
     <ProjectReference Include="..\Tapal.UI\Tapal.UI.csproj" />
     <ProjectReference Include="..\Tapal.Application\Tapal.Application.csproj" />
     <ProjectReference Include="..\Tapal.Infrastructure\Tapal.Infrastructure.csproj" />

@@ -1,11 +1,12 @@
-# Encrypted Mail Support Roadmap
+# Encrypted Mail Support Roadmap (v1 Explicit Provider Fallback)
 
-Status: unsupported in the current alpha.
+Status: **Unsupported for local crypto in Tapal v1 — Explicit Provider Fallback Active (`L1562–L1563`)**.
 
-Tapal does not currently decrypt, verify, sign, or encrypt S/MIME or OpenPGP
-messages. Encrypted or signed messages may still sync as mail items, but the app
-must treat cryptographic payloads as opaque message content until the support
-matrix below is implemented and tested.
+Tapal v1 does not locally decrypt, verify signatures for, sign, or encrypt S/MIME or
+OpenPGP messages. Encrypted or signed messages continue to sync and import as mail
+items, and Tapal v1 preserves their cryptographic MIME payloads untouched as opaque
+content while directing users to their provider web client or system S/MIME/PGP mail
+client as an explicit provider fallback until dedicated cryptographic support ships.
 
 ## Current Alpha Behavior
 

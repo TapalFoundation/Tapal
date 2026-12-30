@@ -23,7 +23,11 @@ public sealed class AccountSetupServiceNativeProvisioningTests
         {
             Labels = [new GmailLabel("INBOX", "INBOX", "system", null)]
         };
-        var service = fixture.CreateService(gmail, new FakeGraphClient());
+        var authorization = new FakeOAuthAuthorizationService(
+            fixture.Platform.SecretStore,
+            succeed: true,
+            accessToken: "gmail-access-token");
+        var service = fixture.CreateService(gmail, new FakeGraphClient(), authorization);
         var policy = ProductionDefaults.DefaultSyncPolicy with
         {
             HeaderBatchSize = 25,
@@ -31,13 +35,27 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             BodyDownloadLimitPerFolder = 0
         };
 
-        var result = await service.ProvisionAsync(
+        var rawSecretRejected = await service.ProvisionAsync(
             new AccountProvisioningRequest(
                 DisplayName: "Gmail Reader",
                 EmailAddress: "reader@gmail.com",
                 Discovery: ProviderProfileResolver.Discover("reader@gmail.com"),
                 CredentialUserName: "reader@gmail.com",
                 Secret: "gmail-access-token",
+                SyncPolicy: policy),
+            CancellationToken.None);
+
+        Assert.False(rawSecretRejected.Succeeded);
+        Assert.Contains("interactive, principal-checked sign-in", rawSecretRejected.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await fixture.Configuration.ListAsync(CancellationToken.None));
+
+        var result = await service.ProvisionAsync(
+            new AccountProvisioningRequest(
+                DisplayName: "Gmail Reader",
+                EmailAddress: "reader@gmail.com",
+                Discovery: ProviderProfileResolver.Discover("reader@gmail.com"),
+                CredentialUserName: "reader@gmail.com",
+                Secret: string.Empty,
                 SyncPolicy: policy),
             CancellationToken.None);
         var stored = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
@@ -67,7 +85,16 @@ public sealed class AccountSetupServiceNativeProvisioningTests
                 new GraphMailFolder("inbox", "Inbox", WellKnownFolder.Inbox, 0, 0, null)
             ]
         };
-        var service = fixture.CreateService(new FakeGmailClient(), graph);
+        var authorization = new FakeOAuthAuthorizationService(
+            fixture.Platform.SecretStore,
+            succeed: true,
+            accessToken: "graph-access-token",
+            microsoftPrincipal: new MicrosoftOAuthPrincipal(
+                graph.ObservedTenantId,
+                graph.ObservedUserObjectId,
+                $"https://login.microsoftonline.com/{graph.ObservedTenantId}/v2.0",
+                "microsoft-sub-reader@outlook.com"));
+        var service = fixture.CreateService(new FakeGmailClient(), graph, authorization);
         var policy = ProductionDefaults.DefaultSyncPolicy with
         {
             HeaderBatchSize = 25,
@@ -75,13 +102,27 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             BodyDownloadLimitPerFolder = 0
         };
 
-        var result = await service.ProvisionAsync(
+        var rawSecretRejected = await service.ProvisionAsync(
             new AccountProvisioningRequest(
                 DisplayName: "Outlook Reader",
                 EmailAddress: "reader@outlook.com",
                 Discovery: ProviderProfileResolver.Discover("reader@outlook.com"),
                 CredentialUserName: "reader@outlook.com",
                 Secret: "graph-access-token",
+                SyncPolicy: policy),
+            CancellationToken.None);
+
+        Assert.False(rawSecretRejected.Succeeded);
+        Assert.Contains("interactive, principal-checked sign-in", rawSecretRejected.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await fixture.Configuration.ListAsync(CancellationToken.None));
+
+        var result = await service.ProvisionAsync(
+            new AccountProvisioningRequest(
+                DisplayName: "Outlook Reader",
+                EmailAddress: "reader@outlook.com",
+                Discovery: ProviderProfileResolver.Discover("reader@outlook.com"),
+                CredentialUserName: "reader@outlook.com",
+                Secret: string.Empty,
                 SyncPolicy: policy),
             CancellationToken.None);
         var stored = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
@@ -137,7 +178,7 @@ public sealed class AccountSetupServiceNativeProvisioningTests
         Assert.Equal("interactive-access-token", gmail.LastAccessToken);
         Assert.Equal(SyncHealthState.Connected, stored.Health?.State);
         Assert.Contains(stored.SyncHealthTimeline ?? [], item =>
-            item.Summary.Contains("Secure provider sign-in completed", StringComparison.Ordinal));
+            item.Summary.Contains("Google subject-bound account sign-in completed", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -182,17 +223,25 @@ public sealed class AccountSetupServiceNativeProvisioningTests
         {
             Health = ProductionDefaults.NotConfiguredHealth with { State = SyncHealthState.AuthExpired }
         };
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
 
         var result = await service.ReconnectOAuthAsync(account.AccountId, CancellationToken.None);
         var stored = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
 
         Assert.True(result.Succeeded, result.Message);
-        Assert.Equal("renewed-access-token", gmail.LastAccessToken);
-        Assert.Equal(SyncHealthState.Connected, stored.Health?.State);
+        Assert.Contains("renewed for the same stable Google subject", result.Message, StringComparison.Ordinal);
+        Assert.Null(gmail.LastAccessToken);
+        Assert.Equal(SyncHealthState.Ready, stored.Health?.State);
         Assert.Equal(0, stored.Health?.ConsecutiveFailureCount);
+        Assert.Equal("renewed-access-token", await fixture.Platform.SecretStore.ReadAsync(stored.SecretName, CancellationToken.None));
         Assert.Contains(stored.SyncHealthTimeline ?? [], item =>
-            item.Summary.Contains("renewed and verified", StringComparison.Ordinal));
+            item.Summary.Contains("Stable-subject Gmail sign-in renewed", StringComparison.Ordinal));
+
+        var synced = await service.SyncConfiguredAccountsAsync(CancellationToken.None);
+        var syncedStored = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
+        Assert.Equal(1, synced.AccountsSynced);
+        Assert.Equal("renewed-access-token", gmail.LastAccessToken);
+        Assert.Equal(SyncHealthState.Connected, syncedStored.Health?.State);
     }
 
     [Fact]
@@ -201,10 +250,7 @@ public sealed class AccountSetupServiceNativeProvisioningTests
         using var fixture = await ProvisioningFixture.CreateAsync();
         var service = fixture.CreateService(new FakeGmailClient(), new FakeGraphClient());
         var account = fixture.NativeAccount("acct-pause", "Pause Reader", "pause@gmail.com", "gmail");
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
-        await fixture.Store.UpsertAccountAsync(
-            new MailAccount(account.AccountId, account.DisplayName, account.EmailAddress, MailProviderKind.Gmail, true),
-            CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         var paused = await service.SetSyncEnabledAsync(account.AccountId, false, CancellationToken.None);
         var pausedConfiguration = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
         var pausedLocal = Assert.Single(await fixture.Store.ListAccountsAsync(CancellationToken.None));
@@ -236,11 +282,8 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             oauthCredentialRevocationService: revocation,
             contactProviderPhotoService: photoService);
         var account = fixture.NativeAccount("acct-remove", "Remove Reader", "remove@gmail.com", "gmail");
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.Platform.SecretStore.SaveAsync(account.SecretName, "access-token", CancellationToken.None);
-        await fixture.Store.UpsertAccountAsync(
-            new MailAccount(account.AccountId, account.DisplayName, account.EmailAddress, MailProviderKind.Gmail, true),
-            CancellationToken.None);
         await fixture.Store.UpsertContactsAsync(
             [
                 new Contact("owned-contact", "Owned Contact", ["owned@example.com"], SourceAccountId: account.AccountId),
@@ -269,29 +312,22 @@ public sealed class AccountSetupServiceNativeProvisioningTests
 
         var preview = await service.PreviewRemovalAsync(account.AccountId, CancellationToken.None);
         var removed = await service.RemoveAccountAsync(
-            new AccountRemovalRequest(account.AccountId, KeepLocalMail: true),
+            new AccountRemovalRequest(account.AccountId, KeepLocalMail: true, ReviewToken: preview.ReviewToken),
             CancellationToken.None);
-        var archivedAccount = Assert.Single(await fixture.Store.ListAccountsAsync(CancellationToken.None));
 
-        Assert.True(preview.Succeeded, preview.Message);
-        Assert.False(preview.IsLocalArchive);
-        Assert.Equal(1, preview.LocalData?.ContactCount);
-        Assert.Equal(1, preview.LocalData?.CalendarEventCount);
-        Assert.True(removed.Succeeded, removed.Message);
-        Assert.True(removed.ConfigurationRemoved);
-        Assert.True(removed.CredentialRemoved);
-        Assert.Empty(await fixture.Configuration.ListAsync(CancellationToken.None));
-        Assert.Null(await fixture.Platform.SecretStore.ReadAsync(account.SecretName, CancellationToken.None));
-        Assert.False(archivedAccount.IsEnabled);
-        Assert.Equal(account.SecretName, revocation.CredentialSecretName);
-        Assert.Equal(account.AccountId, photoService.PrunedAccountId);
-        Assert.Equal(1, removed.PersonalInformationDeletion?.DeletedContactCount);
-        Assert.Equal(1, removed.PersonalInformationDeletion?.DeletedCalendarEventCount);
-        Assert.Equal(1, removed.PersonalInformationDeletion?.DeletedMergeResolutionCount);
-        Assert.Equal(
-            "local-resolution",
-            Assert.Single(await mergeResolutionStore.ListAsync(CancellationToken.None)).ResolutionKey);
-        Assert.Contains("Local, imported, and other-account items were retained", removed.Message, StringComparison.Ordinal);
+        Assert.False(preview.Succeeded);
+        Assert.Null(preview.ReviewToken);
+        Assert.Contains("Account removal is held until its remaining cleanup and recovery steps are safe", preview.Message, StringComparison.Ordinal);
+        Assert.Contains("No account data was intentionally changed", preview.Message, StringComparison.Ordinal);
+        Assert.False(removed.Succeeded);
+        Assert.False(removed.ConfigurationRemoved);
+        Assert.False(removed.CredentialRemoved);
+        Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
+        Assert.Equal("access-token", await fixture.Platform.SecretStore.ReadAsync(account.SecretName, CancellationToken.None));
+        Assert.True(Assert.Single(await fixture.Store.ListAccountsAsync(CancellationToken.None)).IsEnabled);
+        Assert.Null(revocation.CredentialSecretName);
+        Assert.Null(photoService.PrunedAccountId);
+        Assert.Equal(2, (await mergeResolutionStore.ListAsync(CancellationToken.None)).Count);
         var retainedContacts = await fixture.Store.ListContactsAsync(
             new ContactQuery(string.Empty, 10),
             new PageRequest(0, 10),
@@ -300,21 +336,12 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             new CalendarEventQuery(null, null, null),
             new PageRequest(0, 10),
             CancellationToken.None);
-        Assert.DoesNotContain(retainedContacts.Items, contact => contact.SourceAccountId == account.AccountId);
+        Assert.Contains(retainedContacts.Items, contact => contact.Id == "owned-contact");
         Assert.Contains(retainedContacts.Items, contact => contact.Id == "other-contact");
         Assert.Contains(retainedContacts.Items, contact => contact.Id == "local-contact");
-        Assert.DoesNotContain(retainedEvents.Items, calendarEvent => calendarEvent.SourceAccountId == account.AccountId);
+        Assert.Contains(retainedEvents.Items, calendarEvent => calendarEvent.Id == "owned-event");
         Assert.Contains(retainedEvents.Items, calendarEvent => calendarEvent.Id == "other-event");
         Assert.Contains(retainedEvents.Items, calendarEvent => calendarEvent.Id == "local-event");
-
-        var archivePreview = await service.PreviewRemovalAsync(account.AccountId, CancellationToken.None);
-        var archiveDeletion = await service.RemoveAccountAsync(
-            new AccountRemovalRequest(account.AccountId, KeepLocalMail: false),
-            CancellationToken.None);
-
-        Assert.True(archivePreview.IsLocalArchive);
-        Assert.True(archiveDeletion.Succeeded, archiveDeletion.Message);
-        Assert.Empty(await fixture.Store.ListAccountsAsync(CancellationToken.None));
     }
 
     [Fact]
@@ -327,11 +354,8 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             new FakeGraphClient(),
             oauthCredentialRevocationService: revocation);
         var account = fixture.NativeAccount("acct-private-removal", "Private Reader", "private@gmail.com", "gmail");
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.Platform.SecretStore.SaveAsync(account.SecretName, "access-token", CancellationToken.None);
-        await fixture.Store.UpsertAccountAsync(
-            new MailAccount(account.AccountId, account.DisplayName, account.EmailAddress, MailProviderKind.Gmail, true),
-            CancellationToken.None);
         await fixture.Store.UpsertContactsAsync(
             [new Contact("owned-private", "Private Contact", ["owned@example.com"], SourceAccountId: account.AccountId)],
             CancellationToken.None);
@@ -348,13 +372,14 @@ public sealed class AccountSetupServiceNativeProvisioningTests
         var tampered = envelope.ToJsonString();
         await File.WriteAllTextAsync(path, tampered);
 
+        var preview = await service.PreviewRemovalAsync(account.AccountId, CancellationToken.None);
         var result = await service.RemoveAccountAsync(
-            new AccountRemovalRequest(account.AccountId, KeepLocalMail: false),
+            new AccountRemovalRequest(account.AccountId, KeepLocalMail: false, ReviewToken: preview.ReviewToken),
             CancellationToken.None);
 
+        Assert.False(preview.Succeeded);
+        Assert.Null(preview.ReviewToken);
         Assert.False(result.Succeeded);
-        Assert.Contains("could not authenticate", result.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("nothing was intentionally removed", result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Null(revocation.CredentialSecretName);
         Assert.Equal("access-token", await fixture.Platform.SecretStore.ReadAsync(account.SecretName, CancellationToken.None));
         Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
@@ -377,22 +402,24 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             new FakeGraphClient(),
             oauthCredentialRevocationService: revocation);
         var account = fixture.NativeAccount("acct-revoke-fail", "Keep Reader", "keep@gmail.com", "gmail");
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.Platform.SecretStore.SaveAsync(account.SecretName, "access-token", CancellationToken.None);
-        await fixture.Store.UpsertAccountAsync(
-            new MailAccount(account.AccountId, account.DisplayName, account.EmailAddress, MailProviderKind.Gmail, true),
-            CancellationToken.None);
 
+        var preview = await service.PreviewRemovalAsync(account.AccountId, CancellationToken.None);
         var result = await service.RemoveAccountAsync(
-            new AccountRemovalRequest(account.AccountId, KeepLocalMail: false),
+            new AccountRemovalRequest(account.AccountId, KeepLocalMail: false, ReviewToken: preview.ReviewToken),
             CancellationToken.None);
         var restored = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
         var local = Assert.Single(await fixture.Store.ListAccountsAsync(CancellationToken.None));
 
+        Assert.False(preview.Succeeded);
+        Assert.Null(preview.ReviewToken);
         Assert.False(result.Succeeded);
+        Assert.Contains("Account removal is held", preview.Message, StringComparison.Ordinal);
         Assert.Equal(account.Health, restored.Health);
         Assert.True(restored.SyncPolicy?.IsEnabled);
         Assert.True(local.IsEnabled);
+        Assert.Null(revocation.CredentialSecretName);
         Assert.Equal("access-token", await fixture.Platform.SecretStore.ReadAsync(account.SecretName, CancellationToken.None));
     }
 
@@ -406,7 +433,7 @@ public sealed class AccountSetupServiceNativeProvisioningTests
         };
         var service = fixture.CreateService(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-gmail", "Gmail Reader", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.Platform.SecretStore.SaveAsync(account.SecretName, "gmail-access-token", CancellationToken.None);
 
         var result = await service.SyncConfiguredAccountsAsync(CancellationToken.None);
@@ -428,7 +455,7 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             NotificationMode = NotificationAccountPolicy.Quiet,
             FocusNotificationMode = NotificationAccountPolicy.PriorityOnly
         };
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.Platform.SecretStore.SaveAsync(account.SecretName, "gmail-access-token", CancellationToken.None);
         var backupPath = Path.Combine(fixture.Root, "account-settings-backup.json");
         var service = new AccountSettingsBackupService(fixture.Platform, fixture.Configuration);
@@ -481,7 +508,7 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             "Legacy Reader",
             "legacy@gmail.com",
             GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         var backupPath = Path.Combine(fixture.Root, "legacy-account-settings-backup.json");
         var service = new AccountSettingsBackupService(fixture.Platform, fixture.Configuration);
         await service.ExportAsync(backupPath, CancellationToken.None);
@@ -492,6 +519,16 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             var accountObject = item!.AsObject();
             accountObject.Remove("notificationMode");
             accountObject.Remove("focusNotificationMode");
+            accountObject.Remove("recipientDefaults");
+            accountObject.Remove("specialFolderPolicy");
+            accountObject.Remove("specialFolderBaselineNewInstall");
+            if (accountObject["identities"] is JsonArray identities)
+            {
+                foreach (var identity in identities)
+                {
+                    identity?.AsObject().Remove("recipientDefaultsContractVersion");
+                }
+            }
         }
 
         await File.WriteAllTextAsync(backupPath, document.ToJsonString());
@@ -518,7 +555,7 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             NotificationMode = NotificationAccountPolicy.Quiet,
             FocusNotificationMode = NotificationAccountPolicy.PriorityOnly
         };
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         var backupPath = Path.Combine(fixture.Root, "schema-two-account-settings-backup.json");
         var service = new AccountSettingsBackupService(fixture.Platform, fixture.Configuration);
         await service.ExportAsync(backupPath, CancellationToken.None);
@@ -526,7 +563,18 @@ public sealed class AccountSetupServiceNativeProvisioningTests
         document["schemaVersion"] = 2;
         foreach (var item in document["accounts"]!.AsArray())
         {
-            item!.AsObject().Remove("focusNotificationMode");
+            var accountObject = item!.AsObject();
+            accountObject.Remove("focusNotificationMode");
+            accountObject.Remove("recipientDefaults");
+            accountObject.Remove("specialFolderPolicy");
+            accountObject.Remove("specialFolderBaselineNewInstall");
+            if (accountObject["identities"] is JsonArray identities)
+            {
+                foreach (var identity in identities)
+                {
+                    identity?.AsObject().Remove("recipientDefaultsContractVersion");
+                }
+            }
         }
 
         await File.WriteAllTextAsync(backupPath, document.ToJsonString());
@@ -556,23 +604,59 @@ public sealed class AccountSetupServiceNativeProvisioningTests
                 RetryStatus: "Reconnect before retrying.",
                 ConsecutiveFailureCount: 2)
         };
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.Platform.SecretStore.SaveAsync(account.SecretName, "old-token", CancellationToken.None);
 
-        var result = await service.ReconnectAsync(
+        var oauthRefusal = await service.ReconnectAsync(
             new AccountReconnectRequest(account.AccountId, "reader@gmail.com", "new-token"),
             CancellationToken.None);
-        var stored = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
-        var secret = await fixture.Platform.SecretStore.ReadAsync(account.SecretName, CancellationToken.None);
+        Assert.False(oauthRefusal.Succeeded);
+        Assert.Contains("provider sign-in flow", oauthRefusal.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("old-token", await fixture.Platform.SecretStore.ReadAsync(account.SecretName, CancellationToken.None));
+
+        var imapAccount = new StoredImapSmtpAccount(
+            AccountId: "acct-imap",
+            DisplayName: "IMAP Reader",
+            EmailAddress: "reader@example.com",
+            ProviderProfileId: "custom-imap-smtp",
+            ImapHost: "imap.example.com",
+            ImapPort: 993,
+            ImapSecurity: MailTransportSecurity.SslTls,
+            SmtpHost: "smtp.example.com",
+            SmtpPort: 465,
+            SmtpSecurity: MailTransportSecurity.SslTls,
+            AuthenticationKind: MailAuthenticationKind.AppPassword,
+            CredentialUserName: "reader@example.com",
+            SecretName: "mail.account.acct-imap.credential",
+            MaxMessagesPerFolder: 25,
+            DownloadBodies: false,
+            SyncPolicy: ProductionDefaults.DefaultSyncPolicy,
+            Health: new SyncHealth(
+                SyncHealthState.AuthExpired,
+                LastSuccessfulSync: null,
+                LastAttemptAt: DateTimeOffset.UtcNow.AddMinutes(-5),
+                UserAction: "Enter password again.",
+                LastError: "Authentication rejected",
+                RetryStatus: "Reconnect before retrying.",
+                ConsecutiveFailureCount: 2));
+        await fixture.SaveAccountAsync(imapAccount, CancellationToken.None);
+        await fixture.Platform.SecretStore.SaveAsync(imapAccount.SecretName, "old-password", CancellationToken.None);
+
+        var result = await service.ReconnectAsync(
+            new AccountReconnectRequest(imapAccount.AccountId, imapAccount.EmailAddress, "new-password"),
+            CancellationToken.None);
+        var stored = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None),
+            item => item.AccountId == imapAccount.AccountId);
+        var secret = await fixture.Platform.SecretStore.ReadAsync(stored.SecretName, CancellationToken.None);
 
         Assert.True(result.Succeeded, result.Message);
-        Assert.Equal("new-token", secret);
-        Assert.Equal(SyncHealthState.Ready, stored.Health?.State);
+        Assert.Equal("new-password", secret);
+        Assert.Equal(SyncHealthState.ManualActionRequired, stored.Health?.State);
         Assert.Equal(0, stored.Health?.ConsecutiveFailureCount);
-        Assert.Contains("Ready to retry", stored.Health?.RetryStatus);
+        Assert.Contains("Credential saved", stored.Health?.RetryStatus);
         Assert.NotNull(stored.SyncHealthTimeline);
         Assert.Contains(stored.SyncHealthTimeline, item =>
-            item.State == SyncHealthState.Ready &&
+            item.State == SyncHealthState.ManualActionRequired &&
             item.Summary.Contains("credential", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -631,7 +715,7 @@ public sealed class AccountSetupServiceNativeProvisioningTests
                 root,
                 platform,
                 store,
-                new AccountConfigurationStore(platform),
+                new AccountConfigurationStore(platform, store),
                 new FakeImapGateway());
         }
 
@@ -647,9 +731,10 @@ public sealed class AccountSetupServiceNativeProvisioningTests
                 new FakeSmtpGateway(),
                 new FakePop3Gateway(),
                 Store,
-                Platform.SecretStore);
-            var gmailSyncService = new GmailSyncService(gmail, Store, Platform.SecretStore);
-            var graphSyncService = new GraphMailSyncService(graph, Store, Platform.SecretStore);
+                Platform.SecretStore,
+                accountWriterAdmission: Configuration);
+            var gmailSyncService = new GmailSyncService(gmail, Store, Platform.SecretStore, queueCreationIdentityIssuer: Configuration);
+            var graphSyncService = new GraphMailSyncService(graph, Store, Platform.SecretStore, queueCreationIdentityIssuer: Configuration);
             var syncCoordinator = new BackgroundSyncCoordinator(
                 Configuration,
                 imapSmtpSyncService,
@@ -665,9 +750,11 @@ public sealed class AccountSetupServiceNativeProvisioningTests
                 syncCoordinator,
                 oauthAuthorizationService,
                 Store,
-                oauthCredentialRevocationService,
+                oauthCredentialRevocationService ?? new FakeOAuthCredentialRevocationService(Platform.SecretStore, succeed: true),
                 contactProviderPhotoService,
-                new ContactMergeResolutionStore(Platform));
+                new ContactMergeResolutionStore(Platform),
+                oauthAccessTokenProvider: new FakeOAuthAccessTokenProvider(Platform.SecretStore),
+                oauthPrincipalAdmission: new FakeOAuthMailboxPrincipalAdmission());
         }
 
         public StoredImapSmtpAccount NativeAccount(
@@ -707,7 +794,67 @@ public sealed class AccountSetupServiceNativeProvisioningTests
                         DisplayName: displayName,
                         SignatureHtml: null)
                 ],
-                Aliases: []);
+                Aliases: [])
+            {
+                GooglePrincipal = providerProfileId == GmailProvider.Descriptor.Id
+                    ? new GoogleOAuthPrincipal(GoogleOAuthPrincipal.CanonicalIssuer, $"google-sub-{emailAddress}")
+                    : null,
+                MicrosoftPrincipal = providerProfileId == GraphProvider.Descriptor.Id
+                    ? new MicrosoftOAuthPrincipal(
+                        "11111111-2222-3333-4444-555555555555",
+                        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                        "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0",
+                        $"microsoft-sub-{emailAddress}")
+                    : null
+            };
+
+        public async Task SaveAccountAsync(StoredImapSmtpAccount account, CancellationToken cancellationToken = default)
+        {
+            await using var owner = await Configuration.AcquireAccountSyncLeaseAsync(account.AccountId, cancellationToken);
+            if (account.ProviderProfileId == GmailProvider.Descriptor.Id &&
+                account.AuthenticationKind == MailAuthenticationKind.OAuth2Bearer)
+            {
+                using var provisioning = await Configuration.BeginGmailProvisioningAsync(account, owner, cancellationToken);
+                var issued = provisioning.Account;
+                await Configuration.SaveAsync(issued, cancellationToken, owner);
+                await Store.UpsertAccountAsync(
+                    new MailAccount(
+                        issued.AccountId,
+                        issued.DisplayName,
+                        issued.EmailAddress,
+                        MailProviderKind.Gmail,
+                        IsEnabled: issued.SyncPolicy?.IsEnabled ?? true)
+                    {
+                        AccountIncarnationId = issued.AccountIncarnationId,
+                        InitialSpecialFolderPolicy = issued.InitialSpecialFolderChoice ?? issued.SpecialFolderBaseline,
+                        InitialSpecialFolderBaselineNewInstall = issued.SpecialFolderBaseline == MailSpecialFolderViewPolicy.NewInstall
+                    },
+                    cancellationToken);
+                return;
+            }
+            if (account.ProviderProfileId == GraphProvider.Descriptor.Id &&
+                account.AuthenticationKind == MailAuthenticationKind.OAuth2Bearer)
+            {
+                using var provisioning = await Configuration.BeginGraphProvisioningAsync(account, owner, cancellationToken);
+                var issued = provisioning.Account;
+                await Configuration.SaveAsync(issued, cancellationToken, owner);
+                await Store.UpsertAccountAsync(
+                    new MailAccount(
+                        issued.AccountId,
+                        issued.DisplayName,
+                        issued.EmailAddress,
+                        MailProviderKind.MicrosoftGraph,
+                        IsEnabled: issued.SyncPolicy?.IsEnabled ?? true)
+                    {
+                        AccountIncarnationId = issued.AccountIncarnationId,
+                        InitialSpecialFolderPolicy = issued.InitialSpecialFolderChoice ?? issued.SpecialFolderBaseline,
+                        InitialSpecialFolderBaselineNewInstall = issued.SpecialFolderBaseline == MailSpecialFolderViewPolicy.NewInstall
+                    },
+                    cancellationToken);
+                return;
+            }
+            await Configuration.SaveAsync(account, cancellationToken, owner);
+        }
 
         public void Dispose()
         {
@@ -727,7 +874,8 @@ public sealed class AccountSetupServiceNativeProvisioningTests
     private sealed class FakeOAuthAuthorizationService(
         ISecretStore secretStore,
         bool succeed,
-        string? accessToken) : IOAuthAuthorizationService
+        string? accessToken,
+        MicrosoftOAuthPrincipal? microsoftPrincipal = null) : IOAuthAuthorizationService
     {
         public OAuthAuthorizationRequest? LastRequest { get; private set; }
 
@@ -754,7 +902,8 @@ public sealed class AccountSetupServiceNativeProvisioningTests
                 $"{request.CredentialSecretName}.refresh",
                 DateTimeOffset.UtcNow.AddHours(1),
                 null,
-                request.Scopes);
+                request.Scopes,
+                microsoftPrincipal);
         }
     }
 
@@ -814,13 +963,33 @@ public sealed class AccountSetupServiceNativeProvisioningTests
         }
     }
 
-    private sealed class FakeGmailClient : IGmailApiClient
+    private sealed class FakeGmailClient : IGmailApiClient, IGmailMailboxIdentityObservationClient, IGmailGoogleSubjectObservationClient
     {
+        public string ObservedEmail { get; init; } = "reader@gmail.com";
+
+        public string ObservedSubject { get; init; } = "google-sub-reader@gmail.com";
+
         public IReadOnlyList<GmailLabel> Labels { get; init; } = [];
 
         public string? LastAccessToken { get; private set; }
 
         public int ListLabelsCalls { get; private set; }
+
+        public Task<GmailMailboxIdentityObservation> ObserveCurrentMailboxIdentityAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GmailMailboxIdentityObservation(
+                GmailMailboxIdentityObservationOutcome.Observed,
+                ObservedEmail,
+                GmailMailboxIdentityObservationIssue.None));
+
+        public Task<GmailGoogleSubjectObservation> ObserveGoogleSubjectAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GmailGoogleSubjectObservation(
+                GmailMailboxIdentityObservationOutcome.Observed,
+                ObservedSubject,
+                GmailMailboxIdentityObservationIssue.None));
 
         public Task<IReadOnlyList<GmailLabel>> ListLabelsAsync(
             GmailAccountSettings settings,
@@ -884,11 +1053,35 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             Task.CompletedTask;
     }
 
-    private sealed class FakeGraphClient : IGraphMailClient
+    private sealed class FakeGraphClient : IGraphMailClient, IGraphMailboxIdentityObservationClient, IGraphTenantUserObservationClient
     {
+        public string ObservedTenantId { get; init; } = "11111111-2222-3333-4444-555555555555";
+
+        public string ObservedUserObjectId { get; init; } = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+        public string ObservedEmail { get; init; } = "reader@outlook.com";
+
         public IReadOnlyList<GraphMailFolder> Folders { get; init; } = [];
 
         public string? LastAccessToken { get; private set; }
+
+        public Task<GraphMailboxIdentityObservation> ObserveCurrentMailboxIdentityAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GraphMailboxIdentityObservation(
+                GraphMailboxIdentityObservationOutcome.Observed,
+                ObservedUserObjectId,
+                ObservedEmail,
+                ObservedEmail,
+                GraphMailboxIdentityObservationIssue.None));
+
+        public Task<GraphTenantUserObservation> ObserveTenantUserAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GraphTenantUserObservation(
+                ObservedTenantId,
+                ObservedUserObjectId,
+                GraphTenantUserObservationIssue.None));
 
         public Task<IReadOnlyList<GraphMailFolder>> ListFoldersAsync(
             GraphAccountSettings settings,
@@ -926,7 +1119,7 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             string accessToken,
             GraphDraftRequest request,
             CancellationToken cancellationToken) =>
-            Task.FromResult(new GraphSendResult(true, "sent-graph", DateTimeOffset.UtcNow));
+            Task.FromResult(new GraphSendResult(Accepted: true, ObservedAt: DateTimeOffset.UtcNow));
 
         public Task<string> CreateDraftAsync(
             GraphAccountSettings settings,
@@ -1017,13 +1210,16 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
-        public Task MoveMessageAsync(
+        public Task<RemoteMessageMoveResult> MoveMessageAsync(
             ImapSmtpAccountSettings settings,
             string secret,
             RemoteMessageLocation message,
             string destinationFolderProviderPath,
             CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+            Task.FromResult(new RemoteMessageMoveResult(
+                new RemoteMessageLocation(destinationFolderProviderPath, message.ProviderMessageId, 1),
+                message.UidValidity ?? 1,
+                1));
 
         public Task DeleteMessageAsync(
             ImapSmtpAccountSettings settings,
@@ -1061,5 +1257,41 @@ public sealed class AccountSetupServiceNativeProvisioningTests
             int limit,
             CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RemoteMessage>>([]);
+    }
+
+    private sealed class FakeOAuthAccessTokenProvider(ISecretStore secretStore) : IOAuthAccessTokenProvider
+    {
+        public async Task<string> GetAccessTokenAsync(
+            string providerId,
+            string credentialSecretName,
+            CancellationToken cancellationToken)
+        {
+            var token = await secretStore.ReadAsync(credentialSecretName, cancellationToken);
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                throw new InvalidOperationException("Missing OAuth access token.");
+            }
+
+            return token;
+        }
+    }
+
+    private sealed class FakeOAuthMailboxPrincipalAdmission : IOAuthMailboxPrincipalAdmission
+    {
+        public Task<OAuthMailboxPrincipalAdmission> ObserveAsync(
+            string providerId,
+            string requestedMailboxAddress,
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new OAuthMailboxPrincipalAdmission(
+                OAuthMailboxPrincipalAdmissionOutcome.Observed,
+                providerId,
+                requestedMailboxAddress,
+                requestedMailboxAddress,
+                providerId == GmailProvider.Descriptor.Id
+                    ? $"google-sub-{requestedMailboxAddress}"
+                    : "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                requestedMailboxAddress,
+                OAuthMailboxPrincipalAdmissionIssue.None));
     }
 }

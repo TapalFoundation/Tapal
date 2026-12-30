@@ -1,0 +1,33 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style Selector="StackPanel.ProviderNavigationLayout">
+    <Setter Property="Spacing" Value="12" />
+    <Setter Property="Margin" Value="16,42,14,18" />
+  </Style>
+
+  <Style Selector="UniformGrid.ProviderReadinessGrid">
+    <Setter Property="Columns" Value="4" />
+  </Style>
+
+  <Style Selector="Grid.ProvidersWorkspace.CompactViewport Border.ProviderNavigationCard">
+    <Setter Property="Margin" Value="8,8,8,4" />
+  </Style>
+
+  <Style Selector="Grid.ProvidersWorkspace.CompactViewport StackPanel.ProviderNavigationLayout">
+    <Setter Property="Spacing" Value="8" />
+    <Setter Property="Margin" Value="12,10,12,8" />
+  </Style>
+
+  <Style Selector="Grid.ProvidersWorkspace.CompactViewport UniformGrid.ProviderSidebarSummary">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <Style Selector="Grid.ProvidersWorkspace.CompactViewport UniformGrid.ProviderReadinessGrid">
+    <Setter Property="Columns" Value="2" />
+  </Style>
+
+  <Style Selector="Grid.ProvidersWorkspace.CompactViewport Border.ProviderWorkspaceCard">
+    <Setter Property="Margin" Value="8,4,8,8" />
+  </Style>
+
+</Styles>

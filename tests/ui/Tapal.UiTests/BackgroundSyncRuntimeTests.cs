@@ -1,6 +1,8 @@
 using Tapal.App.Services;
 using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
+using Tapal.Data.Store;
+using Tapal.Data.Store.Sqlite;
 using Tapal.Platform;
 using Tapal.Providers.ImapSmtp.Configuration;
 using System.Runtime.InteropServices;
@@ -25,7 +27,7 @@ public sealed class BackgroundSyncRuntimeTests
     [Fact]
     public async Task Connectivity_restore_retries_an_offline_account_without_waiting_for_backoff()
     {
-        using var fixture = RuntimeFixture.Create();
+        using var fixture = await RuntimeFixture.CreateAsync();
         fixture.Platform.SetNetworkAvailableForTesting(false);
         await fixture.SaveAccountAsync(new SyncHealth(
             SyncHealthState.Offline,
@@ -51,7 +53,7 @@ public sealed class BackgroundSyncRuntimeTests
     [Fact]
     public async Task System_sleep_cancels_provider_work_and_wake_starts_a_fresh_cycle()
     {
-        using var fixture = RuntimeFixture.Create();
+        using var fixture = await RuntimeFixture.CreateAsync();
         await fixture.SaveAccountAsync(new SyncHealth(
             SyncHealthState.Ready,
             LastSuccessfulSync: null,
@@ -83,7 +85,7 @@ public sealed class BackgroundSyncRuntimeTests
     [Fact]
     public async Task Network_loss_cancels_provider_work_and_restore_starts_a_fresh_cycle()
     {
-        using var fixture = RuntimeFixture.Create();
+        using var fixture = await RuntimeFixture.CreateAsync();
         await fixture.SaveAccountAsync(new SyncHealth(
             SyncHealthState.Ready,
             LastSuccessfulSync: null,
@@ -115,7 +117,7 @@ public sealed class BackgroundSyncRuntimeTests
     [Fact]
     public async Task System_resume_does_not_bypass_a_provider_rate_limit_window()
     {
-        using var fixture = RuntimeFixture.Create();
+        using var fixture = await RuntimeFixture.CreateAsync();
         await fixture.SaveAccountAsync(new SyncHealth(
             SyncHealthState.RateLimited,
             LastSuccessfulSync: null,
@@ -137,7 +139,7 @@ public sealed class BackgroundSyncRuntimeTests
     [Fact]
     public async Task Missing_account_configuration_key_keeps_worker_idle_until_secure_storage_recovers()
     {
-        using var fixture = RuntimeFixture.Create();
+        using var fixture = await RuntimeFixture.CreateAsync();
         await fixture.SaveAccountAsync(new SyncHealth(
             SyncHealthState.Ready,
             LastSuccessfulSync: null,
@@ -167,10 +169,12 @@ public sealed class BackgroundSyncRuntimeTests
         private RuntimeFixture(
             string root,
             LocalDevelopmentPlatformServices platform,
+            SqliteLocalMailStore store,
             AccountConfigurationStore configuration)
         {
             Root = root;
             Platform = platform;
+            Store = store;
             Configuration = configuration;
         }
 
@@ -178,19 +182,32 @@ public sealed class BackgroundSyncRuntimeTests
 
         public LocalDevelopmentPlatformServices Platform { get; }
 
+        public SqliteLocalMailStore Store { get; }
+
         public AccountConfigurationStore Configuration { get; }
 
-        public static RuntimeFixture Create()
+        public static async Task<RuntimeFixture> CreateAsync()
         {
             var root = Directory.CreateTempSubdirectory("tapal-background-runtime-tests-").FullName;
             var platform = new LocalDevelopmentPlatformServices(root);
-            return new RuntimeFixture(root, platform, new AccountConfigurationStore(platform));
+            var store = new SqliteLocalMailStore(
+                new TapalStoreOptions(
+                    Path.Combine(platform.Paths.DataDirectory, "tapal.db"),
+                    Path.Combine(platform.Paths.DataDirectory, "blobs"),
+                    EncryptAtRest: false,
+                    EnableFullTextSearch: true),
+                platform.SecretStore);
+            await store.InitializeAsync(CancellationToken.None);
+            return new RuntimeFixture(root, platform, store, new AccountConfigurationStore(platform, store));
         }
 
-        public Task SaveAccountAsync(SyncHealth health) =>
-            Configuration.SaveAsync(
+        public async Task SaveAccountAsync(SyncHealth health)
+        {
+            const string accountId = "acct-runtime";
+            await using var owner = await Configuration.AcquireAccountSyncLeaseAsync(accountId, CancellationToken.None);
+            await Configuration.SaveAsync(
                 new StoredImapSmtpAccount(
-                    AccountId: "acct-runtime",
+                    AccountId: accountId,
                     DisplayName: "Runtime Mail",
                     EmailAddress: "runtime@example.com",
                     ProviderProfileId: "generic-imap",
@@ -207,16 +224,22 @@ public sealed class BackgroundSyncRuntimeTests
                     DownloadBodies: false,
                     SyncPolicy: ProductionDefaults.DefaultSyncPolicy,
                     Health: health),
-                CancellationToken.None);
+                CancellationToken.None,
+                owner);
+        }
 
-        public BackgroundSyncRuntime CreateRuntime(IBackgroundSyncCoordinator coordinator) =>
-            new(
+        public BackgroundSyncRuntime CreateRuntime(IBackgroundSyncCoordinator coordinator)
+        {
+            var runtime = new BackgroundSyncRuntime(
                 Configuration,
                 coordinator,
                 Platform,
                 new BackgroundSyncRuntimeOptions(
                     MinimumPollInterval: TimeSpan.FromMilliseconds(20),
                     MaximumIdleInterval: TimeSpan.FromMilliseconds(50)));
+            runtime.BindCycleConsumer(this, _ => Task.CompletedTask);
+            return runtime;
+        }
 
         public void Dispose()
         {

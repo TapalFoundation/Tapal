@@ -79,8 +79,8 @@ launch_tapal_for_profile() {
   done
 
   if [[ ! -f "$startup_log" ]]; then
-    echo "Startup log was not created at $startup_log for profile $profile" >&2
-    exit 1
+    echo "Startup log was not created at $startup_log for profile $profile. Built-in pre-bootstrap startup.log writes remain disabled until TAPAL_STARTUP_TRACE=1 is paired with an admitted private DiagnosticSink writer." >&2
+    exit 2
   fi
 
   pid="$(sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' "$startup_log" | head -1)"

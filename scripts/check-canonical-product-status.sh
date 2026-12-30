@@ -21,7 +21,7 @@ grep -q 'active development; not production-ready' "$public_summary" ||
   fail "public maturity statement is missing"
 grep -q 'same high-level organization as the' "$repository_structure" ||
   fail "repository architecture comparison is missing"
-grep -q 'Domain has no project references' "$repository_structure" ||
+grep -q 'Domain references only the selected' "$repository_structure" ||
   fail "Domain dependency rule is missing"
 grep -q 'Application references only Domain' "$repository_structure" ||
   fail "Application dependency rule is missing"

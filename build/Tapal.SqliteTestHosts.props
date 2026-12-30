@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <_TapalSqliteTestHostProjects>Tapal.UnitTests;Tapal.UiTests;Tapal.UiInteractionTests;Tapal.IntegrationTests;Tapal.ReplayCrashHost</_TapalSqliteTestHostProjects>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Tapal.Data' Or '$(MSBuildProjectName)' == 'Tapal.Platform'">
+    <!-- These exact nonshipping assemblies reuse the real production module issuer. -->
+    <InternalsVisibleTo Include="$(_TapalSqliteTestHostProjects)" />
+  </ItemGroup>
+  <ItemGroup Condition="$([System.String]::Copy(';$(_TapalSqliteTestHostProjects);').Contains(';$(MSBuildProjectName);'))">
+    <Compile Include="$(MSBuildThisFileDirectory)../src/Tapal.Platform.Desktop/DesktopSqliteProvider.cs" Link="Infrastructure/DesktopSqliteProvider.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Tapal.IntegrationTests'">
+    <Compile Include="$(MSBuildThisFileDirectory)../tests/helpers/Infrastructure/TestHostArtifacts.cs" Link="Infrastructure/TestHostArtifacts.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildThisFileDirectory)Tapal.TestHostArtifacts.targets" Condition="'$(MSBuildProjectName)' == 'Tapal.IntegrationTests'" />
+</Project>

@@ -9,6 +9,7 @@
     <Project Path="src/Tapal.Import.Thunderbird/Tapal.Import.Thunderbird.csproj" />
     <Project Path="src/Tapal.Infrastructure/Tapal.Infrastructure.csproj" />
     <Project Path="src/Tapal.Mcp/Tapal.Mcp.csproj" />
+    <Project Path="src/Tapal.Mime/Tapal.Mime.csproj" />
     <Project Path="src/Tapal.Platform/Tapal.Platform.csproj" />
     <Project Path="src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj" />
     <Project Path="src/Tapal.Providers.Dav/Tapal.Providers.Dav.csproj" />
@@ -34,6 +35,7 @@
   </Folder>
   <Folder Name="/tests/ui/">
     <Project Path="tests/ui/Tapal.UiTests/Tapal.UiTests.csproj" />
+    <Project Path="tests/ui/Tapal.UiInteractionTests/Tapal.UiInteractionTests.csproj" />
   </Folder>
   <Folder Name="/tests/unit/">
     <Project Path="tests/unit/Tapal.UnitTests/Tapal.UnitTests.csproj" />

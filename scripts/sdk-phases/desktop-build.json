@@ -1,0 +1,17 @@
+{
+  "schema": "innvt.prepared-sdk-phase.v1",
+  "project": "Tapal.Desktop.slnx",
+  "properties": {},
+  "steps": [
+    {
+      "kind": "restore",
+      "disableParallel": true,
+      "timeout": 1200
+    },
+    {
+      "kind": "build",
+      "maxCpuCount": 1,
+      "timeout": 2400
+    }
+  ]
+}

@@ -16,6 +16,13 @@ jobs:
     name: CodeQL C# analysis
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      InnvtFrameworkMode: OpenSource
+      TAPAL_CHECK_CONFIGURATION: Release
+      TAPAL_DESKTOP_RID: linux-x64
+      TAPAL_DESKTOP_NATIVE_ROOT: ${{ vars.TAPAL_LINUX_NATIVE_ROOT }}
     permissions:
       contents: read
       security-events: write
@@ -31,10 +38,10 @@ jobs:
         with:
           languages: csharp
           build-mode: manual
-      - name: Restore desktop and shared projects
-        run: dotnet restore Tapal.Desktop.slnx --disable-parallel -p:Configuration=Release
-      - name: Build desktop and shared projects
-        run: dotnet build Tapal.Desktop.slnx --configuration Release --no-restore -m:1 /nodeReuse:false
+      - name: Restore and build desktop and shared projects in one prepared phase
+        # Keep the real CodeQL manual build between init and analyze. Native and
+        # included Framework provisioning remain mandatory source prerequisites.
+        run: bash scripts/tapal-sdk-phase.sh desktop-build
       - name: Analyze
         uses: github/codeql-action/analyze@eec0bff2f6c15bf3f1e8a0152f94d17664a06a06 # v4
 
@@ -62,4 +69,4 @@ jobs:
           install --mode 0755 "${RUNNER_TEMP}/gitleaks" "${RUNNER_TEMP}/bin/gitleaks"
           echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
       - name: Scan complete history with Gitleaks
-        run: gitleaks git --redact --verbose .
+        run: gitleaks git --redact --verbose --config .gitleaks.toml .

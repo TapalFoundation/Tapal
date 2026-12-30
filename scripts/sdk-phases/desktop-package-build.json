@@ -1,0 +1,37 @@
+{
+  "schema": "innvt.prepared-sdk-phase.v1",
+  "project": "src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj",
+  "properties": {
+    "TargetFramework": "net10.0",
+    "SelfContained": "true"
+  },
+  "steps": [
+    {
+      "kind": "restore",
+      "disableParallel": true,
+      "timeout": 1200
+    },
+    {
+      "kind": "msbuild",
+      "targets": [
+        "TapalCaptureApplicationNotices"
+      ],
+      "maxCpuCount": 1,
+      "timeout": 900
+    },
+    {
+      "kind": "restore",
+      "disableParallel": true,
+      "timeout": 1200
+    },
+    {
+      "kind": "build",
+      "maxCpuCount": 1,
+      "timeout": 2400
+    }
+  ],
+  "applicationNotices": {
+    "step": 1,
+    "project": "src/Tapal.UI/Tapal.UI.csproj"
+  }
+}

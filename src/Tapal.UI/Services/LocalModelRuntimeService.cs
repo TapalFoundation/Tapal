@@ -1,5 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Tapal.Platform;
 
 namespace Tapal.App.Services;
@@ -18,43 +16,44 @@ public sealed record LocalModelDescriptor(
     string Format,
     string Health,
     string MemoryEstimate,
-    bool IsImported);
+    bool IsImported,
+    string RegistrationPath,
+    string? Sha256,
+    DateTimeOffset? VerifiedAtUtc,
+    bool CanVerify,
+    bool CanForget);
 
 public sealed record LocalModelImportResult(
     bool Succeeded,
     string Message,
     LocalModelDescriptor? Model);
 
+public sealed record LocalModelOperationResult(
+    bool Succeeded,
+    string Message);
+
 internal sealed record LocalModelRegistryDocument(
     int SchemaVersion,
-    IReadOnlyList<string> ImportedPaths);
+    IReadOnlyList<string>? ImportedPaths = null,
+    IReadOnlyList<LocalModelRegistryEntry>? Models = null);
+
+internal sealed record LocalModelRegistryEntry(
+    string RegistrationPath,
+    string ModelPath,
+    string Sha256,
+    long SizeBytes,
+    long LastWriteTimeUtcTicks,
+    DateTimeOffset VerifiedAtUtc,
+    bool IsImported);
 
 public sealed class LocalModelRuntimeService
 {
-    public const int CurrentSchemaVersion = 1;
-
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
-
-    private static readonly HashSet<string> SupportedExtensions =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ".gguf",
-            ".onnx",
-            ".safetensors",
-            ".bin",
-            ".pt",
-            ".pth",
-            ".model"
-        };
-
+    public const int LegacySchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
+    public const int MaxRegistryEntries = 1_024;
     private readonly string modelDirectory;
     private readonly string registryPath;
     private readonly EncryptedPrivateJsonFileStore registryStore;
-    private readonly SemaphoreSlim mutationGate = new(1, 1);
 
     public LocalModelRuntimeService(IPlatformServices platformServices)
     {
@@ -64,191 +63,80 @@ public sealed class LocalModelRuntimeService
             platformServices,
             registryPath,
             "tapal.local-model-registry.key.v1",
-            "tapal.local-model-registry.v1");
+            "tapal.local-model-registry.v1",
+            actualProfileOwner: this);
     }
 
     public string ModelDirectory => modelDirectory;
 
     public string RegistryPath => registryPath;
 
-    public async Task<LocalModelRuntimeSummary> DiscoverAsync(CancellationToken cancellationToken)
-    {
-        var importedPaths = await ReadImportedPathsAsync(cancellationToken);
-        var candidates = EnumerateModelFiles(modelDirectory)
-            .Select(path => ToDescriptor(path, isImported: false))
-            .Concat(importedPaths.SelectMany(path => EnumerateImportedPath(path).Select(modelPath => ToDescriptor(modelPath, isImported: true))))
-            .GroupBy(model => model.Path, StringComparer.Ordinal)
-            .Select(group => group.OrderByDescending(model => model.IsImported).First())
-            .OrderBy(model => model.Health == "Ready" ? 0 : 1)
-            .ThenBy(model => model.Name, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        var readyCount = candidates.Count(model => model.Health == "Ready");
-        var status = readyCount == 0
-            ? "No local model runtime installed. Tapal is using deterministic local rules."
-            : $"{readyCount} local model reference(s) cataloged on this device. Current Assistant workflows still use deterministic local rules until a local runtime is enabled.";
+    public Task<LocalModelRuntimeSummary> DiscoverAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => DiscoverAsyncProfileDocumentCore1(cancellationToken), cancellationToken);
 
-        return new LocalModelRuntimeSummary(
-            HasInstalledModels: readyCount > 0,
-            RuntimeStatus: status,
-            FallbackStatus: "Active engine: deterministic local rules. Model references are never uploaded and do not change mail until a local runtime is explicitly enabled.",
-            DownloadGuidance: $"Use this only if you already keep model weights on this Mac. Place GGUF, ONNX, safetensors, PyTorch, or compatible model files in {modelDirectory}, or add an existing local path reference.",
-            Models: candidates);
+    private Task<LocalModelRuntimeSummary> DiscoverAsyncProfileDocumentCore1(CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<LocalModelRuntimeSummary>(cancellationToken);
+
+        // This reports App capability only; it does not observe saved references or files.
+        return Task.FromResult(new LocalModelRuntimeSummary(
+            HasInstalledModels: false,
+            RuntimeStatus: "OS-provided and private Server model assistance is not integrated in this App. OS/device readiness and Server session readiness are unknown.",
+            FallbackStatus: "Mail and deterministic local tools remain available. These tools do not run a neural model; saved privacy and approval settings still apply.",
+            DownloadGuidance: "Tapal does not import, download, verify or run model files. Existing private model references remain unresolved historical metadata; future model routes require reviewed adapters and consent.",
+            Models: Array.Empty<LocalModelDescriptor>()));
     }
 
-    public async Task<LocalModelImportResult> ImportAsync(
+    public Task<LocalModelImportResult> ImportAsync(
+        string path,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ImportAsyncProfileDocumentCore2(path, cancellationToken), cancellationToken);
+
+    private Task<LocalModelImportResult> ImportAsyncProfileDocumentCore2(
         string path,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return new LocalModelImportResult(false, "Enter a local model file or directory path to add a reference.", null);
-        }
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<LocalModelImportResult>(cancellationToken);
 
-        string fullPath;
-        try
-        {
-            fullPath = Path.GetFullPath(path.Trim());
-        }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return new LocalModelImportResult(false, "Model reference not added: path is not a valid local file or directory.", null);
-        }
-
-        var descriptor = Directory.Exists(fullPath)
-            ? EnumerateModelFiles(fullPath).Select(modelPath => ToDescriptor(modelPath, isImported: true)).FirstOrDefault()
-            : ToDescriptor(fullPath, isImported: true);
-        if (descriptor is null)
-        {
-            return new LocalModelImportResult(false, "Model reference not added: directory contains no supported model files.", null);
-        }
-
-        if (descriptor.Health != "Ready")
-        {
-            return new LocalModelImportResult(false, $"Model reference not added: {descriptor.Health}.", descriptor);
-        }
-
-        await mutationGate.WaitAsync(cancellationToken);
-        try
-        {
-            var importedPaths = (await ReadImportedPathsAsync(cancellationToken)).ToList();
-            if (!importedPaths.Contains(fullPath, StringComparer.Ordinal))
-            {
-                importedPaths.Add(fullPath);
-                await WriteImportedPathsAsync(importedPaths, cancellationToken);
-            }
-        }
-        finally
-        {
-            mutationGate.Release();
-        }
-
-        return new LocalModelImportResult(
-            true,
-            $"Added local model reference: {descriptor.Name}. Current Assistant workflows still use deterministic local rules.",
-            descriptor);
+        return Task.FromResult(new LocalModelImportResult(false,
+            "Model-file import is retired. Existing references and user files were left unchanged; OS/private Server model adapters are not integrated.", null));
     }
 
-    private async Task<IReadOnlyList<string>> ReadImportedPathsAsync(CancellationToken cancellationToken)
-    {
-        var document = await registryStore.LoadAsync<LocalModelRegistryDocument>(
-            AppJsonSerializer.TypeInfo<LocalModelRegistryDocument>(JsonOptions),
-            IsValidRegistry,
-            cancellationToken);
-        return document?.ImportedPaths
-            .Distinct(StringComparer.Ordinal)
-            .ToArray() ?? [];
-    }
+    public Task<LocalModelOperationResult> VerifyAsync(
+        string registrationPath,
+        string modelPath,
+        bool isImported,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => VerifyAsyncProfileDocumentCore3(registrationPath, modelPath, isImported, cancellationToken), cancellationToken);
 
-    private async Task WriteImportedPathsAsync(
-        IReadOnlyList<string> importedPaths,
+    private Task<LocalModelOperationResult> VerifyAsyncProfileDocumentCore3(
+        string registrationPath,
+        string modelPath,
+        bool isImported,
         CancellationToken cancellationToken)
     {
-        var document = new LocalModelRegistryDocument(
-            CurrentSchemaVersion,
-            importedPaths.Distinct(StringComparer.Ordinal).OrderBy(path => path, StringComparer.Ordinal).ToArray());
-        await registryStore.SaveAsync(
-            document,
-            AppJsonSerializer.TypeInfo<LocalModelRegistryDocument>(JsonOptions),
-            cancellationToken);
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<LocalModelOperationResult>(cancellationToken);
+
+        return Task.FromResult(new LocalModelOperationResult(false,
+            "Model-file verification is retired. No path or fingerprint was inspected; existing references and user files were left unchanged."));
     }
 
-    private static bool IsValidRegistry(LocalModelRegistryDocument document) =>
-        document.SchemaVersion == CurrentSchemaVersion &&
-        document.ImportedPaths is not null &&
-        document.ImportedPaths.Count <= 1_024 &&
-        document.ImportedPaths.All(path => !string.IsNullOrWhiteSpace(path));
+    public Task<LocalModelOperationResult> ForgetAsync(
+        string registrationPath,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ForgetAsyncProfileDocumentCore4(registrationPath, cancellationToken), cancellationToken);
 
-    private static IEnumerable<string> EnumerateModelFiles(string directory)
+    private Task<LocalModelOperationResult> ForgetAsyncProfileDocumentCore4(
+        string registrationPath,
+        CancellationToken cancellationToken)
     {
-        if (!Directory.Exists(directory))
-        {
-            return [];
-        }
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<LocalModelOperationResult>(cancellationToken);
 
-        try
-        {
-            return Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-                .Where(path => SupportedExtensions.Contains(Path.GetExtension(path)))
-                .ToArray();
-        }
-        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or DirectoryNotFoundException)
-        {
-            return [];
-        }
-    }
-
-    private static IEnumerable<string> EnumerateImportedPath(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            return EnumerateModelFiles(path);
-        }
-
-        return [path];
-    }
-
-    private static LocalModelDescriptor ToDescriptor(string path, bool isImported)
-    {
-        if (!File.Exists(path))
-        {
-            return new LocalModelDescriptor(
-                Name: Path.GetFileName(path),
-                Path: path,
-                SizeBytes: 0,
-                Format: ExtensionLabel(path),
-                Health: "File not found",
-                MemoryEstimate: "Unavailable",
-                IsImported: isImported);
-        }
-
-        var info = new FileInfo(path);
-        var extension = Path.GetExtension(path);
-        var health = SupportedExtensions.Contains(extension)
-            ? "Ready"
-            : "Unsupported model format";
-        return new LocalModelDescriptor(
-            Name: info.Name,
-            Path: info.FullName,
-            SizeBytes: info.Length,
-            Format: ExtensionLabel(path),
-            Health: health,
-            MemoryEstimate: health == "Ready" ? EstimateMemory(info.Length) : "Unavailable",
-            IsImported: isImported);
-    }
-
-    private static string ExtensionLabel(string path)
-    {
-        var extension = Path.GetExtension(path);
-        return string.IsNullOrWhiteSpace(extension)
-            ? "unknown"
-            : extension.TrimStart('.').ToUpperInvariant();
-    }
-
-    private static string EstimateMemory(long sizeBytes)
-    {
-        var estimatedBytes = Math.Max(sizeBytes * 2, 512L * 1024L * 1024L);
-        return estimatedBytes >= 1024L * 1024L * 1024L
-            ? $"{estimatedBytes / (1024d * 1024d * 1024d):0.0} GB estimated RAM"
-            : $"{estimatedBytes / (1024d * 1024d):0} MB estimated RAM";
+        return Task.FromResult(new LocalModelOperationResult(false,
+            "Model-reference removal is retired. Existing private metadata and user files were left unchanged."));
     }
 }

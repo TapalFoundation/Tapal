@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace Tapal.Platform;
 
@@ -23,7 +24,7 @@ internal sealed class MacOSWorkspaceLifecycleObserver : IDisposable
     private readonly IntPtr notificationCenter;
     private readonly IntPtr observer;
     private DateTimeOffset? suspendingAt;
-    private bool disposed;
+    private int disposed;
 
     private MacOSWorkspaceLifecycleObserver(IntPtr notificationCenter, IntPtr observer)
     {
@@ -43,14 +44,17 @@ internal sealed class MacOSWorkspaceLifecycleObserver : IDisposable
             return null;
         }
 
+        IntPtr notificationCenter = IntPtr.Zero;
+        IntPtr observer = IntPtr.Zero;
+        var registered = false;
         try
         {
             EnsureAppKitLoaded();
             var workspaceClass = ObjcGetClass("NSWorkspace");
             var workspace = SendIntPtr(workspaceClass, SelRegisterName("sharedWorkspace"));
-            var notificationCenter = SendIntPtr(workspace, SelRegisterName("notificationCenter"));
+            notificationCenter = SendIntPtr(workspace, SelRegisterName("notificationCenter"));
             var registeredClass = EnsureObserverClass();
-            var observer = SendIntPtr(
+            observer = SendIntPtr(
                 SendIntPtr(registeredClass, SelRegisterName("alloc")),
                 SelRegisterName("init"));
             if (workspace == IntPtr.Zero ||
@@ -76,6 +80,7 @@ internal sealed class MacOSWorkspaceLifecycleObserver : IDisposable
                 DidWakeSelector,
                 ReadAppKitNotificationName(DidWakeNotificationSymbol),
                 workspace);
+            registered = true;
             return instance;
         }
         catch (DllNotFoundException)
@@ -90,19 +95,44 @@ internal sealed class MacOSWorkspaceLifecycleObserver : IDisposable
         {
             return null;
         }
+        finally
+        {
+            if (!registered && observer != IntPtr.Zero)
+            {
+                // A failed second registration can leave the first one installed.
+                // Remove either registration before releasing the owned observer.
+                Instances.TryRemove(observer, out _);
+                try
+                {
+                    if (notificationCenter != IntPtr.Zero)
+                    {
+                        SendVoidWithObject(notificationCenter, RemoveObserverSelector, observer);
+                    }
+                }
+                finally
+                {
+                    SendVoid(observer, ReleaseSelector);
+                }
+            }
+        }
     }
 
     public void Dispose()
     {
-        if (disposed)
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
         {
             return;
         }
 
-        disposed = true;
         Instances.TryRemove(observer, out _);
-        SendVoidWithObject(notificationCenter, RemoveObserverSelector, observer);
-        SendVoid(observer, ReleaseSelector);
+        try
+        {
+            SendVoidWithObject(notificationCenter, RemoveObserverSelector, observer);
+        }
+        finally
+        {
+            SendVoid(observer, ReleaseSelector);
+        }
     }
 
     private static IntPtr EnsureObserverClass()
@@ -126,24 +156,30 @@ internal sealed class MacOSWorkspaceLifecycleObserver : IDisposable
             }
 
             var nsObject = ObjcGetClass("NSObject");
-            observerClass = ObjcAllocateClassPair(nsObject, ObserverClassName, 0);
-            if (observerClass == IntPtr.Zero ||
+            var allocatedClass = ObjcAllocateClassPair(nsObject, ObserverClassName, 0);
+            if (allocatedClass == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("Could not allocate the macOS workspace lifecycle observer class.");
+            }
+
+            if (
                 !ClassAddMethod(
-                    observerClass,
+                    allocatedClass,
                     WillSleepSelector,
                     Marshal.GetFunctionPointerForDelegate(WillSleepCallback),
                     "v@:@") ||
                 !ClassAddMethod(
-                    observerClass,
+                    allocatedClass,
                     DidWakeSelector,
                     Marshal.GetFunctionPointerForDelegate(DidWakeCallback),
                     "v@:@"))
             {
-                observerClass = IntPtr.Zero;
+                ObjcDisposeClassPair(allocatedClass);
                 throw new InvalidOperationException("Could not register the macOS workspace lifecycle observer.");
             }
 
-            ObjcRegisterClassPair(observerClass);
+            ObjcRegisterClassPair(allocatedClass);
+            observerClass = allocatedClass;
             return observerClass;
         }
     }
@@ -183,28 +219,42 @@ internal sealed class MacOSWorkspaceLifecycleObserver : IDisposable
 
     private static void HandleWillSleep(IntPtr observer, IntPtr selector, IntPtr notification)
     {
-        if (TryGetInstance(observer, out var instance))
+        try
         {
-            instance.suspendingAt = DateTimeOffset.UtcNow;
-            instance.SystemSuspending?.Invoke(instance, EventArgs.Empty);
+            if (TryGetInstance(observer, out var instance))
+            {
+                instance.suspendingAt = DateTimeOffset.UtcNow;
+                instance.SystemSuspending?.Invoke(instance, EventArgs.Empty);
+            }
+        }
+        catch
+        {
+            // Managed subscribers must never unwind through an Objective-C callback.
         }
     }
 
     private static void HandleDidWake(IntPtr observer, IntPtr selector, IntPtr notification)
     {
-        if (!TryGetInstance(observer, out var instance))
+        try
         {
-            return;
-        }
+            if (!TryGetInstance(observer, out var instance))
+            {
+                return;
+            }
 
-        var resumedAt = DateTimeOffset.UtcNow;
-        var estimatedSleep = instance.suspendingAt is { } suspendingAt
-            ? resumedAt - suspendingAt
-            : TimeSpan.Zero;
-        instance.suspendingAt = null;
-        instance.SystemResumed?.Invoke(
-            instance,
-            new SystemResumedEventArgs(estimatedSleep < TimeSpan.Zero ? TimeSpan.Zero : estimatedSleep));
+            var resumedAt = DateTimeOffset.UtcNow;
+            var estimatedSleep = instance.suspendingAt is { } suspendingAt
+                ? resumedAt - suspendingAt
+                : TimeSpan.Zero;
+            instance.suspendingAt = null;
+            instance.SystemResumed?.Invoke(
+                instance,
+                new SystemResumedEventArgs(estimatedSleep < TimeSpan.Zero ? TimeSpan.Zero : estimatedSleep));
+        }
+        catch
+        {
+            // Managed subscribers must never unwind through an Objective-C callback.
+        }
     }
 
     private static bool TryGetInstance(
@@ -213,7 +263,7 @@ internal sealed class MacOSWorkspaceLifecycleObserver : IDisposable
     {
         if (Instances.TryGetValue(observer, out var reference) &&
             reference.TryGetTarget(out var found) &&
-            !found.disposed)
+            Volatile.Read(ref found.disposed) == 0)
         {
             instance = found;
             return true;
@@ -234,6 +284,9 @@ internal sealed class MacOSWorkspaceLifecycleObserver : IDisposable
 
     [DllImport(ObjectiveCRuntimePath, EntryPoint = "objc_registerClassPair")]
     private static extern void ObjcRegisterClassPair(IntPtr cls);
+
+    [DllImport(ObjectiveCRuntimePath, EntryPoint = "objc_disposeClassPair")]
+    private static extern void ObjcDisposeClassPair(IntPtr cls);
 
     [DllImport(ObjectiveCRuntimePath, EntryPoint = "class_addMethod")]
     [return: MarshalAs(UnmanagedType.I1)]

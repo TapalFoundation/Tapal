@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Tapal.Core.Domain;
 
 public enum AccountSetupFlow
@@ -54,6 +56,8 @@ public sealed record ProviderCredentialRef(
     IReadOnlyList<string> Scopes,
     DateTimeOffset? ExpiresAt);
 
+// UsePushWhenAvailable is retained for serialized-profile compatibility. The
+// current background runtime polls; no provider activates push or IMAP IDLE.
 public sealed record SyncPolicy(
     bool IsEnabled,
     int HeaderBatchSize,
@@ -71,7 +75,11 @@ public sealed record SyncHealth(
     string? LastError,
     DateTimeOffset? NextRetryAt = null,
     string? RetryStatus = null,
-    int ConsecutiveFailureCount = 0);
+    int ConsecutiveFailureCount = 0)
+{
+    /// <summary>Attempt progress, not a publication receipt or current-content proof.</summary>
+    public Tapal.Core.Contracts.ProviderSyncSummary? ProviderSyncProgress { get; init; }
+}
 
 public sealed record SyncHealthTimelineEntry(
     DateTimeOffset OccurredAt,
@@ -111,8 +119,26 @@ public sealed record ProviderDiscoveryResult(
 
 public static class ProductionDefaults
 {
-    public const string ProductVersion = "0.3.0";
+    // Keep these public defaults for source and binary compatibility. Runtime
+    // diagnostics and protocol identity use the loaded build metadata below.
+    public const string ProductVersion = "0.5.1";
     public const string ProductInformationalVersion = ProductVersion + "-alpha";
+
+    private static readonly Assembly ProductAssembly = typeof(ProductionDefaults).Assembly;
+
+    public static string CurrentProductVersion { get; } = ReadCurrentProductVersion();
+
+    public static string CurrentProductInformationalVersion { get; } =
+        ProductAssembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            is { Length: > 0 } label ? label : CurrentProductVersion;
+
+    private static string ReadCurrentProductVersion()
+    {
+        var fileVersion = ProductAssembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version;
+        return Version.TryParse(fileVersion, out var version) && version.Build >= 0
+            ? version.ToString(3)
+            : "unavailable";
+    }
 
     public static SyncPolicy DefaultSyncPolicy { get; } =
         new(
@@ -121,7 +147,7 @@ public static class ProductionDefaults
             BodyDownloadLimitPerFolder: 250,
             DownloadBodies: true,
             DownloadAttachments: false,
-            UsePushWhenAvailable: true,
+            UsePushWhenAvailable: false,
             PollInterval: TimeSpan.FromMinutes(5));
 
     public static SyncHealth NotConfiguredHealth { get; } =

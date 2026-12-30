@@ -1,0 +1,85 @@
+<Project>
+  <PropertyGroup>
+    <TapalSourceBuildScript>$(MSBuildThisFileDirectory)../scripts/native/build-source-shim.sh</TapalSourceBuildScript>
+    <TapalSourceWindowsBuildScript>$(MSBuildThisFileDirectory)../scripts/native/build-source-shim-windows.py</TapalSourceWindowsBuildScript>
+  </PropertyGroup>
+
+  <!-- Host-local generation covers apps and test runners even when Platform is
+       only a transitive reference. Never attach host dylibs to mobile libraries. -->
+  <Target Name="TapalBuildDesktopSourceShim"
+          BeforeTargets="_GetCopyToOutputDirectoryItemsFromThisProject;GetCopyToPublishDirectoryItems"
+          DependsOnTargets="ValidateInnvtSqlCipherNativeInputs"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(TargetPlatformIdentifier)' == '' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe' or '$(IsTestProject)' == 'true')">
+    <PropertyGroup>
+      <_TapalSourceRid>$(RuntimeIdentifier)</_TapalSourceRid>
+      <_TapalSourceRid Condition="'$(_TapalSourceRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_TapalSourceRid>
+      <_TapalSourceDesktopEnabled Condition="$([System.String]::Copy('$(_TapalSourceRid)').StartsWith('osx-')) or $([System.String]::Copy('$(_TapalSourceRid)').StartsWith('linux-'))">true</_TapalSourceDesktopEnabled>
+      <_TapalSourceWindowsEnabled Condition="'$(_TapalSourceRid)' == 'win-x64' or '$(_TapalSourceRid)' == 'win-arm64'">true</_TapalSourceWindowsEnabled>
+      <_TapalSourceDesktopEnabled Condition="'$(_TapalSourceWindowsEnabled)' == 'true'">true</_TapalSourceDesktopEnabled>
+      <_TapalSourceName Condition="'$(_TapalSourceWindowsEnabled)' == 'true'">tapal_source.dll</_TapalSourceName>
+      <_TapalSourceName Condition="$([System.String]::Copy('$(_TapalSourceRid)').StartsWith('osx-'))">libtapal_source.dylib</_TapalSourceName>
+      <_TapalSourceName Condition="$([System.String]::Copy('$(_TapalSourceRid)').StartsWith('linux-'))">libtapal_source.so</_TapalSourceName>
+      <_TapalSourceDirectory>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)tapal-source/$(_TapalSourceRid)', '$(MSBuildProjectDirectory)'))</_TapalSourceDirectory>
+      <_TapalSourceFile>$(_TapalSourceDirectory)/$(_TapalSourceName)</_TapalSourceFile>
+    </PropertyGroup>
+    <Error Condition="'$(_TapalSourceRid)' == ''" Text="Tapal source shim: set RuntimeIdentifier; the SDK supplied no host RID." />
+    <Error Code="TSRC001" Condition="'$(_TapalSourceDesktopEnabled)' != 'true'" Text="Tapal historical native/source helper requires an admitted macOS/Linux or Windows x64/ARM64 producer; no managed historical fallback exists." />
+    <Error Condition="'$(_TapalSourceDesktopEnabled)' == 'true' and '$(_TapalSourceWindowsEnabled)' != 'true' and !Exists('/bin/bash')" Text="Tapal Unix source shim requires a Unix build host and /bin/bash. Cross-OS compilation is not implicit." />
+    <Exec Condition="'$(_TapalSourceDesktopEnabled)' == 'true' and '$(_TapalSourceWindowsEnabled)' != 'true'"
+          Command="/bin/bash &quot;$TAPAL_SOURCE_SCRIPT&quot; desktop &quot;$TAPAL_SOURCE_TARGET&quot; &quot;$TAPAL_SOURCE_OUTPUT&quot;"
+          EnvironmentVariables="TAPAL_SOURCE_SCRIPT=$(TapalSourceBuildScript);TAPAL_SOURCE_TARGET=$(_TapalSourceRid);TAPAL_SOURCE_OUTPUT=$(_TapalSourceFile);TAPAL_SOURCE_CC=$(TapalSourceCompiler);TAPAL_SOURCE_SYSROOT=$(TapalSourceSysroot);TAPAL_SOURCE_MIN_VERSION=$(TapalSourceMacMinimumVersion);TAPAL_SOURCE_FRAMEWORK_ROOT=$(InnvtFrameworkRoot);TAPAL_SOURCE_SQLCIPHER_ROOT=$(InnvtSqlCipherNativeRoot)" />
+    <Error Code="TSRC001" Condition="'$(_TapalSourceWindowsEnabled)' == 'true' and !$([MSBuild]::IsOSPlatform('Windows'))" Text="Tapal Windows native helper requires the admitted Windows build host; cross-OS substitution is forbidden." />
+    <Error Code="TSRC001" Condition="'$(_TapalSourceWindowsEnabled)' == 'true' and ('$(TapalSourcePythonExecutable)' == '' or !Exists('$(TapalSourcePythonExecutable)') or '$(TapalSourceWindowsToolchainProfile)' == '' or !Exists('$(TapalSourceWindowsToolchainProfile)') or '$(TapalSourceWindowsToolchainSha256)' == '' or !Exists('$(TapalSourceWindowsBuildScript)'))" Text="Tapal Windows helper requires an explicit Python executable, exact admitted MSVC/SDK profile and SHA256, and its authentic Windows producer source." />
+    <Exec Condition="'$(_TapalSourceWindowsEnabled)' == 'true'"
+          Command="&quot;%TAPAL_SOURCE_PYTHON%&quot; &quot;%TAPAL_SOURCE_WINDOWS_SCRIPT%&quot;"
+          EnvironmentVariables="TAPAL_SOURCE_PYTHON=$(TapalSourcePythonExecutable);TAPAL_SOURCE_WINDOWS_SCRIPT=$(TapalSourceWindowsBuildScript);TAPAL_SOURCE_TARGET=$(_TapalSourceRid);TAPAL_SOURCE_OUTPUT=$(_TapalSourceFile);TAPAL_SOURCE_FRAMEWORK_ROOT=$(InnvtFrameworkRoot);TAPAL_SOURCE_SQLCIPHER_ROOT=$(InnvtSqlCipherNativeRoot);TAPAL_SOURCE_WINDOWS_TOOLCHAIN=$(TapalSourceWindowsToolchainProfile);TAPAL_SOURCE_WINDOWS_TOOLCHAIN_SHA256=$(TapalSourceWindowsToolchainSha256)" />
+    <ItemGroup Condition="'$(_TapalSourceDesktopEnabled)' == 'true'">
+      <ContentWithTargetPath Include="$(_TapalSourceFile)" TargetPath="$(_TapalSourceName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <FileWrites Include="$(_TapalSourceFile);$(_TapalSourceFile).build-config" />
+      <FileWrites Include="$(_TapalSourceDirectory)/production-windows-*/**/*" Condition="'$(_TapalSourceWindowsEnabled)' == 'true'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="TapalBuildAndroidSourceShim"
+          BeforeTargets="_ResolveLibraryProjectImports;_GeneratePackageManagerJava;_BuildApkEmbed"
+          DependsOnTargets="_ResolveMonoAndroidSdks;_DefineBuildTargetAbis;ValidateInnvtSqlCipherNativeInputs"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(TargetPlatformIdentifier)' == 'android' and '$(AndroidApplication)' == 'true'">
+    <PropertyGroup>
+      <_TapalSourceNdk Condition="'$(TapalSourceAndroidNdkDirectory)' != ''">$(TapalSourceAndroidNdkDirectory)</_TapalSourceNdk>
+      <_TapalSourceNdk Condition="'$(_TapalSourceNdk)' == ''">$(_AndroidNdkDirectory)</_TapalSourceNdk>
+      <_TapalSourceAndroidDirectory>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)tapal-source/android', '$(MSBuildProjectDirectory)'))</_TapalSourceAndroidDirectory>
+    </PropertyGroup>
+    <Error Condition="!Exists('/bin/bash')" Text="Tapal Android source shim currently requires a macOS/Linux build host with /bin/bash." />
+    <Error Condition="'@(_BuildTargetAbis)' == ''" Text="Tapal source shim: Android SDK did not resolve target ABIs; specify RuntimeIdentifier(s)." />
+    <Error Condition="'$(_TapalSourceNdk)' == '' or !Exists('$(_TapalSourceNdk)/source.properties')" Text="Tapal source shim requires an installed Android NDK. Set AndroidNdkDirectory or TapalSourceAndroidNdkDirectory. No NDK will be downloaded." />
+    <ItemGroup>
+      <_TapalSourceAndroidAbi Include="@(_BuildTargetAbis)">
+        <LibraryPath>$(_TapalSourceAndroidDirectory)/%(Identity)/libtapal_source.so</LibraryPath>
+      </_TapalSourceAndroidAbi>
+    </ItemGroup>
+    <Exec Command="/bin/bash &quot;$TAPAL_SOURCE_SCRIPT&quot; android &quot;$TAPAL_SOURCE_TARGET&quot; &quot;$TAPAL_SOURCE_OUTPUT&quot;"
+          EnvironmentVariables="TAPAL_SOURCE_SCRIPT=$(TapalSourceBuildScript);TAPAL_SOURCE_TARGET=%(_TapalSourceAndroidAbi.Identity);TAPAL_SOURCE_OUTPUT=%(_TapalSourceAndroidAbi.LibraryPath);TAPAL_SOURCE_NDK=$(_TapalSourceNdk);TAPAL_SOURCE_ANDROID_MIN_API=$(InnvtSqlCipherAndroidMinimumApi);TAPAL_SOURCE_FRAMEWORK_ROOT=$(InnvtFrameworkRoot);TAPAL_SOURCE_SQLCIPHER_ROOT=$(InnvtSqlCipherNativeRoot)" />
+    <ItemGroup>
+      <AndroidNativeLibrary Include="%(_TapalSourceAndroidAbi.LibraryPath)">
+        <Abi>%(_TapalSourceAndroidAbi.Identity)</Abi>
+      </AndroidNativeLibrary>
+      <FileWrites Include="@(_TapalSourceAndroidAbi->'%(LibraryPath)');@(_TapalSourceAndroidAbi->'%(LibraryPath).build-config')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="TapalBuildIosSourceShim" BeforeTargets="_ExpandNativeReferences"
+          DependsOnTargets="_DetectSdkLocations;ValidateInnvtSqlCipherNativeInputs"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(TargetPlatformIdentifier)' == 'ios' and '$(OutputType)' == 'Exe'">
+    <PropertyGroup>
+      <_TapalSourceIosFile>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)tapal-source/$(RuntimeIdentifier)/libtapal_source.a', '$(MSBuildProjectDirectory)'))</_TapalSourceIosFile>
+    </PropertyGroup>
+    <Error Condition="!$([MSBuild]::IsOSPlatform('OSX'))" Text="Tapal iOS source shim must be built on the Mac host, using its selected Xcode SDK. Remote Windows compilation is not implicit." />
+    <Error Condition="'$(RuntimeIdentifier)' != 'ios-arm64' and '$(RuntimeIdentifier)' != 'iossimulator-arm64' and '$(RuntimeIdentifier)' != 'iossimulator-x64'" Text="Tapal iOS source shim requires ios-arm64, iossimulator-arm64 or iossimulator-x64 in an inner RID build." />
+    <Exec Command="/bin/bash &quot;$TAPAL_SOURCE_SCRIPT&quot; ios &quot;$TAPAL_SOURCE_TARGET&quot; &quot;$TAPAL_SOURCE_OUTPUT&quot;"
+          EnvironmentVariables="TAPAL_SOURCE_SCRIPT=$(TapalSourceBuildScript);TAPAL_SOURCE_TARGET=$(RuntimeIdentifier);TAPAL_SOURCE_OUTPUT=$(_TapalSourceIosFile);TAPAL_SOURCE_SYSROOT=$(_SdkRoot);TAPAL_SOURCE_DEVELOPER=$(_SdkDevPath);TAPAL_SOURCE_MIN_VERSION=$(SupportedOSPlatformVersion);TAPAL_SOURCE_SQLCIPHER_IOS_MIN_VERSION=$(InnvtSqlCipherIosMinimumVersion);TAPAL_SOURCE_FRAMEWORK_ROOT=$(InnvtFrameworkRoot);TAPAL_SOURCE_SQLCIPHER_ROOT=$(InnvtSqlCipherNativeRoot)" />
+    <ItemGroup>
+      <NativeReference Include="$(_TapalSourceIosFile)" Kind="Static" ForceLoad="true" SmartLink="false" />
+      <FileWrites Include="$(_TapalSourceIosFile);$(_TapalSourceIosFile).build-config" />
+    </ItemGroup>
+  </Target>
+</Project>

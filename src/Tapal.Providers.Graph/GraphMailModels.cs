@@ -1,4 +1,5 @@
 using Tapal.Core.Domain;
+using Tapal.Core.Contracts;
 
 namespace Tapal.Providers.Graph;
 
@@ -8,7 +9,15 @@ public sealed record GraphAccountSettings(
     string EmailAddress,
     string CredentialSecretName,
     int MaxMessagesPerFolder = 250,
-    string? ContactFolderId = null);
+    string? ContactFolderId = null)
+{
+    public string? AccountIncarnationId { get; init; }
+    public MailSpecialFolderViewPolicy? InitialSpecialFolderPolicy { get; init; }
+    public bool? InitialSpecialFolderBaselineNewInstall { get; init; }
+    public MicrosoftOAuthPrincipal? MicrosoftPrincipal { get; init; }
+    // Ephemeral selected connection revision for local queue admission.
+    public string? WriterGeneration { get; init; }
+}
 
 public sealed record GraphSyncOptions(
     bool DownloadBodies,
@@ -44,7 +53,12 @@ public sealed record GraphMessageSummary(
     bool IsRead,
     bool IsFlagged,
     bool HasAttachments,
-    IReadOnlyList<string> CategoryIds);
+    IReadOnlyList<string> CategoryIds,
+    bool HasExplicitCategoryArray = true)
+{
+    /// <summary>False when Date is only a stable storage/sorting fallback.</summary>
+    public bool HasKnownDate { get; init; } = true;
+}
 
 public sealed record GraphAttachment(
     string Id,
@@ -65,7 +79,13 @@ public sealed record GraphMessageState(
     string? FolderId,
     bool IsRead,
     bool IsFlagged,
-    IReadOnlyList<string> CategoryIds);
+    IReadOnlyList<string> CategoryIds,
+    // A state GET may omit categories; only an explicit array can authorize category replay.
+    bool HasExplicitCategoryArray = true)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasPositiveReadObservation { get; init; }
+}
 
 public sealed record GraphDraftRequest(
     string From,
@@ -78,10 +98,14 @@ public sealed record GraphDraftRequest(
     IReadOnlyList<GraphAttachment> Attachments,
     string? ClientOperationId = null);
 
+/// <summary>
+/// The original sendMail request's transport observation. Acceptance does not
+/// establish delivery or a complete Sent copy. The endpoint returns no message
+/// ID, so this result cannot provide a provider-message identity.
+/// </summary>
 public sealed record GraphSendResult(
-    bool Sent,
-    string ProviderMessageId,
-    DateTimeOffset CompletedAt,
+    bool Accepted,
+    DateTimeOffset ObservedAt,
     string? ErrorMessage = null);
 
 public sealed record GraphMoveOperation(

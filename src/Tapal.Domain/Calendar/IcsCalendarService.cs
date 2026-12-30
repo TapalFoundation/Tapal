@@ -15,10 +15,22 @@ public sealed record ParsedCalendarInvite(
     CalendarEvent Event,
     string Method,
     string Status,
-    string RawIcs);
-
-public sealed class IcsCalendarService
+    string RawIcs)
 {
+    /// <summary>Bounded-parser observations of source meaning absent from CalendarEvent or its current consumers.</summary>
+    public IReadOnlyList<CalendarImportProjectionGap> ProjectionGaps { get; init; } = [];
+}
+
+public sealed partial class IcsCalendarService
+{
+    public const int MaximumReplyUtf8Bytes = 25 * 1024 * 1024;
+    public const int MaximumPublishUtf8Bytes = 8 * 1024 * 1024;
+    private const int MaximumReplyFieldCharacters = 64 * 1024;
+    private const int MaximumPublishSourceCharacters = 2 * 1024 * 1024;
+    public const int MaximumPublishAttendees = 256;
+    public const int MaximumPublishReminders = 64;
+    private static readonly UTF8Encoding StrictGeneratedUtf8 = new(false, true);
+
     private static readonly string[] DateTimeFormats =
     [
         "yyyyMMdd'T'HHmmss'Z'",
@@ -42,8 +54,35 @@ public sealed class IcsCalendarService
     public string GenerateReply(
         ParsedCalendarInvite invite,
         string attendeeEmail,
-        CalendarInviteResponse response)
+        CalendarInviteResponse response) =>
+        GenerateReply(invite, attendeeEmail, response, MaximumReplyUtf8Bytes, CancellationToken.None);
+
+    public string GenerateReply(
+        ParsedCalendarInvite invite,
+        string attendeeEmail,
+        CalendarInviteResponse response,
+        int maximumUtf8Bytes,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(invite);
+        ArgumentNullException.ThrowIfNull(invite.Event);
+        if (maximumUtf8Bytes is <= 0 or > MaximumReplyUtf8Bytes)
+            throw new ArgumentOutOfRangeException(nameof(maximumUtf8Bytes));
+        cancellationToken.ThrowIfCancellationRequested();
+        var source = invite.Event;
+        if (source.Id is null || source.Summary is null)
+            throw new ArgumentException("Calendar reply needs a complete event identity and summary.", nameof(invite));
+        ValidateReplyField(source.ExternalUid ?? source.Id, nameof(invite));
+        ValidateReplyField(source.Summary, nameof(invite));
+        ValidateReplyField(source.RecurrenceRule, nameof(invite));
+        ValidateReplyField(source.TimeZoneId, nameof(invite));
+        ValidateReplyField(source.AvailabilityStatus, nameof(invite));
+        ValidateReplyField(source.OrganizerEmail, nameof(invite));
+        ValidateReplyField(attendeeEmail, nameof(attendeeEmail));
+        RequireSingleLineCalendarAddress(attendeeEmail, nameof(attendeeEmail));
+        if (source.OrganizerEmail is { } organizerEmail)
+            RequireSingleLineCalendarAddress(organizerEmail, nameof(invite));
+        var temporal = source.Temporal?.ValidateAndSnapshot(cancellationToken);
         var partstat = response switch
         {
             CalendarInviteResponse.Accept => "ACCEPTED",
@@ -51,105 +90,275 @@ public sealed class IcsCalendarService
             CalendarInviteResponse.Tentative => "TENTATIVE",
             _ => throw new ArgumentOutOfRangeException(nameof(response), response, null)
         };
-        var lines = new List<string>
+        var output = new BoundedIcsWriter(maximumUtf8Bytes, cancellationToken, ReplyLimit);
+        output.Add("BEGIN:VCALENDAR");
+        output.Add("VERSION:2.0");
+        output.Add("PRODID:-//tapal//EN");
+        output.Add("METHOD:REPLY");
+        if (temporal is null)
         {
-            "BEGIN:VCALENDAR",
-            "VERSION:2.0",
-            "PRODID:-//tapal//EN",
-            "METHOD:REPLY"
-        };
-        lines.AddRange(IcsTimeZoneComponent.BuildLines(invite.Event.TimeZoneId, invite.Event.StartsAt));
-        lines.Add("BEGIN:VEVENT");
-        lines.Add(Fold($"UID:{EscapeText(invite.Event.ExternalUid ?? invite.Event.Id)}"));
+            foreach (var line in IcsTimeZoneComponent.BuildLines(source.TimeZoneId, source.StartsAt))
+                output.Add(FoldReplyLine(line));
+        }
+        else
+        {
+            // Retained temporal definitions already carry their verified folding.
+            foreach (var line in TemporalZoneLines(temporal, source.RecurrenceRule, cancellationToken)) output.Add(line);
+        }
+        output.Add("BEGIN:VEVENT");
+        output.Add(FoldReplyLine($"UID:{EscapeText(source.ExternalUid ?? source.Id)}"));
 
-        if (invite.Event.RecurrenceOriginalStartsAt is not null)
+        if (temporal is not null)
         {
-            lines.Add(ToIcalDateProperty("RECURRENCE-ID", invite.Event.RecurrenceOriginalStartsAt.Value, invite.Event.TimeZoneId));
+            var dates = new List<string>(3);
+            AppendTemporalDates(dates, temporal);
+            foreach (var line in dates) output.Add(line);
+        }
+        else
+        {
+            if (source.RecurrenceOriginalStartsAt is not null)
+                output.Add(FoldReplyLine(ToIcalDateProperty("RECURRENCE-ID", source.RecurrenceOriginalStartsAt.Value, source.TimeZoneId)));
+            output.Add(FoldReplyLine(ToIcalDateProperty("DTSTART", source.StartsAt, source.TimeZoneId)));
+            output.Add(FoldReplyLine(ToIcalDateProperty("DTEND", source.EndsAt, source.TimeZoneId)));
+        }
+        output.Add(FoldReplyLine($"SUMMARY:{EscapeText(source.Summary)}"));
+
+        if (!string.IsNullOrWhiteSpace(source.RecurrenceRule))
+        {
+            output.Add(FoldReplyLine($"RRULE:{NormalizeRecurrenceRule(source.RecurrenceRule)}"));
+        }
+        if (temporal is not null)
+        {
+            var recurrenceDates = new List<string>();
+            AppendTemporalRecurrenceDates(recurrenceDates, temporal);
+            foreach (var line in recurrenceDates) output.Add(line);
         }
 
-        lines.Add(ToIcalDateProperty("DTSTART", invite.Event.StartsAt, invite.Event.TimeZoneId));
-        lines.Add(ToIcalDateProperty("DTEND", invite.Event.EndsAt, invite.Event.TimeZoneId));
-        lines.Add(Fold($"SUMMARY:{EscapeText(invite.Event.Summary)}"));
+        foreach (var line in AvailabilityLines(source.AvailabilityStatus)) output.Add(line);
 
-        if (!string.IsNullOrWhiteSpace(invite.Event.RecurrenceRule))
+        if (!string.IsNullOrWhiteSpace(source.OrganizerEmail))
         {
-            lines.Add(Fold($"RRULE:{NormalizeRecurrenceRule(invite.Event.RecurrenceRule)}"));
+            output.Add(FoldReplyLine($"ORGANIZER:mailto:{source.OrganizerEmail}"));
         }
 
-        lines.AddRange(AvailabilityLines(invite.Event.AvailabilityStatus));
-
-        if (!string.IsNullOrWhiteSpace(invite.Event.OrganizerEmail))
-        {
-            lines.Add(Fold($"ORGANIZER:mailto:{invite.Event.OrganizerEmail}"));
-        }
-
-        lines.Add(Fold($"ATTENDEE;PARTSTAT={partstat}:mailto:{attendeeEmail}"));
-        lines.Add("END:VEVENT");
-        lines.Add("END:VCALENDAR");
-        return string.Join("\r\n", lines) + "\r\n";
+        output.Add(FoldReplyLine($"ATTENDEE;PARTSTAT={partstat}:mailto:{attendeeEmail}"));
+        output.Add("END:VEVENT");
+        output.Add("END:VCALENDAR");
+        return output.Complete();
     }
 
-    public string GeneratePublish(CalendarEvent calendarEvent)
+    private static void ValidateReplyField(string? value, string parameterName)
     {
-        var lines = new List<string>
+        if (value is null) return;
+        if (value.Length > MaximumReplyFieldCharacters) throw ReplyLimit();
+        try { _ = StrictGeneratedUtf8.GetByteCount(value); }
+        catch (EncoderFallbackException)
         {
-            "BEGIN:VCALENDAR",
-            "VERSION:2.0",
-            "PRODID:-//Tapal//Tapal Calendar//EN",
-            "CALSCALE:GREGORIAN",
-            "METHOD:PUBLISH"
-        };
-        lines.AddRange(IcsTimeZoneComponent.BuildLines(calendarEvent.TimeZoneId, calendarEvent.StartsAt));
-        lines.Add("BEGIN:VEVENT");
-        lines.Add(Fold($"UID:{EscapeText(calendarEvent.ExternalUid ?? calendarEvent.Id)}"));
-        lines.Add($"DTSTAMP:{ToIcalDate(DateTimeOffset.UtcNow)}");
-
-        if (calendarEvent.RecurrenceOriginalStartsAt is not null)
-        {
-            lines.Add(ToIcalDateProperty("RECURRENCE-ID", calendarEvent.RecurrenceOriginalStartsAt.Value, calendarEvent.TimeZoneId));
+            throw new ArgumentException("Calendar reply text contains an invalid Unicode scalar.", parameterName);
         }
-
-        lines.Add(ToIcalDateProperty("DTSTART", calendarEvent.StartsAt, calendarEvent.TimeZoneId));
-        lines.Add(ToIcalDateProperty("DTEND", calendarEvent.EndsAt, calendarEvent.TimeZoneId));
-        lines.Add(Fold($"SUMMARY:{EscapeText(calendarEvent.Summary)}"));
-
-        if (!string.IsNullOrWhiteSpace(calendarEvent.RecurrenceRule))
-        {
-            lines.Add(Fold($"RRULE:{NormalizeRecurrenceRule(calendarEvent.RecurrenceRule)}"));
-        }
-
-        if (!string.IsNullOrWhiteSpace(calendarEvent.Location))
-        {
-            lines.Add(Fold($"LOCATION:{EscapeText(calendarEvent.Location)}"));
-        }
-
-        if (!string.IsNullOrWhiteSpace(calendarEvent.OrganizerEmail))
-        {
-            lines.Add(Fold($"ORGANIZER:mailto:{EscapeText(calendarEvent.OrganizerEmail.Trim())}"));
-        }
-
-        foreach (var attendee in calendarEvent.AttendeeEmails
-            .Where(email => !string.IsNullOrWhiteSpace(email))
-            .Select(email => email.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            lines.Add(Fold($"ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{EscapeText(attendee)}"));
-        }
-
-        lines.AddRange(AvailabilityLines(calendarEvent.AvailabilityStatus));
-        foreach (var reminderMinutes in CalendarReminderOffsets(calendarEvent))
-        {
-            lines.Add("BEGIN:VALARM");
-            lines.Add("ACTION:DISPLAY");
-            lines.Add(Fold($"DESCRIPTION:{EscapeText(calendarEvent.Summary)}"));
-            lines.Add($"TRIGGER:{FormatReminderTrigger(reminderMinutes)}");
-            lines.Add("END:VALARM");
-        }
-
-        lines.Add("END:VEVENT");
-        lines.Add("END:VCALENDAR");
-        return string.Join("\r\n", lines) + "\r\n";
     }
+
+    private static string FoldReplyLine(string line)
+    {
+        try { _ = StrictGeneratedUtf8.GetByteCount(line); }
+        catch (EncoderFallbackException)
+        {
+            throw new ArgumentException("Generated calendar text contains an invalid Unicode scalar.", nameof(line));
+        }
+        var folded = new StringBuilder();
+        var columnBytes = 0;
+        foreach (var rune in line.EnumerateRunes())
+        {
+            if (columnBytes + rune.Utf8SequenceLength > 75)
+            {
+                folded.Append("\r\n ");
+                columnBytes = 1;
+            }
+            folded.Append(rune.ToString());
+            columnBytes += rune.Utf8SequenceLength;
+        }
+        return folded.ToString();
+    }
+
+    private sealed class BoundedIcsWriter(
+        int maximumUtf8Bytes, CancellationToken cancellationToken, Func<IcsGenerationException> limit)
+    {
+        private readonly StringBuilder output = new();
+        private int usedBytes;
+
+        internal void Add(string line)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int lineBytes;
+            try { lineBytes = StrictGeneratedUtf8.GetByteCount(line); }
+            catch (EncoderFallbackException)
+            {
+                throw new ArgumentException("Generated calendar text contains an invalid Unicode scalar.", nameof(line));
+            }
+            if (lineBytes > maximumUtf8Bytes - usedBytes - 2) throw limit();
+            output.Append(line).Append("\r\n");
+            usedBytes += lineBytes + 2;
+        }
+
+        internal string Complete()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return output.ToString();
+        }
+    }
+
+    private static IcsGenerationException ReplyLimit() =>
+        new(IcsGenerationFailureReason.OutputLimitExceeded, "Calendar reply exceeds the bounded output limit.");
+
+    public string GeneratePublish(CalendarEvent calendarEvent) =>
+        GeneratePublish(calendarEvent, MaximumPublishUtf8Bytes, CancellationToken.None);
+
+    public string GeneratePublish(
+        CalendarEvent calendarEvent, int maximumUtf8Bytes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(calendarEvent);
+        if (maximumUtf8Bytes is <= 0 or > MaximumPublishUtf8Bytes)
+            throw new ArgumentOutOfRangeException(nameof(maximumUtf8Bytes));
+        cancellationToken.ThrowIfCancellationRequested();
+        if (calendarEvent.Id is null || calendarEvent.Summary is null)
+            throw new ArgumentException("Calendar publish needs a complete event identity and summary.", nameof(calendarEvent));
+
+        var sourceCharacters = 0;
+        ValidatePublishField(calendarEvent.ExternalUid ?? calendarEvent.Id, ref sourceCharacters);
+        ValidatePublishField(calendarEvent.Summary, ref sourceCharacters);
+        ValidatePublishField(calendarEvent.Location, ref sourceCharacters);
+        ValidatePublishField(calendarEvent.OrganizerEmail, ref sourceCharacters);
+        ValidatePublishField(calendarEvent.RecurrenceRule, ref sourceCharacters);
+        ValidatePublishField(calendarEvent.TimeZoneId, ref sourceCharacters);
+        ValidatePublishField(calendarEvent.AvailabilityStatus, ref sourceCharacters);
+        var attendees = SnapshotPublishAttendees(calendarEvent.AttendeeEmails, ref sourceCharacters, cancellationToken);
+        var reminders = SnapshotPublishReminders(calendarEvent.ReminderOffsetsMinutesBefore, cancellationToken);
+        var source = calendarEvent with { AttendeeEmails = attendees, ReminderOffsetsMinutesBefore = reminders };
+        var temporal = source.Temporal?.ValidateAndSnapshot(cancellationToken);
+
+        var output = new BoundedIcsWriter(maximumUtf8Bytes, cancellationToken, PublishLimit);
+        output.Add("BEGIN:VCALENDAR");
+        output.Add("VERSION:2.0");
+        output.Add("PRODID:-//Tapal//Tapal Calendar//EN");
+        output.Add("CALSCALE:GREGORIAN");
+        output.Add("METHOD:PUBLISH");
+        if (temporal is null)
+        {
+            foreach (var line in IcsTimeZoneComponent.BuildLines(source.TimeZoneId, source.StartsAt))
+                output.Add(FoldReplyLine(line));
+        }
+        else
+        {
+            // Validated retained definitions carry their original folding.
+            foreach (var line in TemporalZoneLines(temporal, source.RecurrenceRule, cancellationToken)) output.Add(line);
+        }
+        output.Add("BEGIN:VEVENT");
+        output.Add(FoldReplyLine($"UID:{EscapeText(source.ExternalUid ?? source.Id)}"));
+        output.Add($"DTSTAMP:{ToIcalDate(DateTimeOffset.UtcNow)}");
+
+        if (temporal is not null)
+        {
+            var dates = new List<string>(3);
+            AppendTemporalDates(dates, temporal);
+            foreach (var line in dates) output.Add(line);
+        }
+        else
+        {
+            if (source.RecurrenceOriginalStartsAt is not null)
+                output.Add(FoldReplyLine(ToIcalDateProperty("RECURRENCE-ID", source.RecurrenceOriginalStartsAt.Value, source.TimeZoneId)));
+            output.Add(FoldReplyLine(ToIcalDateProperty("DTSTART", source.StartsAt, source.TimeZoneId)));
+            output.Add(FoldReplyLine(ToIcalDateProperty("DTEND", source.EndsAt, source.TimeZoneId)));
+        }
+        output.Add(FoldReplyLine($"SUMMARY:{EscapeText(source.Summary)}"));
+
+        if (!string.IsNullOrWhiteSpace(source.RecurrenceRule))
+            output.Add(FoldReplyLine($"RRULE:{NormalizeRecurrenceRule(source.RecurrenceRule)}"));
+        if (temporal is not null)
+        {
+            var recurrenceDates = new List<string>();
+            AppendTemporalRecurrenceDates(recurrenceDates, temporal);
+            foreach (var line in recurrenceDates) output.Add(line);
+        }
+
+        if (!string.IsNullOrWhiteSpace(source.Location))
+            output.Add(FoldReplyLine($"LOCATION:{EscapeText(source.Location)}"));
+        if (!string.IsNullOrWhiteSpace(source.OrganizerEmail))
+            output.Add(FoldReplyLine($"ORGANIZER:mailto:{EscapeText(source.OrganizerEmail.Trim())}"));
+
+        var emittedAttendees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var address in attendees)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(address)) continue;
+            var attendee = address.Trim();
+            if (emittedAttendees.Add(attendee))
+                output.Add(FoldReplyLine($"ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{EscapeText(attendee)}"));
+        }
+
+        foreach (var line in AvailabilityLines(source.AvailabilityStatus)) output.Add(line);
+        var normalizedReminders = CalendarReminderOffsets(source);
+        if (normalizedReminders.Count > MaximumPublishReminders) throw PublishLimit();
+        foreach (var reminderMinutes in normalizedReminders)
+        {
+            output.Add("BEGIN:VALARM");
+            output.Add("ACTION:DISPLAY");
+            output.Add(FoldReplyLine($"DESCRIPTION:{EscapeText(source.Summary)}"));
+            output.Add($"TRIGGER:{FormatReminderTrigger(reminderMinutes)}");
+            output.Add("END:VALARM");
+        }
+
+        output.Add("END:VEVENT");
+        output.Add("END:VCALENDAR");
+        return output.Complete();
+    }
+
+    private static void ValidatePublishField(string? value, ref int sourceCharacters)
+    {
+        if (value is null) return;
+        if (value.Length > MaximumReplyFieldCharacters ||
+            value.Length > MaximumPublishSourceCharacters - sourceCharacters) throw PublishLimit();
+        try { _ = StrictGeneratedUtf8.GetByteCount(value); }
+        catch (EncoderFallbackException)
+        {
+            throw new ArgumentException("Calendar publish text contains an invalid Unicode scalar.", nameof(value));
+        }
+        sourceCharacters += value.Length;
+    }
+
+    private static IReadOnlyList<string> SnapshotPublishAttendees(
+        IReadOnlyList<string> values, ref int sourceCharacters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        var count = values.Count;
+        if (count is < 0 or > MaximumPublishAttendees) throw PublishLimit();
+        var captured = new string[count];
+        for (var index = 0; index < count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var value = values[index];
+            ValidatePublishField(value, ref sourceCharacters);
+            captured[index] = value;
+        }
+        return Array.AsReadOnly(captured);
+    }
+
+    private static IReadOnlyList<int>? SnapshotPublishReminders(
+        IReadOnlyList<int>? values, CancellationToken cancellationToken)
+    {
+        if (values is null) return null;
+        var count = values.Count;
+        if (count is < 0 or > MaximumPublishReminders) throw PublishLimit();
+        var captured = new int[count];
+        for (var index = 0; index < count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            captured[index] = values[index];
+        }
+        return Array.AsReadOnly(captured);
+    }
+
+    private static IcsGenerationException PublishLimit() =>
+        new(IcsGenerationFailureReason.OutputLimitExceeded, "Calendar publish exceeds the bounded output limit.");
 
     private IEnumerable<ParsedCalendarInvite> ParseCalendarBlock(string rawIcs)
     {
@@ -182,7 +391,7 @@ public sealed class IcsCalendarService
                 var endTimeZone = values.GetValueOrDefault("DTEND_TZID");
                 var startsAt = ParseDate(values.GetValueOrDefault("DTSTART"), startTimeZone);
                 var parsedEndsAt = ParseDate(values.GetValueOrDefault("DTEND"), endTimeZone ?? startTimeZone);
-                var normalizedReminderOffsets = NormalizeReminderOffsets(reminderOffsets);
+                var normalizedReminderOffsets = CalendarReminderPolicy.Normalize(reminderOffsets);
                 events.Add(new ParsedCalendarInvite(
                     new CalendarEvent(
                         Id: uid,
@@ -363,7 +572,7 @@ public sealed class IcsCalendarService
     private static string ToIcalDateProperty(string propertyName, DateTimeOffset value, string? timeZoneId)
     {
         if (!string.IsNullOrWhiteSpace(timeZoneId) &&
-            CalendarTimeZoneIds.TryFind(timeZoneId, out var timeZone, out var normalizedTimeZoneId))
+            CalendarTimeZoneIds.TryFindForIcsGeneration(timeZoneId, out var timeZone, out var normalizedTimeZoneId))
         {
             var localTime = TimeZoneInfo.ConvertTime(value, timeZone).DateTime;
             return $"{propertyName};TZID={normalizedTimeZoneId}:{localTime:yyyyMMdd'T'HHmmss}";
@@ -404,8 +613,17 @@ public sealed class IcsCalendarService
     private static string ExtractEmail(string value) =>
         value.Replace("mailto:", string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
 
+    private static void RequireSingleLineCalendarAddress(string value, string parameterName)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        if (value.Any(char.IsControl))
+            throw new ArgumentException("Calendar addresses must not contain control characters.", parameterName);
+    }
+
     private static string EscapeText(string value) =>
-        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+        value.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace(";", "\\;", StringComparison.Ordinal)
             .Replace(",", "\\,", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal);
@@ -508,7 +726,7 @@ public sealed class IcsCalendarService
             offsets.Add(minutes);
         }
 
-        return NormalizeReminderOffsets(offsets);
+        return CalendarReminderPolicy.Normalize(offsets);
     }
 
     private static string FormatReminderTrigger(int minutesBefore) =>
@@ -516,27 +734,4 @@ public sealed class IcsCalendarService
             ? "PT0M"
             : $"-PT{minutesBefore.ToString(CultureInfo.InvariantCulture)}M";
 
-    private static IReadOnlyList<int> NormalizeReminderOffsets(IEnumerable<int> offsets) =>
-        offsets
-            .Where(minutes => minutes is >= 0 and <= 10080)
-            .Distinct()
-            .ToArray();
-
-    private static string Fold(string line)
-    {
-        if (line.Length <= 75)
-        {
-            return line;
-        }
-
-        var builder = new StringBuilder();
-        builder.Append(line[..75]);
-        for (var index = 75; index < line.Length; index += 74)
-        {
-            builder.Append("\r\n ");
-            builder.Append(line.Substring(index, Math.Min(74, line.Length - index)));
-        }
-
-        return builder.ToString();
-    }
 }

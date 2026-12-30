@@ -6,19 +6,40 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace>Tapal.Platform.Desktop</RootNamespace>
     <AssemblyName>Tapal</AssemblyName>
+    <InnvtApplicationDisplayName>Tapal</InnvtApplicationDisplayName>
     <RuntimeIdentifiers>osx-arm64;osx-x64;win-arm64;win-x64;linux-x64;linux-arm64</RuntimeIdentifiers>
     <AppHostDotNetSearch>AppLocal</AppHostDotNetSearch>
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Tapal.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" />
+    <PackageReference Include="SQLitePCLRaw.provider.e_sqlcipher" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Tapal.UI\Tapal.UI.csproj" />
     <ProjectReference Include="..\Tapal.Bootstrap\Tapal.Bootstrap.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Platform.Desktop/Innvt.Framework.Platform.Desktop.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Avalonia.Desktop/Innvt.Framework.Avalonia.Desktop.csproj" />
+  </ItemGroup>
+
+  <!-- Keep the binary distribution notices in both RID build and publish outputs. -->
+  <ItemGroup>
+    <Content Include="..\Tapal.Platform\Assets\tapal-soft.wav" Link="tapal-soft.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\NOTICE" Link="NOTICE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(_TapalInnvtFrameworkRoot)/LICENSES/MPL-2.0.txt" Link="THIRD_PARTY_NOTICES/Innvt-MPL-2.0.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+             Condition="'$(InnvtFrameworkMode)' == 'LocalSource'" />
+    <Content Include="..\..\THIRD_PARTY_NOTICES\SQLCipher.txt" Link="THIRD_PARTY_NOTICES\SQLCipher.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD_PARTY_NOTICES\BouncyCastle.Cryptography-LICENSE.md" Link="THIRD_PARTY_NOTICES\BouncyCastle.Cryptography-LICENSE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD_PARTY_NOTICES\Inter-OFL.txt" Link="THIRD_PARTY_NOTICES\Inter-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD_PARTY_NOTICES\SkiaSharp-LICENSE.txt" Link="THIRD_PARTY_NOTICES\SkiaSharp-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD_PARTY_NOTICES\SkiaSharp-THIRD-PARTY-NOTICES.txt" Link="THIRD_PARTY_NOTICES\SkiaSharp-THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

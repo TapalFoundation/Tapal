@@ -1,0 +1,208 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             xmlns:services="using:Tapal.App.Services"
+             xmlns:innvt="using:Innvt.Framework.Avalonia.Controls"
+             xmlns:design="using:Innvt.Framework.Design"
+             x:Class="Tapal.App.Views.AwaitingRepliesView"
+             x:DataType="vm:MainWindowViewModel">
+    <Grid RowDefinitions="Auto,Auto,*" Margin="12" RowSpacing="12">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBlock Text="{Binding AwaitingRepliesLabel}" Classes="InspectorRowTitle"/>
+            <Button Grid.Column="1" Classes="InlineMailButton" Content="{Binding AwaitingRefreshLabel}"
+                    Command="{Binding RefreshAwaitingRepliesCommand}" AutomationProperties.Name="{Binding AwaitingRefreshLabel}"/>
+            <Button Grid.Column="2" Classes="InlineMailButton" Content="{Binding AwaitingCloseLabel}"
+                    Command="{Binding CloseAwaitingRepliesCommand}" AutomationProperties.Name="{Binding AwaitingCloseLabel}"/>
+        </Grid>
+        <StackPanel Grid.Row="1" Spacing="6">
+            <CheckBox IsChecked="{Binding ShowReplyWatchHistory}" Content="{Binding AwaitingHistoryLabel}"/>
+            <TextBlock Text="{Binding AwaitingRepliesHelp}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding AwaitingRepliesStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="{Binding AwaitingDeadlineNotificationStatus}"
+                       IsVisible="{Binding HasAwaitingDeadlineNotificationStatus}"
+                       Classes="InspectorRowDetail" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="{Binding AwaitingHistoryRemovalOutcome}" IsVisible="{Binding HasAwaitingHistoryRemovalOutcome}"
+                       Classes="InspectorRowDetail" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="{Binding PendingSentOutcome}" IsVisible="{Binding HasPendingSentOutcome}"
+                       Classes="InspectorRowDetail" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="{Binding PendingSentWatchStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <TabControl Grid.Row="2">
+            <TabItem Header="{Binding AwaitingRepliesLabel}">
+                <Grid RowDefinitions="*,*" RowSpacing="8">
+                <ListBox ItemsSource="{Binding ReplyWatches}" SelectedItem="{Binding SelectedReplyWatch}"
+                         AutomationProperties.Name="{Binding AwaitingRepliesLabel}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="services:MailReplyWatch">
+                            <StackPanel Spacing="4" Margin="8">
+                                <TextBlock Text="{Binding Subject}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding AccountName}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{Binding SelectedReplyWatchStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SelectedAlertRecordReview}"
+                               IsVisible="{Binding HasSelectedAlertRecordReview}"
+                               Classes="InspectorRowDetail" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock Text="{Binding SelectedReplyWatchDeadline}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding ReplyDeadlineCloseStatus}" IsVisible="{Binding HasReplyDeadlineCloseStatus}"
+                               Classes="InspectorRowDetail" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="{Binding ReplyDeadlineRecoveryStatus}" Classes="InspectorRowDetail"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding ReplyDeadlineRecoveryHelp}" Classes="InspectorRowDetail"
+                                   TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding ReplyDeadlineRecoveredText}" Classes="InspectorRowDetail"
+                                   TextTrimming="CharacterEllipsis" MaxLines="2"/>
+                        <WrapPanel>
+                            <Button Classes="InlineMailButton" Content="{Binding ReplyDeadlineCheckLabel}"
+                                    Command="{Binding CheckReplyDeadlineRecoveryCommand}"
+                                    AutomationProperties.Name="{Binding ReplyDeadlineCheckLabel}"/>
+                            <Button Classes="InlineMailButton" Content="{Binding ReplyDeadlineKeepLabel}"
+                                    Command="{Binding KeepReplyDeadlineRecoveryCommand}"
+                                    AutomationProperties.Name="{Binding ReplyDeadlineKeepLabel}"/>
+                            <Button Classes="InlineMailButton" Content="{Binding ReplyDeadlineResumeLabel}"
+                                    Command="{Binding ResumeReplyDeadlineRecoveryCommand}"
+                                    AutomationProperties.Name="{Binding ReplyDeadlineResumeLabel}"/>
+                            <Button Classes="InlineMailButton" Content="{Binding ReplyDeadlineDiscardLabel}"
+                                    Command="{Binding DiscardReplyDeadlineRecoveryCommand}"
+                                    AutomationProperties.Name="{Binding ReplyDeadlineDiscardLabel}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <TextBlock Text="{Binding SelectedUnresolvedReplyStatus}"
+                               IsVisible="{Binding HasSelectedUnresolvedReplyObservation}"
+                               Classes="InspectorRowDetail" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock Text="{Binding AwaitingDismissUnresolvedHelp}"
+                               IsVisible="{Binding HasSelectedUnresolvedReplyObservation}"
+                               Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                    <WrapPanel>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingOpenSourceLabel}" Command="{Binding OpenReplyWatchSourceCommand}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingOpenObservedReplyLabel}"
+                                Command="{Binding OpenObservedReplyCommand}"
+                                IsVisible="{Binding HasSelectedObservedReplyAction}"
+                                AutomationProperties.Name="{Binding AwaitingOpenObservedReplyLabel}"
+                                AutomationProperties.HelpText="{Binding AwaitingOpenObservedReplyHelp}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingAlertRecordLabel}"
+                                Command="{Binding ReviewSelectedAlertRecordCommand}"
+                                IsVisible="{Binding HasSelectedAlertRecordAction}"
+                                AutomationProperties.Name="{Binding AwaitingAlertRecordLabel}"
+                                AutomationProperties.HelpText="{Binding AwaitingAlertRecordHelp}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingQualifyReplyLabel}" Command="{Binding QualifySelectedReplyCommand}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingCompleteLabel}" Command="{Binding CompleteReplyWatchCommand}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingCancelLabel}" Command="{Binding CancelReplyWatchCommand}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingRemoveHistoryLabel}"
+                                Command="{Binding RemoveReplyWatchHistoryCommand}" IsVisible="{Binding HasOrdinaryReplyWatchHistorySelection}"
+                                AutomationProperties.Name="{Binding AwaitingRemoveHistoryLabel}"
+                                AutomationProperties.HelpText="{Binding AwaitingRemoveHistoryHelp}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingDismissUnresolvedLabel}"
+                                Command="{Binding DismissUnresolvedReplyHistoryCommand}"
+                                IsVisible="{Binding HasSelectedUnresolvedReplyObservation}"
+                                AutomationProperties.Name="{Binding AwaitingDismissUnresolvedLabel}"
+                                AutomationProperties.HelpText="{Binding AwaitingDismissUnresolvedHelp}"/>
+                    </WrapPanel>
+                    <WrapPanel>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingDeadlineOneLabel}" Command="{Binding SetReplyWatchDeadlineCommand}" CommandParameter="1"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingDeadlineThreeLabel}" Command="{Binding SetReplyWatchDeadlineCommand}" CommandParameter="3"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingDeadlineSevenLabel}" Command="{Binding SetReplyWatchDeadlineCommand}" CommandParameter="7"/>
+                        <Button Classes="InlineMailButton" Content="{Binding AwaitingNoDeadlineLabel}" Command="{Binding SetReplyWatchDeadlineCommand}" CommandParameter="none"/>
+                        <Button Classes="InlineMailButton" Content="{Binding ShellLocalization[mail.awaiting.custom-open].Text}"
+                                Command="{Binding ChooseReplyWatchDeadlineCommand}"
+                                AutomationProperties.Name="{Binding ShellLocalization[mail.awaiting.custom-open].Text}"/>
+                    </WrapPanel>
+                    <StackPanel IsVisible="{Binding IsReplyDeadlineEditorOpen}" Spacing="8">
+                        <TextBlock Text="{Binding ReplyDeadlineEditingWatch}" Classes="InspectorRowTitle"
+                                   TextTrimming="CharacterEllipsis" MaxLines="2"/>
+                        <TextBlock Text="{Binding ReplyDeadlineZone}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        <WrapPanel>
+                            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                <TextBlock Text="{Binding ShellLocalization[mail.awaiting.custom-date].Text}"
+                                           Classes="InspectorRowDetail"/>
+                                <TextBox Text="{Binding ReplyDeadlineDateText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsEnabled="{Binding CanEditReplyDeadline}"
+                                         MinWidth="{x:Static design:DesignMetrics.SidebarWidth}"
+                                         MinHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                                         AutomationProperties.Name="{Binding ShellLocalization[mail.awaiting.custom-date].Text}"
+                                         AutomationProperties.HelpText="{Binding ReplyDeadlineDateFormat}"/>
+                                <TextBlock Text="{Binding ReplyDeadlineDateFormat}"
+                                           Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <innvt:DateTimeField IsEnabled="{Binding CanEditReplyDeadline}">
+                                <innvt:DateTimeField.Header>
+                                    <TextBlock Text="{Binding ShellLocalization[mail.awaiting.custom-time].Text}"
+                                               Classes="InspectorRowDetail"/>
+                                </innvt:DateTimeField.Header>
+                                <innvt:DateTimeField.TimeInput>
+                                    <TimePicker UseSeconds="True" SelectedTime="{Binding ReplyDeadlineTime, Mode=TwoWay}"
+                                                IsEnabled="{Binding CanChooseReplyDeadlineTime}"
+                                                AutomationProperties.Name="{Binding ShellLocalization[mail.awaiting.custom-time].Text}"/>
+                                </innvt:DateTimeField.TimeInput>
+                            </innvt:DateTimeField>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding ShellLocalization[mail.awaiting.custom-time-precision].Text}"
+                                   Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding ReplyDeadlineInputStatus}" Classes="InspectorRowDetail"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding ShellLocalization[mail.awaiting.custom-session-help].Text}"
+                                   Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        <WrapPanel>
+                            <Button Classes="InlineMailButton" Content="{Binding ShellLocalization[mail.awaiting.custom-save].Text}"
+                                    Command="{Binding SaveReplyWatchDeadlineCommand}"
+                                    AutomationProperties.Name="{Binding ShellLocalization[mail.awaiting.custom-save].Text}"/>
+                            <Button Classes="InlineMailButton" Content="{Binding ShellLocalization[mail.awaiting.custom-cancel].Text}"
+                                    Command="{Binding CancelReplyWatchDeadlineEditCommand}"
+                                    AutomationProperties.Name="{Binding ShellLocalization[mail.awaiting.custom-cancel].Text}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </StackPanel>
+                </ScrollViewer>
+                </Grid>
+            </TabItem>
+            <TabItem Header="{Binding PendingSentRequestsLabel}">
+                <Grid RowDefinitions="*,Auto,Auto,Auto" RowSpacing="6">
+                    <ListBox ItemsSource="{Binding PendingSentWatches}" SelectedItem="{Binding SelectedPendingSentWatch}"
+                             AutomationProperties.Name="{Binding PendingSentRequestsLabel}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="services:MailReplyWatchSendRequest">
+                                <StackPanel Spacing="4" Margin="8">
+                                    <TextBlock Text="{Binding CreationIdentity.PrimaryAddress}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding RequestedAtUtc}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Grid.Row="1" Text="{Binding SelectedPendingSentStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                    <StackPanel Grid.Row="2" Spacing="4">
+                        <TextBlock Text="{Binding PendingSentStopHelp}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding PendingSentClearHelp}" IsVisible="{Binding HasTerminalPendingSentSelection}"
+                                   Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <WrapPanel Grid.Row="3">
+                        <Button Classes="InlineMailButton" Content="{Binding PendingSentReviewLabel}"
+                                Command="{Binding ReviewPendingSentCommand}"
+                                AutomationProperties.Name="{Binding PendingSentReviewLabel}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding PendingSentStopLabel}"
+                                Command="{Binding StopPendingSentCommand}"
+                                AutomationProperties.Name="{Binding PendingSentStopLabel}"
+                                AutomationProperties.HelpText="{Binding PendingSentStopHelp}"/>
+                        <Button Classes="InlineMailButton" Content="{Binding PendingSentClearLabel}"
+                                Command="{Binding ClearTerminalPendingSentCommand}"
+                                IsVisible="{Binding HasTerminalPendingSentSelection}"
+                                AutomationProperties.Name="{Binding PendingSentClearLabel}"
+                                AutomationProperties.HelpText="{Binding PendingSentClearHelp}"/>
+                    </WrapPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>

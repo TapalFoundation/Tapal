@@ -24,10 +24,466 @@
           }
         }
       }
+    },
+    "/api/v1/assistant/text-transform/capabilities": {
+      "get": {
+        "tags": [
+          "AssistantTextTransformEndpoints"
+        ],
+        "description": "Unconfigured caller or backend/disclosure admission refuses with 503 before reading credentials or content. Declared failures may return a fixed, content-free JSON error: 401 includes WWW-Authenticate: Bearer; 429 includes Retry-After: 1. Process saturation returns headers with no body. When the owned cancellation token is canceled, diagnostics including deadline failure 504 are header-only. A client abort publishes no fabricated response; started or uncertain response writes are not retried.",
+        "operationId": "GetAssistantTextTransformCapabilities",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformCapabilities"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assistant/text-transform": {
+      "post": {
+        "tags": [
+          "AssistantTextTransformEndpoints"
+        ],
+        "description": "Unconfigured caller or backend/disclosure admission refuses with 503 before reading credentials or content. Declared failures may return a fixed, content-free JSON error: 401 includes WWW-Authenticate: Bearer; 429 includes Retry-After: 1. Process saturation returns headers with no body. When the owned cancellation token is canceled, diagnostics including deadline failure 504 are header-only. A client abort publishes no fabricated response; started or uncertain response writes are not retried. Admitted transform requests require one Content-Type value (at most 128 characters): application/json, optionally with one UTF-8 charset parameter, and no Content-Encoding. Invalid media or encoding declarations return invalid_request/400 before reading the request body.",
+        "operationId": "TransformAssistantText",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantTextTransformRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantTextTransformError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AssistantTextTransformCapabilities": {
+        "required": [
+          "schemaVersion",
+          "executionLocation",
+          "processor",
+          "upstreamProcessors",
+          "noticeRevision",
+          "region",
+          "retention",
+          "training",
+          "cancellation",
+          "deletion",
+          "dataFields",
+          "supportedOperations",
+          "supportedTones",
+          "supportedLengths",
+          "supportedLanguages",
+          "supportsLanguageDetection",
+          "ready",
+          "unavailableReason"
+        ],
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "executionLocation": {
+            "type": "string"
+          },
+          "processor": {
+            "type": "string"
+          },
+          "upstreamProcessors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "noticeRevision": {
+            "type": "string"
+          },
+          "region": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "retention": {
+            "type": "string"
+          },
+          "training": {
+            "type": "string"
+          },
+          "cancellation": {
+            "type": "string"
+          },
+          "deletion": {
+            "type": "string"
+          },
+          "dataFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "supportedOperations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "supportedTones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "supportedLengths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "supportedLanguages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "supportsLanguageDetection": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "unavailableReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "AssistantTextTransformError": {
+        "required": [
+          "schemaVersion",
+          "code",
+          "requestId",
+          "recovery"
+        ],
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "code": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "recovery": {
+            "type": "string"
+          }
+        }
+      },
+      "AssistantTextTransformRequest": {
+        "required": [
+          "schemaVersion",
+          "requestId",
+          "operation",
+          "sourceKind",
+          "text",
+          "sourceLanguage",
+          "targetLanguage",
+          "tone",
+          "length",
+          "noticeRevision"
+        ],
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "sourceKind": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "sourceLanguage": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "targetLanguage": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "tone": {
+            "type": "string"
+          },
+          "length": {
+            "type": "string"
+          },
+          "noticeRevision": {
+            "type": "string"
+          }
+        }
+      },
+      "AssistantTextTransformResponse": {
+        "required": [
+          "schemaVersion",
+          "requestId",
+          "operation",
+          "suggestedText",
+          "noticeRevision",
+          "sourceLanguage",
+          "targetLanguage",
+          "reviewRequired",
+          "limitations"
+        ],
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "suggestedText": {
+            "type": "string"
+          },
+          "noticeRevision": {
+            "type": "string"
+          },
+          "sourceLanguage": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "targetLanguage": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reviewRequired": {
+            "type": "boolean"
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ServiceVersionResponse": {
         "required": [
           "service",
@@ -57,6 +513,9 @@
   "tags": [
     {
       "name": "Tapal.Api"
+    },
+    {
+      "name": "AssistantTextTransformEndpoints"
     }
   ]
 }

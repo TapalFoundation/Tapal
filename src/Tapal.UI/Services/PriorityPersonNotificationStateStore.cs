@@ -49,7 +49,15 @@ public sealed class PriorityPersonNotificationStateStore
         path = Path.Combine(platformServices.Paths.ConfigDirectory, "priority-person-notifications.json");
     }
 
-    public async Task<PriorityPersonObservationResult> ObserveAsync(
+    public Task<PriorityPersonObservationResult> ObserveAsync(
+        IReadOnlyCollection<PriorityPersonNotificationCandidate> candidates,
+        bool isCompleteSnapshot,
+        bool suppressNewCandidates,
+        DateTimeOffset observedAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ObserveAsyncProfileDocumentCore1(candidates, isCompleteSnapshot, suppressNewCandidates, observedAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<PriorityPersonObservationResult> ObserveAsyncProfileDocumentCore1(
         IReadOnlyCollection<PriorityPersonNotificationCandidate> candidates,
         bool isCompleteSnapshot,
         bool suppressNewCandidates,
@@ -60,6 +68,8 @@ public sealed class PriorityPersonNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var document = await ReadCoreAsync(cancellationToken);
             var baseline = document?.IsInitialized != true || suppressNewCandidates;
             var baselineCutoffUtc = document?.IsInitialized == true
@@ -158,7 +168,13 @@ public sealed class PriorityPersonNotificationStateStore
         }
     }
 
-    public async Task<bool> MarkDeliveredAsync(
+    public Task<bool> MarkDeliveredAsync(
+        IReadOnlyCollection<PriorityPersonNotificationCandidate> delivered,
+        DateTimeOffset deliveredAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => MarkDeliveredAsyncProfileDocumentCore2(delivered, deliveredAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<bool> MarkDeliveredAsyncProfileDocumentCore2(
         IReadOnlyCollection<PriorityPersonNotificationCandidate> delivered,
         DateTimeOffset deliveredAtUtc,
         CancellationToken cancellationToken)
@@ -171,6 +187,8 @@ public sealed class PriorityPersonNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var document = await ReadCoreAsync(cancellationToken);
             if (document?.IsInitialized != true)
             {
@@ -219,33 +237,32 @@ public sealed class PriorityPersonNotificationStateStore
         }
     }
 
-    public async Task<IReadOnlyList<PriorityPersonNotificationState>> ListAsync(
+    public Task<IReadOnlyList<PriorityPersonNotificationState>> ListAsync(
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ListAsyncProfileDocumentCore3(cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<PriorityPersonNotificationState>> ListAsyncProfileDocumentCore3(
         CancellationToken cancellationToken) =>
         (await ReadCoreAsync(cancellationToken))?.States ?? [];
 
     private async Task<PriorityPersonNotificationStateDocument?> ReadCoreAsync(
         CancellationToken cancellationToken)
     {
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
+        var text = await NotificationStateFileReader.ReadExistingTextAsync(path, cancellationToken);
+        if (text is null) return null;
         try
         {
-            var text = await File.ReadAllTextAsync(path, cancellationToken);
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return null;
-            }
-
             var document = AppJsonSerializer.Deserialize<PriorityPersonNotificationStateDocument>(text, JsonOptions);
-            return document?.SchemaVersion == CurrentSchemaVersion ? document : null;
+            if (document is null || document.SchemaVersion != CurrentSchemaVersion || !document.IsInitialized ||
+                document.States is null || document.States.Any(state => state is null ||
+                    string.IsNullOrWhiteSpace(state.MessageFingerprint)))
+                throw NotificationStateFileReader.Unavailable();
+            return document;
         }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+            exception is JsonException or NotSupportedException)
         {
-            return null;
+            throw NotificationStateFileReader.Unavailable();
         }
     }
 

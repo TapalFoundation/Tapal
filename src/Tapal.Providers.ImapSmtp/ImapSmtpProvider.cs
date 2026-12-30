@@ -14,12 +14,12 @@ public static class ImapSmtpProvider
                 SupportsThreading: false,
                 SupportsLabels: false,
                 SupportsServerSearch: true,
-                SupportsIdle: true,
+                SupportsIdle: false,
                 SupportsDrafts: true,
                 SupportsHtmlCompose: true,
                 SupportsAttachments: true,
                 SupportsCalendarInvites: false,
                 SupportsContacts: false,
                 SupportsPermanentDelete: true),
-            Status: "phase-3-baseline");
+            Status: "phase-7-hardened");
 }

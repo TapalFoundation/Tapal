@@ -54,6 +54,35 @@ public interface IGmailApiClient
         CancellationToken cancellationToken);
 }
 
+/// <summary>Reports first-page coverage as well as the fetched summaries.</summary>
+public interface IGmailMessageWindowClient
+{
+    Task<GmailMessageSummaryWindow> ListMessageWindowAsync(
+        GmailAccountSettings settings,
+        string accessToken,
+        string labelId,
+        int limit,
+        string? searchQuery,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Opt-in page contract. Legacy clients retain the one-window behavior above.
+/// The byte budget applies to the list and every metadata response in this page.
+/// </summary>
+public interface IGmailMessagePageClient
+{
+    Task<GmailMessageSummaryPage> ListMessagePageAsync(
+        GmailAccountSettings settings,
+        string accessToken,
+        string labelId,
+        int limit,
+        string? searchQuery,
+        string? pageToken,
+        int maximumJsonBytes,
+        CancellationToken cancellationToken);
+}
+
 public interface IGmailOperationReconciliationClient
 {
     Task<bool> ContainsOperationIdentityAsync(

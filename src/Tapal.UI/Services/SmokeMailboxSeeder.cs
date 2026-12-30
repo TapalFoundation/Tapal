@@ -1,7 +1,10 @@
 using System.Text;
 using Tapal.App.Diagnostics;
+using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 using Tapal.Data.Store;
+using Tapal.Platform;
+using Tapal.Providers.ImapSmtp.Configuration;
 
 namespace Tapal.App.Services;
 
@@ -9,6 +12,8 @@ public static class SmokeMailboxSeeder
 {
     public const string EnvironmentVariableName = "TAPAL_SMOKE_SEED_MAILBOX";
     private const string AccountId = "smoke-work";
+    private const string PrimaryAddress = "ceo@example.com";
+    private const string PreviewDisplayName = "Tapal synthetic preview";
     private const string InboxId = "smoke-work-inbox";
     private const string SentId = "smoke-work-sent";
     private const string DraftsId = "smoke-work-drafts";
@@ -43,23 +48,68 @@ public static class SmokeMailboxSeeder
         await SeedAsync(store, onboardingStateStore, cancellationToken);
     }
 
+    public static async Task SeedHeldAccountPreviewIfRequestedAsync(
+        ILocalMailStore store, OnboardingStateStore onboardingStateStore,
+        AccountSetupService accountSetupService, IPlatformServices platformServices,
+        TapalApplicationExtent extent, CancellationToken cancellationToken)
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable(EnvironmentVariableName), "1", StringComparison.Ordinal))
+            return;
+        if (!extent.IsMailReceivePreview || platformServices is not LocalDevelopmentPlatformServices actualPlatform)
+            throw new InvalidOperationException("The synthetic account is available only in an isolated development receive preview.");
+        _ = await accountSetupService.PrepareHeldSyntheticPreviewAccountAsync(store, actualPlatform, extent, cancellationToken);
+        await store.UpsertFoldersAsync(
+            [new MailFolder(InboxId, AccountId, "Inbox", WellKnownFolder.Inbox, "INBOX", 1, 1)],
+            cancellationToken);
+        await SeedMessageAsync(store, Message("smoke-preview-recipient-defaults", InboxId,
+            "Preview sender defaults", "rowan@example.test",
+            "This is a synthetic message. Set automatic Cc and Bcc in Settings, then review a reply or a new message. Nothing is sent from this preview.",
+            isRead: false, isFlagged: false, hasAttachment: false, minutesFromNow: -5), cancellationToken);
+        await CompleteOnboardingAsync(onboardingStateStore, cancellationToken);
+        AppStartupTrace.Write("Synthetic held-account preview seed: completed.");
+    }
+
+    // Fixture metadata is deliberately unverified. The original account owner
+    // issues its incarnation before publication; no default/revision DTO is seeded.
+    internal static StoredImapSmtpAccount CreateSyntheticPreviewAccount() => new(
+        AccountId, PreviewDisplayName, PrimaryAddress, "custom-imap-smtp",
+        "imap.example.invalid", 993, MailTransportSecurity.SslTls,
+        "smtp.example.invalid", 465, MailTransportSecurity.SslTls,
+        MailAuthenticationKind.BasicPassword, PrimaryAddress,
+        $"mail.synthetic-preview.{AccountId}.unavailable", 25, false,
+        SyncPolicy: ProductionDefaults.DefaultSyncPolicy with
+        { HeaderBatchSize = 25, BodyDownloadLimitPerFolder = 0, DownloadBodies = false },
+        Health: ProductionDefaults.NotConfiguredHealth,
+        Identities: [new MailIdentity($"{AccountId}:primary", AccountId, PrimaryAddress,
+            PreviewDisplayName, null)],
+        Aliases: ["assistant@example.test"])
+    { SpecialFolderBaseline = MailSpecialFolderViewPolicy.NewInstall };
+
     public static async Task SeedAsync(
         ILocalMailStore store,
         OnboardingStateStore onboardingStateStore,
         CancellationToken cancellationToken)
     {
+        var existingSmokeAccount = (await store.ListAccountsAsync(cancellationToken))
+            .FirstOrDefault(account => string.Equals(account.Id, AccountId, StringComparison.Ordinal));
+        var smokeAccountIncarnationId = existingSmokeAccount is not null
+            ? existingSmokeAccount.AccountIncarnationId
+            : Guid.NewGuid().ToString("N");
         await store.UpsertAccountAsync(
-            new MailAccount(AccountId, "Executive Mail", "ceo@example.com", MailProviderKind.ImapSmtp, true),
+            new MailAccount(AccountId, "Executive Mail", PrimaryAddress, MailProviderKind.ImapSmtp, true)
+            {
+                AccountIncarnationId = smokeAccountIncarnationId
+            },
             cancellationToken);
         await store.UpsertFoldersAsync(
             [
-                new MailFolder(InboxId, AccountId, "Inbox", WellKnownFolder.Inbox, "INBOX", 5, 2),
-                new MailFolder(SentId, AccountId, "Sent", WellKnownFolder.Sent, "Sent", 1, 0),
+                new MailFolder(InboxId, AccountId, "Inbox", WellKnownFolder.Inbox, "INBOX", 4, 2),
+                new MailFolder(SentId, AccountId, "Sent", WellKnownFolder.Sent, "Sent", 0, 0),
                 new MailFolder(DraftsId, AccountId, "Drafts", WellKnownFolder.Drafts, "Drafts", 0, 0),
-                new MailFolder(ArchiveId, AccountId, "Archive", WellKnownFolder.Archive, "Archive", 3, 0),
-                new MailFolder(TrashId, AccountId, "Trash", WellKnownFolder.Trash, "Trash", 0, 0),
+                new MailFolder(ArchiveId, AccountId, "Archive", WellKnownFolder.Archive, "Archive", 0, 0),
+                new MailFolder(TrashId, AccountId, "Trash", WellKnownFolder.Trash, "Trash", 1, 0),
                 new MailFolder(JunkId, AccountId, "Junk", WellKnownFolder.Junk, "Junk", 1, 0),
-                new MailFolder(ProjectId, AccountId, "Board", WellKnownFolder.Custom, "Board", 2, 0)
+                new MailFolder(ProjectId, AccountId, "Board", WellKnownFolder.Custom, "Board", 1, 0)
             ],
             cancellationToken);
         await store.UpsertLabelsAsync(
@@ -121,18 +171,31 @@ public static class SmokeMailboxSeeder
                 isRead: true,
                 isFlagged: false,
                 hasAttachment: false,
-                minutesFromNow: -240)
+                minutesFromNow: -240),
+            Message(
+                "smoke-006",
+                JunkId,
+                "Synthetic filtered promotion",
+                "promotion@example.com",
+                "A local Junk message for checking virtual All Mail membership. No provider action is requested.",
+                isRead: true,
+                isFlagged: false,
+                hasAttachment: false,
+                minutesFromNow: -300),
+            Message(
+                "smoke-007",
+                TrashId,
+                "Synthetic discarded itinerary note",
+                "travel@example.com",
+                "A local Trash message for checking virtual All Mail membership. No deletion action is requested.",
+                isRead: true,
+                isFlagged: false,
+                hasAttachment: false,
+                minutesFromNow: -360)
         };
 
         foreach (var message in messages)
-        {
-            await store.UpsertMessageAsync(message, $"raw/{message.Summary.Id}.eml", cancellationToken);
-            await store.SaveRawMimeAsync(
-                message.Summary.Id,
-                new MemoryStream(Encoding.UTF8.GetBytes(
-                    $"From: {message.Summary.From}\r\nTo: {string.Join(", ", message.Summary.To)}\r\nSubject: {message.Summary.Subject}\r\nDate: {message.Summary.Date:R}\r\n\r\n{message.PlainTextBody}")),
-                cancellationToken);
-        }
+            await SeedMessageAsync(store, message, cancellationToken);
 
         await store.SaveAttachmentAsync(
             "smoke-001",
@@ -169,10 +232,25 @@ public static class SmokeMailboxSeeder
                     DateTimeOffset.UtcNow.AddMinutes(65),
                     "Video",
                     "maya.chen@example.com",
-                    ["ceo@example.com", "maya.chen@example.com"])
+                    [PrimaryAddress, "maya.chen@example.com"])
             ],
             cancellationToken);
 
+        await CompleteOnboardingAsync(onboardingStateStore, cancellationToken);
+
+        AppStartupTrace.Write("Smoke mailbox seed: completed.");
+    }
+
+    private static async Task SeedMessageAsync(ILocalMailStore store, MailMessage message, CancellationToken cancellationToken)
+    {
+        await store.UpsertMessageAsync(message, null, cancellationToken);
+        using var rawMime = new MemoryStream(Encoding.UTF8.GetBytes(
+            $"From: {message.Summary.From}\r\nTo: {string.Join(", ", message.Summary.To)}\r\nSubject: {message.Summary.Subject}\r\nDate: {message.Summary.Date:R}\r\n\r\n{message.PlainTextBody}"));
+        await store.SaveRawMimeAsync(message.Summary.Id, rawMime, cancellationToken);
+    }
+
+    private static async Task CompleteOnboardingAsync(OnboardingStateStore onboardingStateStore, CancellationToken cancellationToken)
+    {
         await onboardingStateStore.SaveAsync(
             new PersistedOnboardingState(
                 OnboardingStateStore.CurrentSchemaVersion,
@@ -183,7 +261,11 @@ public static class SmokeMailboxSeeder
                 PersistedPrivacyChoices.Defaults),
             cancellationToken);
 
-        AppStartupTrace.Write("Smoke mailbox seed: completed.");
+        var configDirectory = onboardingStateStore.ConfigDirectory;
+        if (!string.IsNullOrWhiteSpace(configDirectory))
+        {
+            TapalOnboardingGateService.MarkCompletedInConfigDirectory(configDirectory);
+        }
     }
 
     private static MailMessage Message(
@@ -203,7 +285,7 @@ public static class SmokeMailboxSeeder
                 AccountId: AccountId,
                 FolderId: folderId,
                 From: from,
-                To: ["ceo@example.com"],
+                To: [PrimaryAddress],
                 Cc: [],
                 Subject: subject,
                 BodyPreview: body,

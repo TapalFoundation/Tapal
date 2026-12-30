@@ -1,11 +1,9 @@
 using Android.App;
 using Android.Content.Res;
+using Android.Content;
 using Android.Content.PM;
-using Android.Util;
-using Avalonia;
+using Android.OS;
 using Avalonia.Android;
-using Tapal.App.Composition;
-using Tapal.App.Diagnostics;
 
 namespace Tapal.Platform.Android;
 
@@ -17,27 +15,39 @@ namespace Tapal.Platform.Android;
     Exported = true,
     LaunchMode = LaunchMode.SingleTop,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
-public sealed class MainActivity : AvaloniaMainActivity<global::Tapal.App.App>
+public sealed class MainActivity : AvaloniaMainActivity
 {
-    private AndroidPlatformServices? platformServices;
     private DateTimeOffset? suspendedAtUtc;
 
-    protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
+    private AndroidPlatformServices? PlatformServices =>
+        (Application as TapalAndroidApplication)?.PlatformServices;
+
+    protected override void OnCreate(Bundle? savedInstanceState)
     {
-        AppStartupTrace.DiagnosticSink = static stage => Log.Info("TapalStartup", stage);
-        AndroidSqliteProvider.Configure();
-        platformServices ??= new AndroidPlatformServices(this);
-        AppStartupTrace.Write("Android.MainActivity.CustomizeAppBuilder: platform services ready.");
-        global::Tapal.App.App.ServiceProviderFactory = rootDirectory =>
-            AppCompositionRoot.Build(rootDirectory, platformServices: platformServices);
-        AppStartupTrace.Write("Android.MainActivity.CustomizeAppBuilder: service factory assigned.");
-        return base.CustomizeAppBuilder(builder).WithInterFont();
+        base.OnCreate(savedInstanceState);
+        PlatformServices?.AttachActivity(this);
+        HandleNotificationIntent(Intent);
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        HandleNotificationIntent(intent);
+    }
+
+    public override void OnRequestPermissionsResult(
+        int requestCode,
+        string[] permissions,
+        Permission[] grantResults)
+    {
+        PlatformServices?.HandleNotificationPermissionResult(requestCode, grantResults);
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     protected override void OnPause()
     {
         suspendedAtUtc = DateTimeOffset.UtcNow;
-        platformServices?.NotifyApplicationSuspending();
+        PlatformServices?.NotifyApplicationSuspending();
         base.OnPause();
     }
 
@@ -49,21 +59,28 @@ public sealed class MainActivity : AvaloniaMainActivity<global::Tapal.App.App>
             ? resumedAt - suspendedAt
             : TimeSpan.Zero;
         suspendedAtUtc = null;
-        platformServices?.RefreshAccessibilityPreferences();
-        platformServices?.NotifyApplicationResumed(suspendedDuration);
+        PlatformServices?.RefreshAccessibilityPreferences();
+        PlatformServices?.RecoverDueScheduledNotificationsAfterResume();
+        PlatformServices?.NotifyApplicationResumed(suspendedDuration);
     }
 
     public override void OnConfigurationChanged(Configuration newConfig)
     {
         base.OnConfigurationChanged(newConfig);
-        platformServices?.RefreshAccessibilityPreferences();
+        PlatformServices?.RefreshAccessibilityPreferences();
     }
 
     protected override void OnDestroy()
     {
-        platformServices?.Dispose();
-        platformServices = null;
-        AppStartupTrace.DiagnosticSink = null;
+        PlatformServices?.DetachActivity(this);
         base.OnDestroy();
+    }
+
+    private void HandleNotificationIntent(Intent? intent)
+    {
+        if (AndroidNotificationInfrastructure.TryGetActivationTarget(intent, out var target))
+        {
+            PlatformServices?.PublishNotificationActivation(target);
+        }
     }
 }

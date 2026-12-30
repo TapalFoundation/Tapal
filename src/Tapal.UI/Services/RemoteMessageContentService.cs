@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 
 namespace Tapal.App.Services;
 
@@ -12,6 +13,7 @@ public enum RemoteImageLoadOutcome
     Failed
 }
 
+/// <summary>Loaded Content is caller-owned and must be cleared after decoding or rejection.</summary>
 public sealed record RemoteImageLoadResult(
     RemoteImageLoadOutcome Outcome,
     byte[]? Content,
@@ -155,38 +157,52 @@ public sealed class RemoteMessageContentService : IRemoteMessageContentService, 
                     await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
                     bytes = await ReadBoundedAsync(stream, cancellationToken);
                 }
-                catch (InvalidDataException exception)
+                catch (RemoteImageTooLargeException)
                 {
-                    return RemoteImageLoadResult.Blocked(validation.Host, exception.Message);
+                    return RemoteImageLoadResult.Blocked(validation.Host, "The remote image exceeds Tapal's 5 MB safety limit.");
+                }
+                catch (InvalidDataException)
+                {
+                    return RemoteImageLoadResult.Blocked(validation.Host, "The remote image response could not be read safely.");
                 }
                 catch (IOException)
                 {
                     return RemoteImageLoadResult.Failed(validation.Host, "The remote image download was interrupted.");
                 }
 
-                if (!TryReadSafeRasterDimensions(bytes, contentType, out var width, out var height))
+                var transferred = false;
+                try
                 {
-                    return RemoteImageLoadResult.Blocked(validation.Host, "The response did not contain a valid supported raster image.");
-                }
+                    if (!TryReadSafeRasterDimensions(bytes, contentType, out var width, out var height))
+                    {
+                        return RemoteImageLoadResult.Blocked(validation.Host, "The response did not contain a valid supported raster image.");
+                    }
 
-                if (width <= 2 && height <= 2)
+                    if (width <= 2 && height <= 2)
+                    {
+                        return RemoteImageLoadResult.Blocked(validation.Host, "A tracking-pixel-sized image remains blocked.");
+                    }
+
+                    if (width > MaximumImageDimension ||
+                        height > MaximumImageDimension ||
+                        (long)width * height > MaximumImagePixels)
+                    {
+                        return RemoteImageLoadResult.Blocked(validation.Host, "The image dimensions exceed Tapal's safe preview budget.");
+                    }
+
+                    var loaded = new RemoteImageLoadResult(
+                        RemoteImageLoadOutcome.Loaded,
+                        bytes,
+                        contentType,
+                        validation.Host,
+                        $"Loaded a {width} by {height} image from {validation.Host}.");
+                    transferred = true;
+                    return loaded;
+                }
+                finally
                 {
-                    return RemoteImageLoadResult.Blocked(validation.Host, "A tracking-pixel-sized image remains blocked.");
+                    if (!transferred) CryptographicOperations.ZeroMemory(bytes);
                 }
-
-                if (width > MaximumImageDimension ||
-                    height > MaximumImageDimension ||
-                    (long)width * height > MaximumImagePixels)
-                {
-                    return RemoteImageLoadResult.Blocked(validation.Host, "The image dimensions exceed Tapal's safe preview budget.");
-                }
-
-                return new RemoteImageLoadResult(
-                    RemoteImageLoadOutcome.Loaded,
-                    bytes,
-                    contentType,
-                    validation.Host,
-                    $"Loaded a {width} by {height} image from {validation.Host}.");
             }
         }
 
@@ -308,27 +324,37 @@ public sealed class RemoteMessageContentService : IRemoteMessageContentService, 
             : new RemoteUriValidation(false, host, "The remote image host resolves to a local, private, or non-routable address.");
     }
 
+    private sealed class RemoteImageTooLargeException : IOException { }
+
     private static async Task<byte[]> ReadBoundedAsync(Stream stream, CancellationToken cancellationToken)
     {
         using var output = new MemoryStream();
         var buffer = new byte[32 * 1024];
-        while (true)
+        try
         {
-            var read = await stream.ReadAsync(buffer, cancellationToken);
-            if (read == 0)
+            while (true)
             {
-                break;
+                var read = await stream.ReadAsync(buffer, cancellationToken);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                if (output.Length + read > MaximumImageBytes)
+                {
+                    throw new RemoteImageTooLargeException();
+                }
+
+                output.Write(buffer, 0, read);
             }
 
-            if (output.Length + read > MaximumImageBytes)
-            {
-                throw new InvalidDataException("The remote image exceeds Tapal's 5 MB safety limit.");
-            }
-
-            output.Write(buffer, 0, read);
+            return output.ToArray();
         }
-
-        return output.ToArray();
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+            CryptographicOperations.ZeroMemory(output.GetBuffer());
+        }
     }
 
     private static bool TryReadSafeRasterDimensions(
@@ -367,8 +393,34 @@ public sealed class RemoteMessageContentService : IRemoteMessageContentService, 
         if (contentType.Equals("image/bmp", StringComparison.OrdinalIgnoreCase) &&
             bytes.Length >= 26 && bytes[0] == (byte)'B' && bytes[1] == (byte)'M')
         {
+            var headerLength = BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(14, 4));
+            if (headerLength > bytes.Length - 14)
+            {
+                return false;
+            }
+
+            // BITMAPCOREHEADER stores unsigned 16-bit dimensions. Modern DIB
+            // headers use signed 32-bit height (negative means top-down pixels).
+            if (headerLength == 12)
+            {
+                width = BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(18, 2));
+                height = BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(20, 2));
+                return width > 0 && height > 0;
+            }
+
+            if (headerLength < 40)
+            {
+                return false;
+            }
+
             width = BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(18, 4));
-            height = Math.Abs(BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(22, 4)));
+            var signedHeight = BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(22, 4));
+            if (signedHeight == int.MinValue)
+            {
+                return false;
+            }
+
+            height = Math.Abs(signedHeight);
             return width > 0 && height > 0;
         }
 

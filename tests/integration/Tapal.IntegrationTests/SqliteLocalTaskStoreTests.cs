@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Tapal.App.Services;
 using Tapal.Core.Contracts;
@@ -7,6 +8,8 @@ using Tapal.Core.Domain;
 using Tapal.Data.Store;
 using Tapal.Data.Store.Sqlite;
 using Tapal.Platform;
+
+using Tapal.Tests.Shared;
 
 namespace Tapal.IntegrationTests;
 
@@ -253,6 +256,10 @@ public sealed class SqliteLocalTaskStoreTests
             pageTimer.Stop();
             var searchTimer = Stopwatch.StartNew();
             var needle = await store.SearchAsync(
+                new LocalTaskQuery("needle board"),
+                new PageRequest(0, 40),
+                CancellationToken.None);
+            var crossField = await store.SearchAsync(
                 new LocalTaskQuery("needle phase"),
                 new PageRequest(0, 40),
                 CancellationToken.None);
@@ -266,6 +273,8 @@ public sealed class SqliteLocalTaskStoreTests
             Assert.Empty(firstPage.Items.Select(task => task.Id).Intersect(secondPage.Items.Select(task => task.Id)));
             Assert.Equal(10, needle.Total);
             Assert.All(needle.Items, task => Assert.Contains("Needle", task.Title, StringComparison.Ordinal));
+            Assert.Equal(0, crossField.Total);
+            Assert.Empty(crossField.Items);
             Assert.True(pageTimer.Elapsed < TimeSpan.FromSeconds(5), $"Task paging took {pageTimer.Elapsed}.");
             Assert.True(searchTimer.Elapsed < TimeSpan.FromSeconds(5), $"Task search took {searchTimer.Elapsed}.");
             Assert.True(
@@ -360,66 +369,68 @@ public sealed class SqliteLocalTaskStoreTests
     public async Task Sqlite_full_task_write_is_redacted_and_recovers_without_deleting_existing_data()
     {
         var root = Directory.CreateTempSubdirectory("tapal-sqlite-task-full-").FullName;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        Process? child = null;
         try
         {
             var platform = new LocalDevelopmentPlatformServices(root);
             var store = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
             var baseline = await store.SaveAsync(
-                new LocalTaskDraft(null, "Preserve before full storage", string.Empty, LocalTaskStatus.Open),
-                CancellationToken.None);
+                new LocalTaskDraft(null, "Preserve before full storage", "Synthetic baseline notes", LocalTaskStatus.Open),
+                timeout.Token);
             var databasePath = Path.Combine(platform.Paths.DataDirectory, "local-tasks.db");
-            await using (var connection = new SqliteConnection(
-                             new SqliteConnectionStringBuilder
-                             {
-                                 DataSource = databasePath,
-                                 Mode = SqliteOpenMode.ReadWriteCreate,
-                                 Pooling = true
-                             }.ToString()))
+
+            // max_page_count belongs to a connection. The child installs an
+            // exact-database native callback so every fresh production handle
+            // receives the cap, without pooling or a product test-only seam.
+            var hostAssembly = TestHostArtifacts.Require(TestHostArtifact.ReplayCrashHost);
+            var startInfo = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
             {
-                await connection.OpenAsync();
-                await using var pageCountCommand = connection.CreateCommand();
-                pageCountCommand.CommandText = "PRAGMA page_count;";
-                var pageCount = Convert.ToInt64(await pageCountCommand.ExecuteScalarAsync());
-                await using var limitCommand = connection.CreateCommand();
-                limitCommand.CommandText = $"PRAGMA max_page_count = {pageCount};";
-                await limitCommand.ExecuteScalarAsync();
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            foreach (var argument in new[] { hostAssembly, "--task-full-fixture", root, baseline.Id })
+            {
+                startInfo.ArgumentList.Add(argument);
             }
 
-            LocalStoreFailureException? failure = null;
-            for (var index = 0; index < 512 && failure is null; index++)
-            {
-                try
-                {
-                    await store.SaveAsync(
-                        new LocalTaskDraft(
-                            null,
-                            $"Capacity probe {index:D3}",
-                            new string('X', 8_000),
-                            LocalTaskStatus.Open),
-                        CancellationToken.None);
-                }
-                catch (LocalStoreFailureException exception)
-                {
-                    failure = exception;
-                }
-            }
-
-            Assert.NotNull(failure);
-            Assert.Equal(LocalStoreFailureKind.DiskFull, failure.Kind);
-            Assert.Contains("free storage", failure.UserAction, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(root, failure.Message, StringComparison.Ordinal);
+            child = Process.Start(startInfo);
+            Assert.NotNull(child);
+            var stdout = child.StandardOutput.ReadToEndAsync(timeout.Token);
+            var stderr = child.StandardError.ReadToEndAsync(timeout.Token);
+            await child.WaitForExitAsync(timeout.Token).WaitAsync(TimeSpan.FromSeconds(40));
+            Assert.True(child.ExitCode == 0, await stderr);
+            var line = Assert.Single((await stdout).Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                value => value.StartsWith("TASK_FULL_RESULT ", StringComparison.Ordinal));
+            using var result = JsonDocument.Parse(line["TASK_FULL_RESULT ".Length..]);
+            var evidence = result.RootElement;
+            Assert.Equal(13, evidence.GetProperty("SqliteErrorCode").GetInt32());
+            Assert.Equal("DiskFull", evidence.GetProperty("FailureKind").GetString());
+            Assert.Contains("free storage", evidence.GetProperty("UserAction").GetString(), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(root, evidence.GetProperty("Message").GetString(), StringComparison.Ordinal);
+            Assert.True(evidence.GetProperty("AffectedConnections").GetInt32() > 0);
+            Assert.Equal(JsonValueKind.Null, evidence.GetProperty("CallbackFailure").ValueKind);
+            Assert.True(evidence.GetProperty("Unregistered").GetBoolean());
+            Assert.True(evidence.GetProperty("BaselinePreserved").GetBoolean());
+            var recovered = JsonSerializer.Deserialize<LocalTaskItem>(evidence.GetProperty("Recovered").GetRawText());
+            Assert.NotNull(recovered);
             Assert.True(File.Exists(databasePath));
 
-            SqliteConnection.ClearAllPools();
             var reopened = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
-            Assert.NotNull(await reopened.GetAsync(baseline.Id, CancellationToken.None));
-            var recovered = await reopened.SaveAsync(
-                new LocalTaskDraft(null, "Saved after capacity recovery", string.Empty, LocalTaskStatus.Open),
-                CancellationToken.None);
-            Assert.NotNull(await reopened.GetAsync(recovered.Id, CancellationToken.None));
+            Assert.Equal(baseline, await reopened.GetAsync(baseline.Id, timeout.Token));
+            Assert.Equal(recovered, await reopened.GetAsync(recovered.Id, timeout.Token));
         }
         finally
         {
+            if (child is { HasExited: false })
+            {
+                child.Kill(entireProcessTree: true);
+                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+
+            child?.Dispose();
             DeleteTemporaryRoot(root);
         }
     }

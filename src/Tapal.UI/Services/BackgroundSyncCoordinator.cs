@@ -1,17 +1,30 @@
 using System.Collections.Concurrent;
+using Innvt.Framework.Abstractions.Services;
+using Innvt.Framework.Core.Services;
 using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 using Tapal.Data.Store;
+using Tapal.Platform;
 using Tapal.Providers.Gmail;
 using Tapal.Providers.Graph;
 using Tapal.Providers.ImapSmtp.Sync;
-using Tapal.Providers.OAuth;
 
 namespace Tapal.App.Services;
 
-public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
+// Purpose-only carrier on the original awaited worker/view/VM route. Public
+// SyncHealth and replay records retain their old constructor/equality/wire.
+internal sealed class OriginalSyncCycleResult(
+    IReadOnlyDictionary<string, SyncHealth> accountHealth,
+    OriginalSubscriptionCompletionInvocation? completionEvidence)
+{
+    internal IReadOnlyDictionary<string, SyncHealth> AccountHealth { get; } = accountHealth;
+    internal OriginalSubscriptionCompletionInvocation? CompletionEvidence { get; } = completionEvidence;
+}
+
+public sealed partial class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
 {
     private readonly AccountConfigurationStore configurationStore;
+    private readonly TapalApplicationExtent applicationExtent;
     private readonly ImapSmtpSyncService imapSmtpSyncService;
     private readonly GmailSyncService gmailSyncService;
     private readonly GraphMailSyncService graphMailSyncService;
@@ -22,19 +35,52 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
         AccountConfigurationStore configurationStore,
         ImapSmtpSyncService imapSmtpSyncService,
         GmailSyncService gmailSyncService,
-        GraphMailSyncService graphMailSyncService)
+        GraphMailSyncService graphMailSyncService, TapalApplicationExtent? applicationExtent = null,
+        Func<MailRuleService>? futureRoutingRules = null,
+        TapalSyncCursorConflictService? cursorConflictGuard = null)
     {
         this.configurationStore = configurationStore;
+        this.applicationExtent = applicationExtent ?? TapalApplicationExtent.Full;
         this.imapSmtpSyncService = imapSmtpSyncService;
         this.gmailSyncService = gmailSyncService;
         this.graphMailSyncService = graphMailSyncService;
+        this.futureRoutingRules = futureRoutingRules;
+        CursorConflictGuard = cursorConflictGuard ?? new TapalSyncCursorConflictService();
     }
+
+    public TapalSyncCursorConflictService CursorConflictGuard { get; }
+
+    public SyncEventAdmissionOutcome EvaluateIncomingSyncEvent(
+        string streamId,
+        SyncIncomingEventEnvelope envelope,
+        DateTimeOffset observedUtc,
+        SyncConflictResolutionPolicy requestedEditPolicy = SyncConflictResolutionPolicy.DomainValidatedMerge) =>
+        CursorConflictGuard.EvaluateIncomingEvent(streamId, envelope, observedUtc, requestedEditPolicy);
+
+    public SyncCursorSnapshot AcknowledgeMaterializedSyncCursor(
+        string streamId,
+        string? materializedCursor,
+        long sequenceGeneration,
+        DateTimeOffset verifiedUtc,
+        bool clearResolvedGap = false) =>
+        CursorConflictGuard.AcknowledgeMaterializedCursor(
+            streamId,
+            materializedCursor,
+            sequenceGeneration,
+            verifiedUtc,
+            clearResolvedGap);
 
     public IReadOnlyDictionary<string, SyncHealth> AccountHealth => accountHealth;
 
-    public async Task<SyncHealth> SyncAccountAsync(
-        string accountId,
-        CancellationToken cancellationToken)
+    public Task<SyncHealth> SyncAccountAsync(string accountId, CancellationToken cancellationToken) =>
+        SyncAccountCoreAsync(accountId,cancellationToken,completionEvidence:null);
+
+    internal Task<SyncHealth> SyncAccountWithOriginalCompletionAsync(string accountId,
+        OriginalSubscriptionCompletionInvocation completionEvidence, CancellationToken token) =>
+        SyncAccountCoreAsync(accountId,token,completionEvidence);
+
+    private async Task<SyncHealth> SyncAccountCoreAsync(string accountId,
+        CancellationToken cancellationToken, OriginalSubscriptionCompletionInvocation? completionEvidence)
     {
         var account = (await configurationStore.ListAsync(cancellationToken))
             .FirstOrDefault(item => item.AccountId == accountId);
@@ -45,7 +91,14 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
                 LastSuccessfulSync: null,
                 LastAttemptAt: DateTimeOffset.UtcNow,
                 UserAction: "Add or reconnect this account.",
-                LastError: $"Account '{accountId}' is not configured.");
+                LastError: "This account is not configured.");
+        }
+
+        if (AccountConfigurationStore.IsConnectionVerificationHeld(account))
+        {
+            var held = AccountConfigurationStore.ConnectionVerificationHoldHealth(account);
+            accountHealth[account.AccountId] = held;
+            return held;
         }
 
         if (!(account.SyncPolicy?.IsEnabled ?? true))
@@ -55,18 +108,29 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
             return paused;
         }
 
-        return await SyncConfiguredAccountOnceAsync(account, cancellationToken);
+        return await SyncConfiguredAccountOnceAsync(account, cancellationToken,completionEvidence);
     }
 
-    public async Task<IReadOnlyDictionary<string, SyncHealth>> SyncAllAsync(
-        CancellationToken cancellationToken)
+    public Task<IReadOnlyDictionary<string, SyncHealth>> SyncAllAsync(CancellationToken cancellationToken) =>
+        SyncAllCoreAsync(cancellationToken,completionEvidence:null);
+
+    internal Task<IReadOnlyDictionary<string, SyncHealth>> SyncAllWithOriginalCompletionAsync(
+        OriginalSubscriptionCompletionInvocation completionEvidence, CancellationToken token) =>
+        SyncAllCoreAsync(token,completionEvidence);
+
+    private async Task<IReadOnlyDictionary<string, SyncHealth>> SyncAllCoreAsync(
+        CancellationToken cancellationToken, OriginalSubscriptionCompletionInvocation? completionEvidence)
     {
         var accounts = await configurationStore.ListAsync(cancellationToken);
         foreach (var account in accounts)
         {
-            if (account.SyncPolicy?.IsEnabled ?? true)
+            if (AccountConfigurationStore.IsConnectionVerificationHeld(account))
             {
-                await SyncConfiguredAccountOnceAsync(account, cancellationToken);
+                accountHealth[account.AccountId] = AccountConfigurationStore.ConnectionVerificationHoldHealth(account);
+            }
+            else if (account.SyncPolicy?.IsEnabled ?? true)
+            {
+                await SyncConfiguredAccountOnceAsync(account, cancellationToken,completionEvidence);
             }
             else
             {
@@ -88,7 +152,8 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
 
     private async Task<SyncHealth> SyncConfiguredAccountOnceAsync(
         StoredImapSmtpAccount account,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        OriginalSubscriptionCompletionInvocation? completionEvidence = null)
     {
         var gate = accountSyncGates.GetOrAdd(account.AccountId, _ => new SemaphoreSlim(1, 1));
         var acquiredImmediately = await gate.WaitAsync(0, cancellationToken);
@@ -99,13 +164,6 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
 
         try
         {
-            if (!acquiredImmediately &&
-                accountHealth.TryGetValue(account.AccountId, out var completedHealth) &&
-                completedHealth.State != SyncHealthState.Syncing)
-            {
-                return completedHealth;
-            }
-
             var latest = (await configurationStore.ListAsync(cancellationToken))
                 .FirstOrDefault(item => item.AccountId == account.AccountId);
             if (latest is null)
@@ -115,7 +173,14 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
                     LastSuccessfulSync: null,
                     LastAttemptAt: DateTimeOffset.UtcNow,
                     UserAction: "Add or reconnect this account.",
-                    LastError: $"Account '{account.AccountId}' is not configured.");
+                    LastError: "This account is not configured.");
+            }
+
+            if (AccountConfigurationStore.IsConnectionVerificationHeld(latest))
+            {
+                var held = AccountConfigurationStore.ConnectionVerificationHoldHealth(latest);
+                accountHealth[latest.AccountId] = held;
+                return held;
             }
 
             if (!(latest.SyncPolicy?.IsEnabled ?? true))
@@ -123,6 +188,55 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
                 var paused = PausedHealth(latest);
                 accountHealth[latest.AccountId] = paused;
                 return paused;
+            }
+
+            if (!acquiredImmediately &&
+                accountHealth.TryGetValue(account.AccountId, out var completedHealth) &&
+                completedHealth.State != SyncHealthState.Syncing)
+            {
+                return completedHealth;
+            }
+
+            if (completionEvidence is not null)
+            {
+                var originalOwner=configurationStore.TryAcquireAccountSyncLease(latest.AccountId);
+                if (originalOwner is null)
+                {
+                    var syncingElsewhere=SyncingElsewhereHealth(latest);
+                    accountHealth[latest.AccountId]=syncingElsewhere;
+                    return syncingElsewhere;
+                }
+                OriginalSubscriptionAccountReturn<SyncHealth>? actualReturn=null;
+                Exception? accountFailure=null;
+                try
+                {
+                    actualReturn=completionEvidence.StartAccountReturn(originalOwner,latest.AccountId,
+                        (capture,ct)=>SyncConfiguredAccountAsync(latest,originalOwner,ct,completionCapture:capture),
+                        cancellationToken);
+                    var health=await actualReturn.TakeResultAsync();
+                    // The original invocation owns its compact envelope BEFORE
+                    // another account starts. This handle is borrowed only.
+                    _=actualReturn.TakeClosedEvidence();
+                    return health;
+                }
+                catch(Exception originalFailure)
+                {
+                    accountFailure=originalFailure;
+                    throw;
+                }
+                finally
+                {
+                    try
+                    {
+                        if(actualReturn is null)await originalOwner.DisposeAsync();
+                        else await actualReturn.RejectAsync();
+                    }
+                    catch(Exception retirement)
+                    {
+                        if(accountFailure is not null)throw new AggregateException(accountFailure,retirement);
+                        throw;
+                    }
+                }
             }
 
             await using var processLease = configurationStore.TryAcquireAccountSyncLease(latest.AccountId);
@@ -133,7 +247,7 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
                 return syncingElsewhere;
             }
 
-            return await SyncConfiguredAccountAsync(latest, cancellationToken);
+            return await SyncConfiguredAccountAsync(latest, processLease, cancellationToken);
         }
         finally
         {
@@ -142,15 +256,22 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
     }
 
     private async Task<SyncHealth> SyncConfiguredAccountAsync(
-        StoredImapSmtpAccount account,
-        CancellationToken cancellationToken)
+        StoredImapSmtpAccount account, ProviderAccountWriterLease owner,
+        CancellationToken cancellationToken,
+        OriginalAccountSyncClaim? expectedOriginal = null,
+        OriginalAccountSyncExecution? originalExecution = null,
+        OriginalSubscriptionAccountCaptureContext? completionCapture = null)
     {
         var startedAt = DateTimeOffset.UtcNow;
         var staged = await configurationStore.UpdateAsync(
             account.AccountId,
             current =>
             {
-                if (!(current.SyncPolicy?.IsEnabled ?? true))
+                if (expectedOriginal is not null && !expectedOriginal.Matches(current))
+                    throw new OriginalAccountStageMismatchException();
+                if (expectedOriginal is not null && originalExecution is not null)
+                    originalExecution.StagedOriginal = true;
+                if (AccountConfigurationStore.IsConnectionVerificationHeld(current) || !(current.SyncPolicy?.IsEnabled ?? true))
                 {
                     return current;
                 }
@@ -174,6 +295,17 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
             return RemovedDuringSyncHealth(account, startedAt);
         }
 
+        if (expectedOriginal is not null &&
+            (originalExecution?.StagedOriginal != true || !expectedOriginal.Matches(staged)))
+            return OriginalAccountChangedHealth(account.AccountId, startedAt);
+
+        if (AccountConfigurationStore.IsConnectionVerificationHeld(staged))
+        {
+            var held = AccountConfigurationStore.ConnectionVerificationHoldHealth(staged);
+            accountHealth[staged.AccountId] = held;
+            return held;
+        }
+
         if (!(staged.SyncPolicy?.IsEnabled ?? true))
         {
             var paused = PausedHealth(staged);
@@ -184,26 +316,101 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
         account = staged;
         accountHealth[account.AccountId] = account.Health!;
 
+        ProviderSyncSummary? providerProgress = null;
+        var postReplayRetainedObservationUncertain = false;
         try
         {
             var policy = account.SyncPolicy ?? ProductionDefaults.DefaultSyncPolicy;
-            var summary = await SyncProviderAsync(account, policy, cancellationToken);
-            var replay = await ReplayQueuedOperationsAsync(account, policy, cancellationToken);
+            // The staged configuration result is the logical effect-start
+            // snapshot. Retained writer ownership prevents a different
+            // connection/principal/incarnation from taking this account while
+            // provider and replay work use this exact staged value.
+            if (originalExecution is not null) originalExecution.ProviderMayHaveStarted = true;
+            var summary = await SyncProviderAsync(account, policy, owner, cancellationToken);
+            providerProgress = ProviderSyncPresentation.ForAccount(summary, account.AccountId);
+            if (ProviderSyncPresentation.RequiresRecovery(providerProgress))
+            {
+                var held = ProviderSyncPresentation.WithProgress(new SyncHealth(
+                    SyncHealthState.ManualActionRequired,
+                    account.Health?.LastSuccessfulSync,
+                    summary.CompletedAt,
+                    UserAction: "Review retained content publication state before retrying this account.",
+                    LastError: "Provider sync stopped for content recovery review; acknowledged changes remain saved.",
+                    NextRetryAt: null,
+                    RetryStatus: "Provider sync is incomplete. Queued operations were not replayed.",
+                    ConsecutiveFailureCount: account.Health?.ConsecutiveFailureCount ?? 0), providerProgress);
+                return await PersistHealthIfActiveAsync(account.AccountId, held,
+                    "Sync stopped for content recovery review; queued operations were not replayed. " +
+                    ProviderSyncPresentation.Describe(providerProgress), summary.CompletedAt, cancellationToken);
+            }
+            var replayAllowed = applicationExtent.Availability(TapalAppEffect.ProviderMailChanges).IsAvailable;
+            if (replayAllowed && originalExecution is not null) originalExecution.ReplayMayHaveStarted = true;
+            // An empty summary is only this process's no-replay observation. No
+            // eligible claim, queued-row change or provider write occurred here.
+            var replay = replayAllowed
+                ? await ReplayQueuedOperationsAsync(account, policy, owner, cancellationToken,completionCapture)
+                : new ProviderOperationReplaySummary(0, 0, 0, DateTimeOffset.UtcNow);
+            var retainedObservationFailedAfterReplayFailure = false;
+
+            if (!IsNativeGmail(account) && !IsNativeGraph(account))
+            {
+                // Replay can issue a retained destination case after the
+                // newest-window summary was observed. Recheck under this same
+                // account owner before assigning a successful-sync timestamp.
+                postReplayRetainedObservationUncertain = true;
+                try
+                {
+                    var retained = await imapSmtpSyncService.HasRetainedDestinationScanIntentWithWriterAsync(
+                        AccountConfigurationStore.ToSettings(account), owner, cancellationToken);
+                    var accepted = providerProgress ?? throw new InvalidDataException("Provider sync returned no account progress.");
+                    providerProgress = accepted with
+                    {
+                        HasRetainedImapDestinationScanIntent = accepted.HasRetainedImapDestinationScanIntent || retained
+                    };
+                    postReplayRetainedObservationUncertain = false;
+                }
+                catch (Exception error) when (error is not OperationCanceledException && replay.Failed > 0)
+                {
+                    // Keep an already acknowledged replay failure primary. The
+                    // retained state is unknown, so do not stamp a new success.
+                    retainedObservationFailedAfterReplayFailure = true;
+                    System.Diagnostics.Debug.WriteLine($"Post-replay retained-state observation failed: {error.GetType().Name}");
+                }
+            }
 
             var health = replay.Failed > 0
                 ? new SyncHealth(
                     SyncHealthState.Faulted,
-                    summary.CompletedAt,
+                    retainedObservationFailedAfterReplayFailure ? account.Health?.LastSuccessfulSync :
+                        ProviderSyncPresentation.SuccessfulCompletion(providerProgress) ?? account.Health?.LastSuccessfulSync,
                     replay.CompletedAt,
                     UserAction: "Open account settings and review queued provider actions.",
-                    LastError: $"{replay.Failed} queued operation(s) failed to replay.",
+                    LastError: $"{replay.Failed} queued operation(s) failed to replay." +
+                        (replay.HasHeldReview ? " Other mail actions remain held for review." : string.Empty) +
+                        (retainedObservationFailedAfterReplayFailure
+                            ? " Retained local recovery state could not be inspected." : string.Empty),
                     NextRetryAt: replay.CompletedAt.AddMinutes(10),
-                    RetryStatus: "Tapal will retry queued operations on the next sync after you review provider actions.",
+                    RetryStatus: "Tapal will retry queued operations on the next sync after you review provider actions." +
+                        (retainedObservationFailedAfterReplayFailure
+                            ? " Review local mail recovery state in Diagnostics before retrying." : string.Empty),
                     ConsecutiveFailureCount: (account.Health?.ConsecutiveFailureCount ?? 0) + 1)
+                : replay.HasHeldReview
+                    ? new SyncHealth(
+                        SyncHealthState.ManualActionRequired,
+                        ProviderSyncPresentation.SuccessfulCompletion(providerProgress) ?? account.Health?.LastSuccessfulSync,
+                        replay.CompletedAt,
+                        UserAction: "Open Settings > Diagnostics to review held mail actions and their provider state.",
+                        LastError: "One or more queued mail actions remain held for review." +
+                            (replay.Conflicted > 0
+                                ? $" {replay.Conflicted} other queued operation(s) stopped after a remote message change."
+                                : string.Empty),
+                        NextRetryAt: null,
+                        RetryStatus: "Mail sync completed; held actions will not retry automatically.",
+                        ConsecutiveFailureCount: 0)
                 : replay.Conflicted > 0
                     ? new SyncHealth(
                         SyncHealthState.Connected,
-                        summary.CompletedAt,
+                        ProviderSyncPresentation.SuccessfulCompletion(providerProgress) ?? account.Health?.LastSuccessfulSync,
                         replay.CompletedAt,
                         UserAction: "Open Settings > Diagnostics to review and dismiss the stopped mail action.",
                         LastError: $"{replay.Conflicted} queued operation(s) stopped because provider mail or its destination changed.",
@@ -212,52 +419,83 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
                         ConsecutiveFailureCount: 0)
                     : new SyncHealth(
                         SyncHealthState.Connected,
-                        summary.CompletedAt,
+                        ProviderSyncPresentation.SuccessfulCompletion(providerProgress) ?? account.Health?.LastSuccessfulSync,
                         replay.CompletedAt,
                         UserAction: null,
                         LastError: null,
-                        RetryStatus: "Account is up to date.",
+                        RetryStatus: summary.ContentOutcomes is null ? "Account is up to date." : "Selected sync work completed.",
                         ConsecutiveFailureCount: 0);
+            if (!replayAllowed && health.State == SyncHealthState.Connected)
+                health = health with { RetryStatus = "Receiving completed; outgoing provider actions remain paused in this preview." };
+            health = ProviderSyncPresentation.WithProgress(health, providerProgress);
             return await PersistHealthIfActiveAsync(
                 account.AccountId,
                 health,
                 replay.Failed > 0
                     ? $"{replay.Failed} queued operation(s) failed after provider sync."
-                    : replay.Conflicted > 0
-                        ? $"Sync completed; {replay.Conflicted} queued operation(s) stopped after a remote message change."
-                        : $"Sync completed: {summary.FoldersDiscovered} folder(s), {summary.MessagesImported} message(s).",
+                    : replay.HasHeldReview
+                        ? "Mail sync completed; one or more queued mail actions remain held for review."
+                        : replay.Conflicted > 0
+                            ? $"Sync completed; {replay.Conflicted} queued operation(s) stopped after a remote message change."
+                            : providerProgress?.HasRetainedImapDestinationScanIntent == true
+                                ? "Sync observed a retained IMAP destination recovery case; review is required. " + ProviderSyncPresentation.Describe(providerProgress)
+                            : ProviderSyncPresentation.RequiresSummaryReview(providerProgress)
+                                ? "Sync left provider data unverified or unapplied; review is required. " + ProviderSyncPresentation.Describe(providerProgress)
+                                : (replayAllowed ? "Sync completed. " : "Receiving completed; outgoing provider actions remain paused. ") + ProviderSyncPresentation.Describe(providerProgress),
                 replay.CompletedAt,
                 cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception)
         {
+            completionCapture?.RecordBodyFailure(exception);
+            var progress = ProviderSyncPresentation.SafeProgress(exception, providerProgress, account.AccountId);
             var stoppedAt = DateTimeOffset.UtcNow;
             var stopped = new SyncHealth(
                 SyncHealthState.Ready,
-                account.Health?.LastSuccessfulSync,
+                (postReplayRetainedObservationUncertain ? null :
+                    ProviderSyncPresentation.SuccessfulCompletion(providerProgress)) ?? account.Health?.LastSuccessfulSync,
                 stoppedAt,
                 UserAction: "Refresh this account when you are ready to try again.",
                 LastError: null,
                 NextRetryAt: stoppedAt,
-                RetryStatus: "Sync stopped safely before Tapal scheduled another attempt.",
+                RetryStatus: "Sync stopped; acknowledged changes remain saved.",
                 ConsecutiveFailureCount: account.Health?.ConsecutiveFailureCount ?? 0);
-            await PersistHealthIfActiveAsync(
-                account.AccountId,
-                stopped,
-                "Sync was stopped before completion.",
-                stoppedAt,
-                CancellationToken.None);
+            stopped = ProviderSyncPresentation.WithProgress(stopped, progress);
+            try
+            {
+                await PersistHealthIfActiveAsync(account.AccountId, stopped,
+                    "Sync was stopped before completion. " + ProviderSyncPresentation.Describe(progress),
+                    stoppedAt, CancellationToken.None);
+            }
+            catch (Exception persistenceError)
+            {
+                accountHealth[account.AccountId] = stopped;
+                System.Diagnostics.Debug.WriteLine($"Sync cancellation health persistence failed: {persistenceError.GetType().Name}");
+            }
             throw;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            var fault = ToUserActionableHealth(exception, account, startedAt);
-            return await PersistHealthIfActiveAsync(
-                account.AccountId,
-                fault,
-                SyncFailureSummary(fault),
-                startedAt,
-                cancellationToken);
+            completionCapture?.RecordBodyFailure(exception);
+            var progress = ProviderSyncPresentation.SafeProgress(exception, providerProgress, account.AccountId);
+            var cause = ProviderSyncPresentation.Cause(exception);
+            var fault = ToUserActionableHealth(cause, account, startedAt);
+            if (!postReplayRetainedObservationUncertain &&
+                ProviderSyncPresentation.SuccessfulCompletion(providerProgress) is { } completedAt)
+                fault = fault with { LastSuccessfulSync = completedAt };
+            fault = ProviderSyncPresentation.WithProgress(fault, progress);
+            try
+            {
+                return await PersistHealthIfActiveAsync(account.AccountId, fault,
+                    SyncFailureSummary(fault, cause) + " " + ProviderSyncPresentation.Describe(progress),
+                    DateTimeOffset.UtcNow, cancellationToken);
+            }
+            catch (Exception persistenceError)
+            {
+                accountHealth[account.AccountId] = fault;
+                System.Diagnostics.Debug.WriteLine($"Sync failure health persistence failed: {persistenceError.GetType().Name}");
+                return fault;
+            }
         }
     }
 
@@ -271,7 +509,7 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
         var persisted = await configurationStore.UpdateAsync(
             accountId,
             current =>
-                (current.SyncPolicy?.IsEnabled ?? true)
+                !AccountConfigurationStore.IsConnectionVerificationHeld(current) && (current.SyncPolicy?.IsEnabled ?? true)
                     ? SyncHealthTimeline.WithHealthEvent(current, health, summary, occurredAt)
                     : current,
             cancellationToken);
@@ -279,6 +517,13 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
         {
             accountHealth.TryRemove(accountId, out _);
             return RemovedDuringSyncHealth(accountId, health.LastSuccessfulSync, occurredAt);
+        }
+
+        if (AccountConfigurationStore.IsConnectionVerificationHeld(persisted))
+        {
+            var held = AccountConfigurationStore.ConnectionVerificationHoldHealth(persisted);
+            accountHealth[accountId] = held;
+            return held;
         }
 
         if (!(persisted.SyncPolicy?.IsEnabled ?? true))
@@ -345,63 +590,76 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
 
     private Task<ProviderSyncSummary> SyncProviderAsync(
         StoredImapSmtpAccount account,
-        SyncPolicy policy,
+        SyncPolicy policy, ProviderAccountWriterLease owner,
         CancellationToken cancellationToken)
     {
         if (IsNativeGmail(account))
         {
-            return gmailSyncService.SyncAsync(
+            HostOAuthInteractiveCapability.RequireProviderAccess(cancellationToken);
+            return gmailSyncService.SyncWithWriterAsync(
                 ToGmailSettings(account, policy),
                 new GmailSyncOptions(
                     DownloadBodies: policy.DownloadBodies,
                     BodyDownloadLimitPerLabel: policy.BodyDownloadLimitPerFolder),
-                cancellationToken);
+                owner, cancellationToken);
         }
 
         if (IsNativeGraph(account))
         {
-            return graphMailSyncService.SyncAsync(
+            HostOAuthInteractiveCapability.RequireProviderAccess(cancellationToken);
+            return graphMailSyncService.SyncWithWriterAsync(
                 ToGraphSettings(account, policy),
                 new GraphSyncOptions(
                     DownloadBodies: policy.DownloadBodies,
                     BodyDownloadLimitPerFolder: policy.BodyDownloadLimitPerFolder),
-                cancellationToken);
+                owner, cancellationToken);
         }
 
-        return imapSmtpSyncService.SyncAsync(
+        return imapSmtpSyncService.SyncWithWriterAsync(
             AccountConfigurationStore.ToSettings(account),
             new ImapSmtpSyncOptions(
                 DownloadBodies: policy.DownloadBodies,
                 BodyDownloadLimitPerFolder: policy.BodyDownloadLimitPerFolder,
-                UseIdleWhenAvailable: policy.UsePushWhenAvailable),
-            cancellationToken);
+                UseIdleWhenAvailable: false),
+            owner, cancellationToken);
     }
 
     private Task<ProviderOperationReplaySummary> ReplayQueuedOperationsAsync(
         StoredImapSmtpAccount account,
-        SyncPolicy policy,
-        CancellationToken cancellationToken)
+        SyncPolicy policy, ProviderAccountWriterLease owner,
+        CancellationToken cancellationToken,
+        OriginalSubscriptionAccountCaptureContext? completionCapture = null)
     {
         var replayLimit = Math.Clamp(policy.HeaderBatchSize, 25, 250);
+        if(completionCapture is not null)
+        {
+            if(IsNativeGmail(account))return gmailSyncService.ReplayWithWriterAsync(
+                ToGmailSettings(account,policy),replayLimit,owner,completionCapture,cancellationToken);
+            if(IsNativeGraph(account))return graphMailSyncService.ReplayWithWriterAsync(
+                ToGraphSettings(account,policy),replayLimit,owner,completionCapture,cancellationToken);
+            return imapSmtpSyncService.ReplayWithWriterAsync(AccountConfigurationStore.ToSettings(account),
+                replayLimit,owner,completionCapture,cancellationToken);
+        }
         if (IsNativeGmail(account))
         {
-            return gmailSyncService.ReplayQueuedOperationsAsync(
+            return gmailSyncService.ReplayWithWriterAsync(
                 ToGmailSettings(account, policy),
                 replayLimit,
+                owner,
                 cancellationToken);
         }
 
         if (IsNativeGraph(account))
         {
-            return graphMailSyncService.ReplayQueuedOperationsAsync(
+            return graphMailSyncService.ReplayWithWriterAsync(
                 ToGraphSettings(account, policy),
                 replayLimit,
-                cancellationToken);
+                owner, cancellationToken);
         }
 
-        return imapSmtpSyncService.ReplayQueuedOperationsAsync(
+        return imapSmtpSyncService.ReplayWithWriterAsync(
             AccountConfigurationStore.ToSettings(account),
-            replayLimit,
+            replayLimit, owner,
             cancellationToken);
     }
 
@@ -421,7 +679,14 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
             DisplayName: account.DisplayName,
             EmailAddress: account.EmailAddress,
             CredentialSecretName: account.SecretName,
-            MaxMessagesPerLabel: Math.Clamp(policy.HeaderBatchSize, 25, 1000));
+            MaxMessagesPerLabel: Math.Clamp(policy.HeaderBatchSize, 25, 500))
+        {
+            AccountIncarnationId = account.AccountIncarnationId,
+            InitialSpecialFolderPolicy = account.InitialSpecialFolderChoice ?? account.SpecialFolderBaseline ?? MailSpecialFolderViewPolicy.ExistingInstall,
+            InitialSpecialFolderBaselineNewInstall = account.SpecialFolderBaseline == MailSpecialFolderViewPolicy.NewInstall,
+            GooglePrincipal = account.GooglePrincipal,
+            WriterGeneration = account.WriterGeneration
+        };
 
     private static GraphAccountSettings ToGraphSettings(
         StoredImapSmtpAccount account,
@@ -434,7 +699,14 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
             MaxMessagesPerFolder: Math.Clamp(policy.HeaderBatchSize, 25, 1000),
             ContactFolderId: account.ContactFolderSelection?.IsSpecificFolder == true
                 ? account.ContactFolderSelection.FolderId
-                : null);
+                : null)
+        {
+            AccountIncarnationId = account.AccountIncarnationId,
+            InitialSpecialFolderPolicy = account.InitialSpecialFolderChoice ?? account.SpecialFolderBaseline ?? MailSpecialFolderViewPolicy.ExistingInstall,
+            InitialSpecialFolderBaselineNewInstall = account.SpecialFolderBaseline == MailSpecialFolderViewPolicy.NewInstall,
+            MicrosoftPrincipal = account.MicrosoftPrincipal,
+            WriterGeneration = account.WriterGeneration
+        };
 
     private static SyncHealth ToUserActionableHealth(
         Exception exception,
@@ -454,11 +726,29 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
                 ConsecutiveFailureCount: (account.Health?.ConsecutiveFailureCount ?? 0) + 1);
         }
 
+        if (HostOAuthInteractiveCapability.IsMobileUnavailable &&
+            exception is MobileOAuthProviderUnavailableException)
+        {
+            return new SyncHealth(
+                SyncHealthState.ManualActionRequired,
+                account.Health?.LastSuccessfulSync,
+                attemptedAt,
+                UserAction: "Use Tapal on a supported desktop host until mobile provider access is available.",
+                LastError: HostOAuthInteractiveCapability.MobileProviderAccessUnavailableMessage,
+                NextRetryAt: null,
+                RetryStatus: "Automatic provider sync is held on this mobile build.",
+                ConsecutiveFailureCount: (account.Health?.ConsecutiveFailureCount ?? 0) + 1);
+        }
+
         var message = exception.Message;
         var lower = message.ToLowerInvariant();
-        var state = exception is OAuthReconnectRequiredException
-            ? SyncHealthState.AuthExpired
-            : lower switch
+        var state = exception is IOAuthFailure { Kind: OAuthFailureKind.RateLimited }
+            ? SyncHealthState.RateLimited
+            : exception is IOAuthFailure { Kind: OAuthFailureKind.TokenEndpointRejected }
+                ? SyncHealthState.Faulted
+            : exception is IOAuthFailure { Kind: OAuthFailureKind.ReconnectRequired }
+                ? SyncHealthState.AuthExpired
+                : lower switch
             {
                 var value when value.Contains("auth", StringComparison.Ordinal) ||
                                value.Contains("login", StringComparison.Ordinal) ||
@@ -529,8 +819,10 @@ public sealed class BackgroundSyncCoordinator : IBackgroundSyncCoordinator
             _ => "The provider sync did not complete."
         };
 
-    private static string SyncFailureSummary(SyncHealth health) =>
-        health.State switch
+    private static string SyncFailureSummary(SyncHealth health, Exception cause) =>
+        HostOAuthInteractiveCapability.IsMobileUnavailable && cause is MobileOAuthProviderUnavailableException
+            ? "Sync held because mobile provider access is unavailable on this build."
+            : health.State switch
         {
             SyncHealthState.NeedsAppPassword => "Sync blocked by app-password authentication.",
             SyncHealthState.AuthExpired => "Sync blocked by expired or missing provider authorization.",

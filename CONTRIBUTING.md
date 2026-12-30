@@ -26,7 +26,7 @@ src/
   Tapal.Mcp                 MCP server, loopback endpoint, tools, policy
   Tapal.Platform            OS integration contracts
   Tapal.Providers.*         IMAP/SMTP/POP, DAV, Gmail, Graph foundations
-  Tapal.Import.*            Parked migration/import experiments
+  Tapal.Import.*            Active opt-in Apple Mail and Thunderbird import workflows
 tests/
   architecture/
   unit/
@@ -40,29 +40,39 @@ docs/
 
 - .NET SDK matching `global.json`
 - macOS, Windows, or Linux for normal desktop development
-- Android and iOS .NET workloads for the corresponding platform hosts
+- A C compiler for Unix desktop builds (Xcode command-line tools on macOS or a
+  target-matching Linux compiler); Windows desktop builds use native Windows APIs
+- Android builds on macOS or Linux x86_64 need the Android workload, SDK, and
+  installed NDK; iOS builds need a Mac, the iOS workload, and the selected
+  Xcode SDK
 - macOS for packaged app verification of the current `.app`/DMG artifacts
 
 ## First-Time Setup
 
 ```bash
-dotnet restore Tapal.slnx --disable-parallel
-dotnet build Tapal.slnx --configuration Release --no-restore -m:1
-dotnet test Tapal.slnx --configuration Release --no-build -m:1
-bash scripts/check-format.sh
+bash scripts/bootstrap-owned-sdk.sh restore Tapal.Desktop.slnx --disable-parallel
+dotnet build Tapal.Desktop.slnx --configuration Release --no-restore -m:1
+dotnet test Tapal.Desktop.slnx --configuration Release --no-build -m:1
 ```
 
 To run the desktop app locally:
 
 ```bash
-dotnet run --project src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
+bash scripts/bootstrap-owned-sdk.sh run --project src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
 ```
 
-For an isolated local run:
+For an isolated local run from a Bash shell:
 
 ```bash
-TAPAL_HOME=/tmp/tapal-dev dotnet run --project src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
+TAPAL_HOME=/tmp/tapal-dev bash scripts/bootstrap-owned-sdk.sh run --project src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
 ```
+
+The bootstrap builds the isolated SQLitePCLRaw source package before host
+restore, preserving its license and public-signing key. Generated feeds and
+source/SDK-scoped caches live under `artifacts/packages/`; the user's NuGet cache
+is left intact. Use Bash with `sha256sum` or `shasum`; Windows Git Bash also
+provides path conversion. See [Build And Test](README.md#build-and-test).
+Current source wiring has not yet been validated by a pack or build run.
 
 ## Development Loop
 
@@ -70,11 +80,23 @@ Use the smallest test that covers your change while iterating, then run the
 broader gates before opening a pull request:
 
 ```bash
-dotnet test tests/unit/Tapal.UnitTests/Tapal.UnitTests.csproj
-dotnet test tests/ui/Tapal.UiTests/Tapal.UiTests.csproj
-dotnet test Tapal.slnx
-bash scripts/release-readiness.sh
+bash scripts/bootstrap-owned-sdk.sh test tests/unit/Tapal.UnitTests/Tapal.UnitTests.csproj
+bash scripts/bootstrap-owned-sdk.sh test tests/ui/Tapal.UiTests/Tapal.UiTests.csproj
+bash scripts/bootstrap-owned-sdk.sh test Tapal.Desktop.slnx
+bash scripts/check-core.sh
 ```
+
+The routine core check does not create a public export, because an interrupted
+export must retain its reservation and possible orphan evidence. Use the fresh
+parent exporter below; public-export CI checks it separately.
+
+Run `bash scripts/release-readiness.sh` for the complete desktop, Android, and
+iOS solution only on a Mac provisioned with the selected Xcode SDK and Android
+SDK/NDK. Platform-specific source-shim requirements are in [README.md](README.md).
+The Apple Mail and Thunderbird import commands are live opt-in workflows; read
+[Apple Mail](docs/migration/apple-mail.md) and
+[Thunderbird](docs/migration/thunderbird.md) migration guidance before changing
+their source interpretation or rollback behavior.
 
 Root NuGet dependency versions live in `Directory.Packages.props`; project files
 should reference packages without inline `Version` attributes unless a future
@@ -83,18 +105,45 @@ exception is documented.
 Before publishing or mirroring the repository publicly, run:
 
 ```bash
-bash scripts/export-public-tree.sh /tmp/tapal-public-source
-bash scripts/check-public-tree.sh /tmp/tapal-public-source
-bash scripts/check-sensitive-content.sh /tmp/tapal-public-source
+export_parent="$(mktemp -d "${TMPDIR:-/tmp}/tapal-public.XXXXXX")"
+bash scripts/export-public-tree.sh "$export_parent/source"
+bash scripts/check-public-tree.sh "$export_parent/source"
+bash scripts/check-sensitive-content.sh "$export_parent/source"
 ```
 
-That check is intentionally stricter than normal development readiness. It
-fails if local assistant configs, personal mail artifacts, generated packages,
-`node_modules`, `bin`, `obj`, or other publish-only exclusions are present.
-The sensitive-content check also scans the candidate tree for obvious tokens,
-private keys, and literal credential assignments. Exporting first lets local
-development files stay in your working tree while the public source tree remains
-clean.
+That check is intentionally stricter than normal development readiness.
+Review and commit every intended public path before export. The exporter
+requires a clean Git working tree and a fresh empty parent for one operation.
+It retains an exclusive declaration and checker scratch for read-only recovery;
+do not reuse that parent or delete uncertain entries automatically. The
+canonical parent must be owned by the current user and not writable by group or
+others. Every canonical ancestor must be root- or user-owned and not writable
+by group or others, except a root-owned sticky directory such as `/tmp`.
+If `TMPDIR` is under an untrusted ancestor, choose a private parent under a
+trusted path; the exporter reports the canonical destination. Linux and macOS
+use no-replace publication; unsupported filesystems stop. It reads only
+immutable blobs from the committed tree and writes a verified SHA-256 manifest
+beside the exported directory. An interrupted publication may leave a sidecar
+or staged tree for inspection. Same-user changes, ACL behavior, and post-return
+path changes remain outside this admission. Ignored local development files
+are not copied. The public-tree and sensitive-content checks inspect the
+candidate for known private paths
+and obvious credentials. A passing scan does not replace manual review of
+tracked content or verification of the exact archive or mirror being published.
+
+For an interrupted export, inspect the destination before deciding on recovery:
+
+```bash
+bash scripts/inspect-public-export.sh "$export_parent/source"
+```
+
+The inspector only reads the canonical destination, sidecar, and sibling artifact names; it never
+deletes or resumes work. `reservation-declared-coherent-candidate` means
+manifest and tree bytes agree under a matching declaration, not that the
+claimed commit, public content, durability, or release is approved. A partial
+declaration or undeclared private entry remains held. `tree-only` requires a
+portable exporter-shaped inventory including both public checkers; its bytes
+are unconfirmed. Inspection stops on oversized directory listings.
 
 ## Pull Request Expectations
 

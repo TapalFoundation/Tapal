@@ -7,6 +7,14 @@ Date: 2026-07-19
 > `2026-07-20-android-16kb-page-compatibility.md`. Other remaining gates in this
 > report are unchanged unless superseded by later evidence.
 
+> Resolution note (2026-08-02): the phone-shell, simulator interaction,
+> Android notification/reminder, Android read-only FileProvider, iOS
+> UserNotifications, and iOS document-controller handoff gaps recorded here are
+> now locally resolved and human-tested. See
+> `2026-08-02-native-mobile-notification-and-file-handoff.md`. Physical-device,
+> OAuth callback, complete accessibility/background, trusted-signing, and store
+> certification gates remain open.
+
 ## Scope
 
 This slice removes the desktop-platform fallback from Android and iOS startup.

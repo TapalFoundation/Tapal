@@ -4,6 +4,10 @@
 **Status:** Implemented and locally verified in the exact macOS alpha app bundle
 **Package:** private macOS alpha evidence artifact
 
+This is a dated record for that alpha package. It does not certify the current
+migrated source or desktop/iOS/Android packages; exact-package, native
+accessibility and human UI validation remain final-phase gates.
+
 ## Shell Contract
 
 Tapal's persistent desktop shell now uses these canonical region names:
@@ -112,4 +116,6 @@ Computer Use could activate and verify all top-bar region controls. Its coordina
 
 ## Release Boundary
 
-This shell tranche is implemented; it does not make the whole Tapal product production-ready. The package is an ad-hoc signed local alpha. Trusted signing, notarization/store review, clean-device testing, live-provider certification, full assistive-technology certification, mobile native-service parity, and the remaining gates stay open in `docs/release/public-readiness-status.md` and the private workspace production plan.
+This shell tranche is implemented; it does not make the whole Tapal product production-ready. The package is an ad-hoc signed local alpha. Trusted signing, notarization/store review, clean-device testing, live-provider certification, full assistive-technology certification, mobile native-service parity, and the remaining gates stay open in the sole private
+`Requirements/Execution/tapal-ongoing-goal-checklist.md`. The public
+`docs/release/public-readiness-status.md` is a dated projection.

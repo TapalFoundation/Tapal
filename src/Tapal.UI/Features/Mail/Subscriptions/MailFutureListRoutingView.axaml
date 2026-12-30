@@ -1,0 +1,329 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             xmlns:mail="using:Tapal.App.Features.Mail.Subscriptions"
+             xmlns:design="using:Innvt.Framework.Design"
+             x:Class="Tapal.App.Features.Mail.Subscriptions.MailFutureListRoutingView"
+             x:DataType="vm:MainWindowViewModel">
+    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="{x:Static design:DesignMetrics.GapSmall}">
+        <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+                <TextBlock Classes="PanelTitle" Text="{Binding MailSubscriptionActionsTitle}"/>
+                <TextBlock Text="{Binding FutureMailRoutingAccountLabel}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="InlineMailButton" Command="{Binding CloseFutureMailRoutingCommand}"
+                    Content="{Binding ShellLocalization[mail.future-routing.back].Text}"/>
+        </Grid>
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                <TextBlock Text="{Binding ShellLocalization[mail.future-routing.not-running].Text}"
+                           Classes="InspectorRowDetail" TextWrapping="Wrap" IsVisible="{Binding IsFutureMailRoutingSetupMode}"/>
+                <Border Classes="InspectorListRow" IsVisible="{Binding HasFutureMailRoutingSetupSource}">
+                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <TextBlock Text="{Binding FutureMailRoutingListId}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding MailSubscriptionSourceChoiceCaption}"/>
+                        <ComboBox ItemsSource="{Binding FutureMailRoutingSources}"
+                                  SelectedItem="{Binding SelectedFutureMailRoutingSource}"
+                                  IsVisible="{Binding HasMultipleFutureMailRoutingSources}"
+                                  IsEnabled="{Binding CanEditFutureMailRouting}"
+                                  AutomationProperties.Name="{Binding MailSubscriptionSourceChoiceCaption}">
+                            <ComboBox.ItemTemplate><DataTemplate x:DataType="mail:ObservedMailingListSource">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding SenderHeader}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Classes="InspectorRowDetail" x:CompileBindings="False">
+                                        <TextBlock.Text><MultiBinding Converter="{x:Static mail:MailFutureRoutingSourceText.Instance}">
+                                            <Binding/><Binding Path="$parent[UserControl].DataContext.ShellLocalization"/>
+                                        </MultiBinding></TextBlock.Text>
+                                    </TextBlock>
+                                </StackPanel>
+                            </DataTemplate></ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <TextBlock Text="{Binding FutureMailRoutingSourceFolderLabel}" TextWrapping="Wrap"/>
+                        <CheckBox IsChecked="{Binding SelectedSubscriptionFutureMove, Mode=TwoWay}"
+                                  IsEnabled="{Binding CanSelectSubscriptionFutureMove}"
+                                  Content="{Binding ShellLocalization[mail.subscription-actions.future-move].Text}"/>
+                        <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}" IsVisible="{Binding IsFutureMailRoutingSetupMode}">
+                        <TextBlock Text="{Binding ShellLocalization[mail.future-routing.destination].Text}"/>
+                        <ComboBox ItemsSource="{Binding MoveTargets}"
+                                  SelectedItem="{Binding SelectedFutureMailRoutingDestination}"
+                                  IsEnabled="{Binding CanEditFutureMailRouting}"
+                                  AutomationProperties.Name="{Binding ShellLocalization[mail.future-routing.destination].Text}">
+                            <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:FolderMoveTargetViewModel">
+                                <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ProviderPath}"/>
+                            </DataTemplate></ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <TextBlock Text="{Binding ShellLocalization[mail.future-routing.additions].Text}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding ShellLocalization[mail.future-routing.existing-unchanged].Text}"
+                                   Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        <Expander Header="{Binding ShellLocalization[mail.future-routing.options].Text}">
+                            <CheckBox IsChecked="{Binding FutureMailRoutingStopProcessing}"
+                                      IsEnabled="{Binding CanEditFutureMailRouting}"
+                                      Content="{Binding ShellLocalization[mail.future-routing.stop-later-rules].Text}"
+                                      AutomationProperties.HelpText="{Binding ShellLocalization[mail.future-routing.stop-later-rules-help].Text}"/>
+                        </Expander>
+                        <TextBlock Text="{Binding FutureMailRoutingChoiceHelp}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                        <Button Classes="InlineMailButton" Command="{Binding ReviewSubscriptionActionsCommand}"
+                                Content="{Binding SubscriptionActionsReviewCaption}"
+                                AutomationProperties.HelpText="{Binding FutureMailRoutingChoiceHelp}"/>
+                        <Button Classes="InlineMailButton" Command="{Binding ReviewFutureMailRoutingRecoveryCommand}"
+                                Content="{Binding ShellLocalization[mail.future-routing.review-recovery].Text}"
+                                AutomationProperties.HelpText="{Binding ShellLocalization[mail.future-routing.recovery-help].Text}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Classes="InspectorListRow" IsVisible="{Binding HasFutureMailRoutingSetupSource}">
+                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <TextBlock Text="{Binding ShellLocalization[mail.existing-list-move.heading].Text}" Classes="InspectorRowTitle"/>
+                        <TextBlock Text="{Binding ShellLocalization[mail.existing-list-move.meaning].Text}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                        <WrapPanel ItemSpacing="{x:Static design:DesignMetrics.GapSmall}"
+                                   LineSpacing="{x:Static design:DesignMetrics.GapSmall}">
+                            <CheckBox IsChecked="{Binding SelectedExistingListMarkRead, Mode=TwoWay}"
+                                      IsEnabled="{Binding CanEditExistingListMove}"
+                                      Content="{Binding ShellLocalization[mail.subscription-actions.mark-read].Text}"/>
+                            <CheckBox IsChecked="{Binding SelectedExistingListMove, Mode=TwoWay}"
+                                      IsEnabled="{Binding CanEditExistingListMove}"
+                                      Content="{Binding ShellLocalization[mail.subscription-actions.move].Text}"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding ShellLocalization[mail.subscription-actions.read-then-move].Text}"
+                                   IsVisible="{Binding ExistingListReadThenMoveSelected}" TextWrapping="Wrap"
+                                   Classes="InspectorRowDetail"/>
+                        <StackPanel IsVisible="{Binding ExistingListMoveDestinationVisible}"
+                                    Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                            <TextBlock Text="{Binding ShellLocalization[mail.existing-list-move.destination].Text}"/>
+                            <ComboBox ItemsSource="{Binding MoveTargets}" SelectedItem="{Binding SelectedExistingListMoveDestination}"
+                                      IsEnabled="{Binding CanEditExistingListMove}"
+                                      AutomationProperties.Name="{Binding ShellLocalization[mail.existing-list-move.destination].Text}">
+                                <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:FolderMoveTargetViewModel">
+                                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ProviderPath}"/>
+                                </DataTemplate></ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                        <Button Classes="InlineMailButton" Command="{Binding ReviewExistingListMoveCommand}"
+                                IsEnabled="{Binding ExistingListActionsExecutionAvailable}"
+                                Content="{Binding ShellLocalization[mail.existing-list-move.review].Text}"
+                                ToolTip.Tip="{Binding ShellLocalization[mail.existing-list-move.original-review-help].Text}"/>
+                        <Button Classes="InlineMailButton" Command="{Binding QuickReviewExistingListMoveCommand}"
+                                IsEnabled="{Binding ExistingListActionsExecutionAvailable}"
+                                Content="{Binding ShellLocalization[mail.existing-list-move.quick-review].Text}"
+                                ToolTip.Tip="{Binding ShellLocalization[mail.existing-list-move.quick-review-help].Text}"/>
+                        <TextBlock Text="{Binding ExistingListMoveSummary}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding ExistingListMoveStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding ExistingListMoveRows}">
+                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:MailSubscriptionExistingMoveRowPresentation">
+                                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                    <TextBlock Text="{Binding Subject}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Sender}" Classes="InspectorRowDetail" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Status}" Classes="InspectorRowDetail"/>
+                                </StackPanel>
+                            </DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock Text="{Binding ShellLocalization[mail.existing-list-move.queue-meaning].Text}" TextWrapping="Wrap"
+                                   IsVisible="{Binding ExistingListMoveDestinationVisible}" Classes="InspectorRowDetail"/>
+                        <Border Classes="InspectorListRow" IsVisible="{Binding HasExistingListRecordedResult}">
+                            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                <TextBlock Text="{Binding ExistingListRecordedResultTitle}" Classes="InspectorRowTitle"/>
+                                <TextBlock Text="{Binding ExistingListRecordedResultSummary}" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding ExistingListRecordedResultStatus}" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock Text="{Binding ShellLocalization[mail.subscription-actions.recorded-separate].Text}"
+                                           TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                            </StackPanel>
+                        </Border>
+                        <WrapPanel>
+                            <Button Classes="InlineMailButton" Command="{Binding ReviewSubscriptionActionsCommand}"
+                                    IsVisible="{Binding HasReviewedCurrentSubscriptionActions}"
+                                    Content="{Binding ShellLocalization[mail.subscription-actions.review].Text}"/>
+                            <Button Classes="InlineMailButton" Command="{Binding ConfirmExistingListMoveCommand}"
+                                    IsEnabled="{Binding ExistingListActionsExecutionAvailable}"
+                                    IsVisible="{Binding HasExistingListMoveApproval}"
+                                    Content="{Binding ExistingListMoveConfirmCaption}"/>
+                            <Button Classes="InlineMailButton" Command="{Binding CancelExistingListMoveReviewCommand}"
+                                    IsVisible="{Binding HasExistingListMoveReview}"
+                                    Content="{Binding ShellLocalization[mail.existing-list-move.cancel].Text}"/>
+                        </WrapPanel>
+                        <Expander Header="{Binding LargeExistingListHeading}" IsExpanded="{Binding IsSubscriptionCurrentActionsWorkflow, Mode=OneWay}">
+                            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                <TextBlock Text="{Binding LargeExistingListHelp}"
+                                           TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                                <CheckBox IsChecked="{Binding LargeExistingListCheckOriginals}"
+                                          IsEnabled="{Binding CanReviewLargeExistingList}"
+                                          Content="{Binding ShellLocalization[mail.existing-list-move.large.originals].Text}"
+                                          AutomationProperties.HelpText="{Binding ShellLocalization[mail.existing-list-move.large.originals-help].Text}"/>
+                                <Button Classes="InlineMailButton" Command="{Binding ReviewLargeExistingListCommand}"
+                                        IsEnabled="{Binding ExistingListActionsExecutionAvailable}"
+                                        Content="{Binding ShellLocalization[mail.existing-list-move.large.review].Text}"/>
+                                <TextBlock Text="{Binding LargeExistingListStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding LargeExistingListReviewProgress}"
+                                             IsVisible="{Binding HasLargeExistingList}"
+                                             AutomationProperties.Name="{Binding LargeExistingListSummary}"/>
+                                <TextBlock Text="{Binding LargeExistingListSummary}" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding LargeExistingListProgress}" TextWrapping="Wrap" IsVisible="{Binding HasLargeExistingList}"/>
+                                <WrapPanel>
+                                    <Button Classes="InlineMailButton" Command="{Binding ConfirmLargeExistingListCommand}"
+                                            IsEnabled="{Binding ExistingListActionsExecutionAvailable}"
+                                            IsVisible="{Binding HasReviewedLargeExistingList}"
+                                            Content="{Binding LargeExistingListConfirmCaption}"/>
+                                    <Button Classes="InlineMailButton" Command="{Binding PauseLargeExistingListCommand}"
+                                            IsVisible="{Binding IsLargeExistingListOperationRunning}"
+                                            Content="{Binding ShellLocalization[mail.existing-list-move.large.pause].Text}"/>
+                                    <Button Classes="InlineMailButton" Command="{Binding ContinueLargeExistingListCommand}"
+                                            IsEnabled="{Binding ExistingListActionsExecutionAvailable}"
+                                            IsVisible="{Binding HasLargeExistingList}"
+                                            Content="{Binding ShellLocalization[mail.existing-list-move.large.continue].Text}"/>
+                                    <Button Classes="InlineMailButton" Command="{Binding FinishLargeExistingListRecordingCommand}"
+                                            IsVisible="{Binding HasLargeExistingListRecordingRecovery}"
+                                            Content="{Binding ShellLocalization[mail.existing-list-move.large.finish-recording].Text}"
+                                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.existing-list-move.large.recovery-help].Text}"/>
+                                    <Button Classes="InlineMailButton" Command="{Binding CheckLargeExistingListCommand}"
+                                            IsVisible="{Binding HasSavedLargeExistingListProgress}"
+                                            Content="{Binding ShellLocalization[mail.existing-list-move.large.check].Text}"/>
+                                </WrapPanel>
+                                <Expander Header="{Binding ShellLocalization[mail.existing-list-move.large.details].Text}"
+                                          IsVisible="{Binding HasLargeExistingList}">
+                                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                        <TextBlock Text="{Binding LargeExistingListRemaining}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding LargeExistingListLastBatch}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding LargeExistingListProtection}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding LargeExistingListOutcomes}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding LargeExistingListCoverage}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding LargeExistingListMode}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding ShellLocalization[mail.existing-list-move.large.queue-help].Text}"
+                                                   TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                                        <WrapPanel>
+                                            <Button Classes="InlineMailButton" Command="{Binding InspectLargeExistingListCommand}"
+                                                    Content="{Binding ShellLocalization[mail.existing-list-move.large.inspect].Text}"/>
+                                            <Button Classes="InlineMailButton" Command="{Binding InspectNextLargeExistingListPageCommand}"
+                                                    Content="{Binding ShellLocalization[mail.existing-list-move.large.inspect-next].Text}"/>
+                                        </WrapPanel>
+                                        <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Disabled">
+                                            <ItemsControl ItemsSource="{Binding LargeExistingListHeldRows}">
+                                                <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:MailSubscriptionExistingMoveRowPresentation">
+                                                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                                        <TextBlock Text="{Binding Subject}" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Sender}" Classes="InspectorRowDetail" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                                                    </StackPanel>
+                                                </DataTemplate></ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                        <Button Classes="InlineMailButton" Command="{Binding RequestStopLargeExistingListCommand}"
+                                                Content="{Binding ShellLocalization[mail.existing-list-move.large.stop].Text}"/>
+                                    </StackPanel>
+                                </Expander>
+                                <Border Classes="InspectorListRow" IsVisible="{Binding HasLargeExistingListStopConfirmation}">
+                                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                        <TextBlock Text="{Binding ShellLocalization[mail.existing-list-move.large.stop-confirmation].Text}" TextWrapping="Wrap"/>
+                                        <WrapPanel>
+                                            <Button Classes="InlineMailButton" Command="{Binding ConfirmStopLargeExistingListCommand}"
+                                                    Content="{Binding ShellLocalization[mail.existing-list-move.large.stop-confirm].Text}"/>
+                                            <Button Classes="InlineMailButton" Command="{Binding CancelStopLargeExistingListCommand}"
+                                                    Content="{Binding ShellLocalization[mail.existing-list-move.large.stop-cancel].Text}"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Expander Header="{Binding ShellLocalization[mail.existing-list-move.large.saved].Text}">
+                                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                        <WrapPanel>
+                                            <Button Classes="InlineMailButton" Command="{Binding ReadSavedLargeExistingListsCommand}"
+                                                    Content="{Binding ShellLocalization[mail.existing-list-move.large.read-saved].Text}"/>
+                                            <Button Classes="InlineMailButton" Command="{Binding ReadNextSavedLargeExistingListsCommand}"
+                                                    Content="{Binding ShellLocalization[mail.existing-list-move.large.next-saved].Text}"/>
+                                        </WrapPanel>
+                                        <ListBox ItemsSource="{Binding SavedLargeExistingLists}" SelectedItem="{Binding SelectedSavedLargeExistingList}"
+                                                 IsEnabled="{Binding CanReadSavedLargeExistingLists}" MaxHeight="220"
+                                                 AutomationProperties.Name="{Binding ShellLocalization[mail.existing-list-move.large.saved].Text}">
+                                            <ListBox.ItemTemplate><DataTemplate x:DataType="vm:MailSubscriptionLargeCohortRowPresentation">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Destination}" TextWrapping="Wrap" Classes="InspectorRowTitle"/>
+                                                    <TextBlock Text="{Binding Counts}" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                                                </StackPanel>
+                                            </DataTemplate></ListBox.ItemTemplate>
+                                        </ListBox>
+                                        <Button Classes="InlineMailButton" Command="{Binding CheckSelectedLargeExistingListCommand}"
+                                                Content="{Binding ShellLocalization[mail.existing-list-move.large.check-selected].Text}"/>
+                                    </StackPanel>
+                                </Expander>
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </Border>
+                <Border Classes="InspectorListRow" IsVisible="{Binding HasFutureMailRoutingReview}">
+                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <TextBlock Text="{Binding SubscriptionActionsReviewCaption}" Classes="InspectorRowTitle"/>
+                        <TextBlock Text="{Binding FutureMailRoutingReviewSummary}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding ShellLocalization[mail.future-routing.protection].Text}" TextWrapping="Wrap"
+                                   IsVisible="{Binding IsFutureMailRoutingSetupMode}"/>
+                        <TextBlock Text="{Binding ShellLocalization[mail.future-routing.existing-unchanged].Text}" TextWrapping="Wrap"
+                                   IsVisible="{Binding FutureOnlySubscriptionActions}"/>
+                        <TextBlock Text="{Binding ShellLocalization[mail.future-routing.review-consent].Text}" TextWrapping="Wrap"
+                                   IsVisible="{Binding IsFutureMailRoutingSetupMode}"/>
+                        <WrapPanel>
+                            <Button Classes="InlineMailButton" Command="{Binding ConfirmSubscriptionActionsCommand}"
+                                    Content="{Binding SubscriptionActionsConfirmCaption}"/>
+                            <Button Classes="InlineMailButton" Command="{Binding CancelFutureMailRoutingReviewCommand}"
+                                    Content="{Binding ShellLocalization[mail.future-routing.cancel-review].Text}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}" IsVisible="{Binding IsFutureMailRoutingOpen}">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding ShellLocalization[mail.future-routing.saved-setups].Text}" Classes="InspectorRowTitle"/>
+                    <Button Grid.Column="1" Classes="InlineMailButton" Command="{Binding RefreshFutureMailRoutingCommand}"
+                            Content="{Binding ShellLocalization[mail.observed-lists.refresh].Text}"/>
+                </Grid>
+                <TextBlock Text="{Binding FutureMailRoutingCoverage}" TextWrapping="Wrap"/>
+                <ListBox Name="FutureMailRoutingSetups" ItemsSource="{Binding FutureMailRoutingRows}"
+                         SelectedItem="{Binding SelectedFutureMailRoutingRow}" MaxHeight="240"
+                         AutomationProperties.Name="{Binding ShellLocalization[mail.future-routing.saved-setups].Text}">
+                    <ListBox.ItemTemplate><DataTemplate x:DataType="vm:MailFutureRoutingRowPresentation">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Activation.ObservedListId}" Classes="InspectorRowTitle" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Activation.PrimaryAddress}" Classes="InspectorRowDetail" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Activation.SourceFolderProviderPath}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Activation.DestinationFolderProviderPath}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Status}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </DataTemplate></ListBox.ItemTemplate>
+                </ListBox>
+                <WrapPanel>
+                    <Button Classes="InlineMailButton" Command="{Binding ReadPreviousFutureMailRoutingPageCommand}"
+                            Content="{Binding ShellLocalization[mail.subscriptions.previous].Text}"/>
+                    <Button Classes="InlineMailButton" Command="{Binding ReadNextFutureMailRoutingPageCommand}"
+                            Content="{Binding ShellLocalization[mail.subscriptions.next].Text}"/>
+                </WrapPanel>
+                <Border Classes="InspectorListRow" IsVisible="{Binding HasSelectedFutureMailRoutingRow}">
+                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <TextBlock Text="{Binding FutureMailRoutingSelectedStatus}" TextWrapping="Wrap"/>
+                        <WrapPanel>
+                            <Button Classes="InlineMailButton" Command="{Binding ReconcileFutureMailRoutingCommand}"
+                                    Content="{Binding ShellLocalization[mail.future-routing.check-setup].Text}"/>
+                            <Button Classes="InlineMailButton" Command="{Binding RequestStopFutureMailRoutingCommand}"
+                                    Content="{Binding ShellLocalization[mail.future-routing.stop].Text}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+                <Border Classes="InspectorListRow" IsVisible="{Binding IsFutureMailRoutingStopConfirmationOpen}">
+                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <TextBlock Text="{Binding ShellLocalization[mail.future-routing.stop-confirmation].Text}" TextWrapping="Wrap"/>
+                        <WrapPanel>
+                            <Button Classes="InlineMailButton" Command="{Binding ConfirmStopFutureMailRoutingCommand}"
+                                    Content="{Binding ShellLocalization[mail.future-routing.confirm-stop].Text}"/>
+                            <Button Classes="InlineMailButton" Command="{Binding CancelStopFutureMailRoutingCommand}"
+                                    Content="{Binding ShellLocalization[mail.future-routing.keep-setup].Text}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="2" Spacing="{x:Static design:DesignMetrics.GapSmall}" AutomationProperties.LiveSetting="Polite"
+                    IsVisible="{Binding IsFutureMailRoutingOpen}">
+            <TextBlock Text="{Binding FutureMailRoutingStatus}" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding FutureMailRoutingFileStatus}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+        </StackPanel>
+    </Grid>
+</UserControl>

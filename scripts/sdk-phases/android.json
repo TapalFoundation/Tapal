@@ -1,0 +1,21 @@
+{
+  "schema": "innvt.prepared-sdk-phase.v1",
+  "project": "src/Tapal.Platform.Android/Tapal.Platform.Android.csproj",
+  "properties": {},
+  "steps": [
+    {
+      "kind": "workload-restore",
+      "timeout": 1800
+    },
+    {
+      "kind": "restore",
+      "disableParallel": true,
+      "timeout": 1200
+    },
+    {
+      "kind": "build",
+      "maxCpuCount": 1,
+      "timeout": 3600
+    }
+  ]
+}

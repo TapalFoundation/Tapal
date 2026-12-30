@@ -1,0 +1,787 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             xmlns:calendar="using:Innvt.Framework.Modules.Calendar"
+             xmlns:design="using:Innvt.Framework.Design"
+             xmlns:innvt="using:Innvt.Framework.Avalonia.Controls"
+             x:Class="Tapal.App.Views.CalendarWorkspaceView"
+             x:DataType="vm:MainWindowViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="CalendarAgendaEntry" DataType="vm:CalendarEventViewModel">
+                                            <Border Classes="InspectorListRow CalendarEventCard"
+                                                    AutomationProperties.Name="{Binding AccessibilityLabel}"
+                                                    AutomationProperties.HelpText="{Binding AccessibilityHelpText}">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="{Binding Summary}" Classes="InspectorRowTitle"/>
+                                                    <TextBlock Text="{Binding TimeLabel}" Classes="InspectorRowDetail"/>
+                                                    <TextBlock Text="{Binding RecurrenceLabel}" Classes="InspectorRowDetail"/>
+                                                    <TextBlock Text="{Binding OccurrenceLabel}" Classes="InspectorRowDetail"/>
+                                                    <TextBlock Text="{Binding ReminderLabel}" Classes="InspectorRowDetail"/>
+                                                    <TextBlock Text="{Binding TimeZoneLabel}" Classes="InspectorRowDetail"/>
+                                                    <TextBlock Text="{Binding AvailabilityLabel}" Classes="InspectorRowDetail"/>
+                                                    <TextBlock Text="{Binding Location}" Classes="InspectorRowDetail"/>
+                                                </StackPanel>
+                                            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="CalendarMonthEntry" DataType="vm:CalendarEventViewModel">
+            <TextBlock Text="{Binding Summary}" TextTrimming="CharacterEllipsis"
+                       AutomationProperties.Name="{Binding AccessibilityLabel}"/>
+        </DataTemplate>
+        <DataTemplate x:Key="CalendarState" DataType="calendar:CalendarPresentationSnapshot">
+            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                <TextBlock Text="{Binding Heading}" Classes="PanelTitle"/>
+                <TextBlock Text="{Binding RangeLabel}" TextWrapping="Wrap"/>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="{Binding CalendarWorkspaceMargin}">
+        <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+        <WrapPanel HorizontalAlignment="Right">
+            <WrapPanel IsVisible="{Binding HasCalendarWorkspaceDateJump}">
+                <innvt:DateTimeField DataContext="{Binding CalendarWorkspaceDateJump}"
+                                    x:DataType="vm:CalendarDateJumpProposal" IsEnabled="{Binding IsCurrent}">
+                    <innvt:DateTimeField.Header>
+                        <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                            <TextBlock Text="{Binding DateLabel}" Classes="InspectorRowDetail"/>
+                            <TextBlock Text="{Binding HelpText}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding RefusalText}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                                       IsVisible="{Binding HasRefusedInput}"/>
+                        </StackPanel>
+                    </innvt:DateTimeField.Header>
+                    <innvt:DateTimeField.DateInput>
+                        <CalendarDatePicker Name="CalendarJumpDatePicker" SelectedDate="{Binding Date, Mode=TwoWay}"
+                                            DisplayDate="{Binding DisplayDate, Mode=OneWay}"
+                                            PlaceholderText="{Binding DateLabel}" AutomationProperties.Name="{Binding DateLabel}"
+                                            AutomationProperties.HelpText="{Binding HelpText}" TabIndex="428"
+                                            DataContextChanged="OnCalendarJumpDateInputContextChanged"
+                                            PropertyChanged="OnCalendarJumpDateInputPropertyChanged"
+                                            SelectedDateChanged="OnCalendarJumpDateSelected"
+                                            DateValidationError="OnCalendarJumpDateValidationError"/>
+                    </innvt:DateTimeField.DateInput>
+                    <innvt:DateTimeField.ClearAction>
+                        <Button Content="{Binding ClearLabel}" Classes="InlineMailButton" Command="{Binding ClearCommand}"
+                                CommandParameter="{Binding}" AutomationProperties.Name="{Binding ClearLabel}" TabIndex="429"/>
+                    </innvt:DateTimeField.ClearAction>
+                </innvt:DateTimeField>
+                <Button Name="CalendarJumpGoButton" DataContext="{Binding CalendarWorkspaceDateJump}"
+                        x:DataType="vm:CalendarDateJumpProposal" Content="{Binding GoLabel}" Classes="InlineMailButton"
+                        Click="OnCalendarJumpGoClicked" IsEnabled="{Binding CanRequestGo}"
+                        AutomationProperties.Name="{Binding GoLabel}"
+                        AutomationProperties.HelpText="{Binding HelpText}" TabIndex="429"/>
+            </WrapPanel>
+            <Button Content="{Binding ShellLocalization[calendar.workspace.refresh].Text}" Classes="InlineMailButton"
+                    Command="{Binding NavigateCalendarWorkspaceCommand}" CommandParameter="{Binding CalendarWorkspaceRefreshIntent}"
+                    AutomationProperties.Name="{Binding ShellLocalization[calendar.workspace.refresh].Text}"
+                    AutomationProperties.HelpText="{Binding ShellLocalization[calendar.workspace.refresh-help].Text}"/>
+                                                <Button Click="OnNewCalendarClicked"
+                                                        Content="{Binding ShellLocalization[calendar.workspace.new-event].Text}"
+                                                        Classes="InlineMailButton"
+                                                        AutomationProperties.Name="{Binding ShellLocalization[calendar.workspace.new-event-name].Text}"
+                                                        AutomationProperties.HelpText="{Binding ShellLocalization[calendar.workspace.new-event-help].Text}"
+                                                        TabIndex="430"
+                                                        Command="{Binding NewCalendarWorkspaceEventCommand}"
+                                                        CommandParameter="{Binding CalendarWorkspaceSnapshot}"/>
+            <Button Content="{Binding ShellLocalization[journal.title].Text}" Classes="InlineMailButton"
+                    Command="{Binding OpenCalendarDayJournalCommand}" CommandParameter="{Binding CalendarWorkspaceSnapshot}"
+                    AutomationProperties.Name="{Binding ShellLocalization[journal.title].Text}"/>
+            <Button Content="{Binding ShellLocalization[calendar.task-day.show].Text}" Classes="InlineMailButton"
+                    Command="{Binding ShowCalendarDayTasksCommand}" CommandParameter="{Binding CalendarWorkspaceSnapshot}"
+                    AutomationProperties.Name="{Binding ShellLocalization[calendar.task-day.show].Text}"
+                    AutomationProperties.HelpText="{Binding ShellLocalization[calendar.task-day.show-help].Text}"/>
+            <Button Content="{Binding ShellLocalization[calendar.workspace.new-task].Text}" Classes="InlineMailButton"
+                    Command="{Binding NewLocalTaskForCalendarDayCommand}" CommandParameter="{Binding CalendarWorkspaceSnapshot}"
+                    AutomationProperties.Name="{Binding ShellLocalization[calendar.workspace.new-task].Text}"
+                    AutomationProperties.HelpText="{Binding ShellLocalization[calendar.workspace.new-task-help].Text}"/>
+        </WrapPanel>
+        <Border Classes="InspectorCard">
+            <Border.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="HasCalendarWorkspaceOccurrenceObservation"/>
+                    <Binding Path="!IsCalendarLoadingState"/>
+                    <Binding Path="!IsCalendarErrorState"/>
+                </MultiBinding>
+            </Border.IsVisible>
+            <StackPanel DataContext="{Binding CalendarWorkspaceOccurrenceObservation}" x:DataType="vm:CalendarWorkspaceOccurrencePresentation"
+                        Spacing="{x:Static design:DesignMetrics.GapSmall}" AutomationProperties.HelpText="{Binding HelpText}">
+                <TextBlock Text="{Binding RangeLabel}" Classes="InspectorRowTitle" TextTrimming="CharacterEllipsis"/>
+                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="{x:Static design:DesignMetrics.GapSmall}"
+                      ColumnSpacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <TextBlock Text="{Binding OngoingText}" Classes="InspectorRowDetail" MaxLines="1" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding OngoingText}" AutomationProperties.Name="{Binding OngoingText}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding OngoingCountLabel}" Classes="InspectorRowDetail"/>
+                    <TextBlock Grid.Row="1" Text="{Binding UpcomingText}" Classes="InspectorRowTitle" MaxLines="1" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding UpcomingText}" AutomationProperties.Name="{Binding UpcomingText}"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding UpcomingCountLabel}" Classes="InspectorRowDetail"/>
+                    <TextBlock Grid.Row="2" Text="{Binding StartingText}" Classes="InspectorRowDetail" IsVisible="{Binding HasStarting}"
+                               MaxLines="1" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StartingText}"/>
+                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding StartingCountLabel}" Classes="InspectorRowDetail" IsVisible="{Binding HasStarting}"/>
+                </Grid>
+                <TextBlock Text="{Binding FreshnessLabel}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+        </StackPanel>
+        <calendar:CalendarView Grid.Row="1" Name="CalendarPresentation" Snapshot="{Binding CalendarWorkspaceSnapshot}"
+                               IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
+                               HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+        <TextBlock Grid.Row="1" Text="{Binding ShellLocalization[calendar.workspace.empty].Text}"
+                   IsVisible="{Binding IsCalendarWorkspaceEmpty}" IsHitTestVisible="False"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto"
+              Height="{x:Static design:DesignMetrics.MinTouchSize}"
+              IsVisible="{Binding HasSelectedCalendarEvent}">
+            <Border Classes="CalendarBoard CalendarReviewRegion" Padding="0"
+                    Focusable="True" TabIndex="431"
+                    AutomationProperties.Name="{Binding CalendarBoardAccessibilityLabel}"
+                    AutomationProperties.HelpText="{Binding CalendarBoardNextStep}"
+                    ToolTip.Tip="{Binding CalendarBoardAccessibilityLabel}">
+                <ScrollViewer MaxHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="{Binding CalendarBoardTitle}" Classes="CalendarBoardTitle"
+                                   MaxLines="1" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding CalendarBoardEventCountLabel}"/>
+                        <TextBlock Text="{Binding CalendarBoardDetail}" Classes="InspectorRowDetail"
+                                   MaxLines="1" TextTrimming="CharacterEllipsis"
+                                   AutomationProperties.HelpText="{Binding CalendarBoardSelectedLabel}"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+            <Button Grid.Column="1" Content="{Binding ShellLocalization[journal.choose-calendar-preview].Text}"
+                    Classes="InlineMailButton" Command="{Binding ChooseJournalCalendarPreviewCommand}"
+                    CommandParameter="{Binding CalendarWorkspaceSnapshot}"
+                    AutomationProperties.Name="{Binding ShellLocalization[journal.choose-calendar-preview].Text}"
+                    AutomationProperties.HelpText="{Binding ShellLocalization[journal.choose-calendar-preview-help].Text}"/>
+            <ToggleButton Grid.Column="2" Padding="0" IsThreeState="False"
+                          Width="{x:Static design:DesignMetrics.MinTouchSize}"
+                          Height="{x:Static design:DesignMetrics.MinTouchSize}"
+                          MinWidth="{x:Static design:DesignMetrics.MinTouchSize}" MaxWidth="{x:Static design:DesignMetrics.MinTouchSize}"
+                          MinHeight="{x:Static design:DesignMetrics.MinTouchSize}" MaxHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                          IsChecked="{Binding IsExpanded, ElementName=CalendarTools, Mode=TwoWay}"
+                          AutomationProperties.Name="{Binding ShellLocalization[calendar.workspace.details-action].Text}"
+                          ToolTip.Tip="{Binding ShellLocalization[calendar.workspace.details-action].Text}">
+                <innvt:IconView IconId="chevron"/>
+            </ToggleButton>
+        </Grid>
+        <Expander Name="CalendarTools" Grid.Row="3" Header="{Binding CalendarWorkspaceToolsLabel}"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+            <innvt:DeferredContentControl IsActive="{Binding IsExpanded, ElementName=CalendarTools}"
+                                          ReleaseWhenInactive="True" HorizontalContentAlignment="Stretch">
+                <innvt:DeferredContentControl.DeferredTemplate>
+                    <DataTemplate x:DataType="vm:MainWindowViewModel">
+                        <ScrollViewer MaxHeight="{Binding CalendarWorkspaceToolsHeight}">
+                            <StackPanel
+                                        Spacing="12"
+                                        AutomationProperties.Name="Calendar event tools"
+                                        AutomationProperties.HelpText="Review, import, export, and edit local calendar events.">
+                                <Border Classes="InspectorCard">
+                                    <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Text="{Binding CalendarCompanionTitle}" Classes="PanelTitle"/>
+
+                                            </Grid>
+                                            <TextBlock Grid.Row="1" Text="{Binding CalendarCompanionSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <ItemsControl Grid.Row="2"
+                                                          ItemsSource="{Binding CalendarStateCards}"
+                                                          AutomationProperties.Name="Calendar state cards"
+                                                          AutomationProperties.HelpText="Compact calendar status cards for range, local/provider boundary, and next safe action.">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="vm:CalendarStateCardViewModel">
+                                                        <Border Classes="CalendarBoardMetric"
+                                                                Margin="0,0,0,7"
+                                                                AutomationProperties.Name="{Binding AccessibilityLabel}">
+                                                            <Grid ColumnDefinitions="86,*"
+                                                                  RowDefinitions="Auto,Auto"
+                                                                  ColumnSpacing="8"
+                                                                  RowSpacing="2">
+                                                                <TextBlock Text="{Binding Label}" Classes="CalendarBoardMetricLabel"/>
+                                                                <TextBlock Grid.Column="1"
+                                                                           Text="{Binding State}"
+                                                                           Classes="CalendarBoardMetricValue"
+                                                                           TextWrapping="Wrap"/>
+                                                                <TextBlock Grid.Row="1"
+                                                                           Grid.Column="1"
+                                                                           Text="{Binding Detail}"
+                                                                           Classes="InspectorRowDetail"
+                                                                           TextWrapping="Wrap"
+                                                                           MaxLines="2"/>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Grid>
+                                    </Border>
+                                <Border Classes="InspectorCard"
+                                        IsVisible="{Binding IsSelectedGmailPimAccount}"
+                                        AutomationProperties.Name="Selected Gmail calendar and contacts sync">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Google Calendar and Contacts" Classes="PanelTitle"/>
+                                        <Button Content="Sync selected Gmail calendar and contacts"
+                                                Classes="InlineMailButton"
+                                                IsEnabled="{Binding CanSyncSelectedGmailPim}"
+                                                AutomationProperties.Name="Sync selected Gmail calendar and contacts"
+                                                AutomationProperties.HelpText="Reads the selected Gmail account's primary calendar and Google Contacts, then commits complete observations locally."
+                                                TabIndex="432"
+                                                Command="{Binding SyncSelectedGmailPimCommand}"/>
+                                        <TextBlock Text="{Binding SelectedGmailPimSyncStatus}"
+                                                   Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding SelectedGmailPimSyncRecoveryAction}"
+                                                   Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+
+                                    <Border Classes="InspectorCard"
+                                            Focusable="True"
+                                            AutomationProperties.Name="{Binding CalendarAvailabilityAccessibilityLabel}"
+                                            AutomationProperties.HelpText="Shows local busy, tentative, and out-of-office overlaps in the current calendar range. Provider free/busy lookup is not performed.">
+                                        <StackPanel Spacing="8">
+                                            <StackPanel Spacing="3">
+                                                <TextBlock Text="Availability conflicts" Classes="PanelTitle"/>
+                                                <TextBlock Text="{Binding CalendarAvailabilitySummary}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding CalendarAvailabilityDetail}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <ListBox ItemsSource="{Binding CalendarConflicts}"
+                                                     Classes="PlainList CalendarEventList"
+                                                     MaxHeight="136"
+                                                     IsVisible="{Binding HasCalendarConflicts}"
+                                                     AutomationProperties.Name="Calendar availability conflicts"
+                                                     AutomationProperties.HelpText="Local calendar events that overlap after free events and cancellations are ignored.">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate DataType="vm:CalendarConflictViewModel">
+                                                        <Border Classes="InspectorListRow CalendarEventCard"
+                                                                AutomationProperties.Name="{Binding AccessibilityLabel}">
+                                                            <StackPanel Spacing="3">
+                                                                <TextBlock Text="{Binding Summary}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                                                <TextBlock Text="{Binding TimeLabel}" Classes="InspectorRowDetail"/>
+                                                                <TextBlock Text="{Binding DetailLabel}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Classes="InspectorCard"
+                                            Focusable="True"
+                                            AutomationProperties.Name="{Binding CalendarReminderAlertAccessibilityLabel}"
+                                            AutomationProperties.HelpText="Shows local calendar reminders that are due, upcoming, or already notified. Notifications are local to this device.">
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="Reminder alerts" Classes="PanelTitle"/>
+                                                    <TextBlock Text="{Binding CalendarReminderAlertSummary}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1"
+                                                        Content="Notify Due"
+                                                        Classes="InlineMailButton AccentInlineButton"
+                                                        AutomationProperties.Name="Notify due calendar reminders"
+                                                        AutomationProperties.HelpText="Sends local OS notifications for due calendar reminders that have not already been notified."
+                                                        IsEnabled="{Binding CanSendDueCalendarReminderNotifications}"
+                                                        Command="{Binding SendDueCalendarReminderNotificationsCommand}"/>
+                                            </Grid>
+                                            <TextBlock Text="{Binding CalendarReminderAlertDetail}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding CalendarReminderNotificationStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <ListBox ItemsSource="{Binding CalendarReminderAlerts}"
+                                                     Classes="PlainList CalendarEventList"
+                                                     MaxHeight="136"
+                                                     IsVisible="{Binding HasCalendarReminderAlerts}"
+                                                     AutomationProperties.Name="Calendar reminder alert list"
+                                                     AutomationProperties.HelpText="Due, upcoming, and notified local calendar reminder alerts.">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate DataType="vm:CalendarReminderAlertViewModel">
+                                                        <Border Classes="InspectorListRow CalendarEventCard"
+                                                                AutomationProperties.Name="{Binding AccessibilityLabel}">
+                                                            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                                <TextBlock Text="{Binding Summary}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                                                <TextBlock Grid.Column="1" Text="{Binding StatusLabel}" Classes="MessageMailbox"/>
+                                                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding DetailLabel}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Classes="InspectorCard CalendarInviteCard"
+                                            Focusable="True"
+                                            AutomationProperties.Name="{Binding CalendarInviteAccessibilityLabel}"
+                                            AutomationProperties.HelpText="Exports the selected local calendar event as an iCalendar file without sending mail or mutating provider calendars.">
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="Invite readiness" Classes="PanelTitle"/>
+                                                    <TextBlock Text="{Binding CalendarInviteSummary}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1"
+                                                        Content="Create private ICS"
+                                                        Classes="InlineMailButton AccentInlineButton"
+                                                        AutomationProperties.Name="Create private calendar ICS copy"
+                                                        AutomationProperties.HelpText="Creates an iCalendar file in Tapal's private exports. No invitation is sent. Use Save ICS copy to choose a destination."
+                                                        IsEnabled="{Binding CanExportSelectedCalendarInvite}"
+                                                        Command="{Binding ExportSelectedCalendarEventIcsCommand}"/>
+                                            </Grid>
+                                            <TextBlock Text="{Binding CalendarInviteDetail}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <Button Content="Save ICS copy…"
+                                                    Classes="InlineMailButton"
+                                                    AutomationProperties.Name="Save calendar ICS copy to a chosen destination"
+                                                    AutomationProperties.HelpText="Opens the device's Save dialog for one captured iCalendar event. No invitation is sent."
+                                                    IsEnabled="{Binding CanExportSelectedCalendarInvite}"
+                                                    Tag="Publish" Click="OnCalendarSaveCopyClicked"/>
+                                            <TextBlock Text="{Binding CalendarSaveStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <TextBox Text="{Binding CalendarImportPath}"
+                                                         PlaceholderText="Import .ics file or folder"
+                                                         Classes="CalendarEditorField"
+                                                         AutomationProperties.Name="Calendar ICS import path"
+                                                         AutomationProperties.HelpText="Local .ics file or folder path to import into Tapal's calendar. Provider calendars are not changed."/>
+                                                <Button Grid.Column="1"
+                                                        Content="Import ICS"
+                                                        Classes="InlineMailButton"
+                                                        AutomationProperties.Name="Import calendar ICS"
+                                                        AutomationProperties.HelpText="Copies supported, non-recurring events locally after checking each complete source. Sources with unsupported features stay held for review."
+                                                        IsEnabled="{Binding CanStartCalendarImport}"
+                                                        Command="{Binding ImportCalendarIcsCommand}"/>
+                                            </Grid>
+                                            <TextBlock Text="{Binding CalendarImportScopeSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <Button Content="Cancel calendar import"
+                                                    Classes="InlineMailButton"
+                                                    AutomationProperties.Name="Cancel calendar import"
+                                                    AutomationProperties.HelpText="Stops remaining calendar work. Already acknowledged events remain saved."
+                                                    IsVisible="{Binding IsCalendarImportRunning}"
+                                                    IsEnabled="{Binding CanCancelCalendarImport}"
+                                                    Command="{Binding CancelCalendarImportCommand}"/>
+                                            <TextBlock Text="{Binding CalendarImportStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <Border Classes="CalendarBoardMetric"
+                                                    AutomationProperties.Name="{Binding SelectedMessageCalendarInviteAccessibilityLabel}"
+                                                    AutomationProperties.HelpText="Detects .ics and text/calendar attachments on the selected email and imports supported VEVENT entries into Tapal's local calendar only.">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock Text="Selected-message invites" Classes="ContactsBoardMetricLabel"/>
+                                                        <TextBlock Text="{Binding SelectedMessageCalendarInviteSummary}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding SelectedMessageCalendarInviteDetail}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                    <Button Grid.Column="1"
+                                                            Content="Import"
+                                                            Classes="InlineMailButton"
+                                                            AutomationProperties.Name="Import selected message calendar invites"
+                                                            AutomationProperties.HelpText="Copies supported, non-recurring events from calendar attachments. Sources with unsupported features stay held for review; provider calendars are unchanged."
+                                                            IsEnabled="{Binding CanImportSelectedMessageCalendarInvites}"
+                                                            Command="{Binding ImportSelectedMessageCalendarInvitesCommand}"/>
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="CalendarBoardMetric"
+                                                    AutomationProperties.Name="{Binding CalendarRsvpAccessibilityLabel}"
+                                                    AutomationProperties.HelpText="Creates a local iMIP RSVP reply file for the selected event. No email is sent automatically.">
+                                                <StackPanel Spacing="6">
+                                                    <TextBlock Text="RSVP reply" Classes="ContactsBoardMetricLabel"/>
+                                                    <TextBlock Text="{Binding CalendarRsvpReplyDetail}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                    <TextBox Text="{Binding CalendarRsvpAttendeeEmail}"
+                                                             PlaceholderText="Reply as attendee email"
+                                                             Classes="CalendarEditorField"
+                                                             AutomationProperties.Name="Calendar RSVP attendee email"
+                                                             AutomationProperties.HelpText="Email address to include as the attendee in the local RSVP reply file."/>
+                                                    <TextBlock Text="Create private reply" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                    <UniformGrid Columns="3" Rows="1">
+                                                        <Button
+                                                                Content="Accept"
+                                                                Classes="InlineMailButton"
+                                                                AutomationProperties.Name="Export accepted RSVP reply"
+                                                                AutomationProperties.HelpText="Exports a local iCalendar reply with PARTSTAT accepted. It is not sent automatically."
+                                                                IsEnabled="{Binding CanExportCalendarRsvpReply}"
+                                                                Command="{Binding ExportSelectedCalendarAcceptReplyCommand}"/>
+                                                        <Button
+                                                                Content="Maybe"
+                                                                Classes="InlineMailButton"
+                                                                AutomationProperties.Name="Export tentative RSVP reply"
+                                                                AutomationProperties.HelpText="Exports a local iCalendar reply with PARTSTAT tentative. It is not sent automatically."
+                                                                IsEnabled="{Binding CanExportCalendarRsvpReply}"
+                                                                Command="{Binding ExportSelectedCalendarTentativeReplyCommand}"/>
+                                                        <Button
+                                                                Content="Decline"
+                                                                Classes="InlineMailButton"
+                                                                AutomationProperties.Name="Export declined RSVP reply"
+                                                                AutomationProperties.HelpText="Exports a local iCalendar reply with PARTSTAT declined. It is not sent automatically."
+                                                                IsEnabled="{Binding CanExportCalendarRsvpReply}"
+                                                                Command="{Binding ExportSelectedCalendarDeclineReplyCommand}"/>
+                                                    </UniformGrid>
+                                                    <TextBlock Text="Save reply to a chosen destination" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                    <UniformGrid Columns="3" Rows="1">
+                                                        <Button Content="Save Accept…"
+                                                                Classes="InlineMailButton"
+                                                                AutomationProperties.Name="Save accepted RSVP reply copy"
+                                                                AutomationProperties.HelpText="Opens the device's Save dialog for a captured accepted iCalendar reply. No mail is sent."
+                                                                IsEnabled="{Binding CanExportCalendarRsvpReply}"
+                                                                Tag="Accept" Click="OnCalendarSaveCopyClicked"/>
+                                                        <Button Content="Save Maybe…"
+                                                                Classes="InlineMailButton"
+                                                                AutomationProperties.Name="Save tentative RSVP reply copy"
+                                                                AutomationProperties.HelpText="Opens the device's Save dialog for a captured tentative iCalendar reply. No mail is sent."
+                                                                IsEnabled="{Binding CanExportCalendarRsvpReply}"
+                                                                Tag="Tentative" Click="OnCalendarSaveCopyClicked"/>
+                                                        <Button Content="Save Decline…"
+                                                                Classes="InlineMailButton"
+                                                                AutomationProperties.Name="Save declined RSVP reply copy"
+                                                                AutomationProperties.HelpText="Opens the device's Save dialog for a captured declined iCalendar reply. No mail is sent."
+                                                                IsEnabled="{Binding CanExportCalendarRsvpReply}"
+                                                                Tag="Decline" Click="OnCalendarSaveCopyClicked"/>
+                                                    </UniformGrid>
+                                                    <TextBlock Text="{Binding CalendarSaveStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="Prepare mail draft" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                    <UniformGrid Columns="3" Rows="1">
+                                                        <Button
+                                                                Content="Mail Accept"
+                                                                Classes="InlineMailButton AccentInlineButton"
+                                                                AutomationProperties.Name="Prepare accepted RSVP mail draft"
+                                                                AutomationProperties.HelpText="Opens a visible composer addressed to the organizer with the accepted iCalendar reply attached. No email is sent automatically."
+                                                                IsEnabled="{Binding CanPrepareCalendarRsvpMailDraft}"
+                                                                Command="{Binding PrepareSelectedCalendarAcceptReplyDraftCommand}"/>
+                                                        <Button
+                                                                Content="Mail Maybe"
+                                                                Classes="InlineMailButton AccentInlineButton"
+                                                                AutomationProperties.Name="Prepare tentative RSVP mail draft"
+                                                                AutomationProperties.HelpText="Opens a visible composer addressed to the organizer with the tentative iCalendar reply attached. No email is sent automatically."
+                                                                IsEnabled="{Binding CanPrepareCalendarRsvpMailDraft}"
+                                                                Command="{Binding PrepareSelectedCalendarTentativeReplyDraftCommand}"/>
+                                                        <Button
+                                                                Content="Mail Decline"
+                                                                Classes="InlineMailButton AccentInlineButton"
+                                                                AutomationProperties.Name="Prepare declined RSVP mail draft"
+                                                                AutomationProperties.HelpText="Opens a visible composer addressed to the organizer with the declined iCalendar reply attached. No email is sent automatically."
+                                                                IsEnabled="{Binding CanPrepareCalendarRsvpMailDraft}"
+                                                                Command="{Binding PrepareSelectedCalendarDeclineReplyDraftCommand}"/>
+                                                    </UniformGrid>
+                                                    <TextBlock Text="{Binding CalendarRsvpStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Classes="CalendarBoardMetric"
+                                                    IsVisible="{Binding HasCalendarCancelledOccurrences}"
+                                                    AutomationProperties.Name="{Binding CalendarCancellationAccessibilityLabel}"
+                                                    AutomationProperties.HelpText="{Binding ShellLocalization[calendar.cancellations.review-scope-help].Text}">
+                                                <StackPanel Spacing="6">
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                        <StackPanel Spacing="3">
+                                                            <TextBlock Text="{Binding ShellLocalization[calendar.cancellations.heading].Text}" Classes="ContactsBoardMetricLabel"/>
+                                                            <TextBlock Text="{Binding CalendarCancellationSummary}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                        <Button Content="{Binding ShellLocalization[calendar.cancellations.review].Text}" Classes="InlineMailButton"
+                                                                Command="{Binding ReviewSelectedCalendarCancellationCommand}"
+                                                                AutomationProperties.Name="{Binding ShellLocalization[calendar.cancellations.review-name].Text}"
+                                                                AutomationProperties.HelpText="{Binding ShellLocalization[calendar.cancellations.review-help].Text}"/>
+                                                        <Button Content="{Binding ShellLocalization[calendar.cancellations.restore].Text}"
+                                                                Classes="InlineMailButton"
+                                                                AutomationProperties.Name="{Binding ShellLocalization[calendar.cancellations.restore-name].Text}"
+                                                                AutomationProperties.HelpText="{Binding ShellLocalization[calendar.cancellations.restore-help].Text}"
+                                                                IsEnabled="{Binding CanRestoreSelectedCalendarCancellation}"
+                                                                Command="{Binding RestoreSelectedCalendarCancellationCommand}"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding CalendarCancellationDetail}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                    <ListBox ItemsSource="{Binding CalendarCancelledOccurrences}"
+                                                             SelectedItem="{Binding SelectedCalendarCancelledOccurrence}"
+                                                             Classes="PlainList CalendarEventList"
+                                                             MaxHeight="140"
+                                                             AutomationProperties.Name="{Binding ShellLocalization[calendar.cancellations.list-name].Text}"
+                                                             AutomationProperties.HelpText="{Binding ShellLocalization[calendar.cancellations.list-help].Text}">
+                                                        <ListBox.ItemTemplate>
+                                                            <DataTemplate DataType="vm:CalendarEventViewModel">
+                                                                <Border Classes="InspectorListRow CalendarEventCard"
+                                                                        AutomationProperties.Name="{Binding AccessibilityLabel}"
+                                                                        AutomationProperties.HelpText="{Binding AccessibilityHelpText}">
+                                                                    <StackPanel Spacing="3">
+                                                                        <TextBlock Text="{Binding TimeLabel}" Classes="InspectorRowTitle"/>
+                                                                        <TextBlock Text="{Binding Summary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ListBox.ItemTemplate>
+                                                    </ListBox>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Classes="InspectorCard CalendarEditorCard"
+                                            Focusable="True"
+                                            TabIndex="444"
+                                        AutomationProperties.Name="{Binding CalendarEditHeading}"
+                                        AutomationProperties.HelpText="{Binding CalendarMutationStatus}">
+                                    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+                                        <TextBlock Text="{Binding CalendarEditHeading}" Classes="PanelTitle"/>
+                                        <StackPanel Grid.Row="1" Spacing="4">
+                                            <TextBlock Text="{Binding CalendarMutationStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                                                       AutomationProperties.Name="{Binding ShellLocalization[calendar.editor.status-name].Text}"/>
+                                            <TextBlock Text="{Binding ShellLocalization[calendar.recovery.help].Text}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding ShellLocalization[calendar.recovery.result-report-help].Text}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                                                       IsVisible="{Binding HasCalendarAcknowledgedResultReport}"/>
+                                            <TextBlock Text="{Binding CalendarRecoveryStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                                                       AutomationProperties.Name="{Binding ShellLocalization[calendar.recovery.status].Text}"/>
+                                            <WrapPanel ItemSpacing="{x:Static design:DesignMetrics.GapSmall}" LineSpacing="{x:Static design:DesignMetrics.GapSmall}">
+                                                <Button Content="{Binding ShellLocalization[calendar.recovery.check].Text}" Classes="InlineMailButton" Command="{Binding CheckKeptCalendarCommand}"/>
+                                                <Button Content="{Binding CalendarKeepActionLabel}" Classes="InlineMailButton" Command="{Binding KeepCalendarCommand}"/>
+                                                <Button Content="{Binding ShellLocalization[calendar.recovery.dismiss-result-report].Text}" Classes="InlineMailButton"
+                                                        IsVisible="{Binding HasCalendarAcknowledgedResultReport}"
+                                                        Command="{Binding DismissCalendarAcknowledgedResultReportCommand}"
+                                                        AutomationProperties.HelpText="{Binding ShellLocalization[calendar.recovery.dismiss-result-report-help].Text}"/>
+                                                <Button Content="{Binding ShellLocalization[calendar.recovery.resume].Text}" Classes="InlineMailButton" Command="{Binding ResumeKeptCalendarCommand}"/>
+                                                <Button Content="{Binding ShellLocalization[calendar.recovery.discard].Text}" Classes="InlineMailButton" Command="{Binding DiscardKeptCalendarCommand}"/>
+                                            </WrapPanel>
+                                            <WrapPanel Orientation="Horizontal">
+                                                <Button Content="{Binding ShellLocalization[calendar.editor.review-event].Text}" Classes="InlineMailButton"
+                                                        Command="{Binding EditSelectedCalendarEventCommand}"
+                                                        AutomationProperties.Name="{Binding ShellLocalization[calendar.editor.review-event-name].Text}"
+                                                        AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.review-event-help].Text}"/>
+                                                <Button Content="{Binding ShellLocalization[calendar.editor.review-series].Text}" Classes="InlineMailButton"
+                                                        Command="{Binding EditSelectedCalendarSeriesCommand}"
+                                                        AutomationProperties.Name="{Binding ShellLocalization[calendar.editor.review-series-name].Text}"
+                                                        AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.review-series-help].Text}"/>
+                                                <Button Content="{Binding ShellLocalization[calendar.editor.discard].Text}" Classes="InlineMailButton"
+                                                        Command="{Binding DiscardCalendarEditCommand}"
+                                                        AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.discard-help].Text}"/>
+                                                <Button Content="{Binding ShellLocalization[calendar.editor.review-series-delete].Text}" Classes="InlineMailButton"
+                                                        Command="{Binding ReviewCalendarSeriesDeleteCommand}"
+                                                        AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.review-series-delete-help].Text}"/>
+                                            </WrapPanel>
+                                            <StackPanel IsVisible="{Binding IsCalendarSeriesDeleteReviewOpen}" Spacing="4">
+                                                <TextBlock Text="{Binding CalendarSeriesDeleteDetail}" TextWrapping="Wrap"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Button Content="{Binding ShellLocalization[calendar.editor.confirm-series-delete].Text}" Command="{Binding ConfirmCalendarSeriesDeleteCommand}"
+                                                            AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.confirm-series-delete-help].Text}"/>
+                                                    <Button Content="{Binding ShellLocalization[calendar.editor.cancel-series-delete].Text}" Command="{Binding CancelCalendarSeriesDeleteCommand}"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <TextBox Grid.Row="2"
+                                                 Text="{Binding CalendarEditor.Summary}"
+                                                 PlaceholderText="{Binding ShellLocalization[calendar.editor.title].Text}"
+                                                 Classes="CalendarEditorField"
+                                                 IsEnabled="{Binding CanEditCalendarFields}"
+                                                 AutomationProperties.Name="{Binding ShellLocalization[calendar.editor.title-name].Text}"
+                                                 AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.title-help].Text}"
+                                                 TabIndex="445"/>
+                                        <StackPanel Grid.Row="3" Spacing="{x:Static design:DesignMetrics.GapSmall}"
+                                                    IsEnabled="{Binding CanEditCalendarFields}">
+                                            <innvt:DateTimeField>
+                                                <innvt:DateTimeField.Header>
+                                                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                                        <TextBlock Text="{Binding ShellLocalization[calendar.time.start].Text}" Classes="InspectorRowDetail"/>
+                                                        <TextBlock Text="{Binding CalendarEditor.StartsAt}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                </innvt:DateTimeField.Header>
+                                                <innvt:DateTimeField.DateInput>
+                                                    <CalendarDatePicker SelectedDate="{Binding CalendarEditor.StartDate, Mode=TwoWay}"
+                                                                        PlaceholderText="{Binding ShellLocalization[calendar.time.start-date].Text}"
+                                                                        AutomationProperties.Name="{Binding ShellLocalization[calendar.time.start-date].Text}"
+                                                                        TabIndex="446"/>
+                                                </innvt:DateTimeField.DateInput>
+                                                <innvt:DateTimeField.TimeInput>
+                                                    <TimePicker SelectedTime="{Binding CalendarEditor.StartTime, Mode=TwoWay}"
+                                                                IsVisible="{Binding !CalendarEditor.IsAllDay}"
+                                                                AutomationProperties.Name="{Binding ShellLocalization[calendar.time.start-clock].Text}"
+                                                                TabIndex="446"/>
+                                                </innvt:DateTimeField.TimeInput>
+                                            </innvt:DateTimeField>
+                                            <innvt:DateTimeField>
+                                                <innvt:DateTimeField.Header>
+                                                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                                        <TextBlock Text="{Binding ShellLocalization[calendar.time.end].Text}" Classes="InspectorRowDetail"
+                                                                   IsVisible="{Binding !CalendarEditor.IsAllDay}"/>
+                                                        <TextBlock Text="{Binding ShellLocalization[calendar.time.exact-end].Text}" Classes="InspectorRowDetail"
+                                                                   IsVisible="{Binding CalendarEditor.IsAllDay}" TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding CalendarEditor.EndsAt}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding ShellLocalization[calendar.time.last-day].Text}" Classes="InspectorRowDetail"
+                                                                   IsVisible="{Binding CalendarEditor.IsAllDay}"/>
+                                                    </StackPanel>
+                                                </innvt:DateTimeField.Header>
+                                                <innvt:DateTimeField.DateInput>
+                                                    <CalendarDatePicker SelectedDate="{Binding CalendarEditor.EndDate, Mode=TwoWay}"
+                                                                        PlaceholderText="{Binding ShellLocalization[calendar.time.end-date].Text}"
+                                                                        AutomationProperties.Name="{Binding ShellLocalization[calendar.time.end-date].Text}"
+                                                                        AutomationProperties.HelpText="{Binding ShellLocalization[calendar.time.end-help].Text}"
+                                                                        TabIndex="447"/>
+                                                </innvt:DateTimeField.DateInput>
+                                                <innvt:DateTimeField.TimeInput>
+                                                    <TimePicker SelectedTime="{Binding CalendarEditor.EndTime, Mode=TwoWay}"
+                                                                IsVisible="{Binding !CalendarEditor.IsAllDay}"
+                                                                AutomationProperties.Name="{Binding ShellLocalization[calendar.time.end-clock].Text}"
+                                                                TabIndex="447"/>
+                                                </innvt:DateTimeField.TimeInput>
+                                            </innvt:DateTimeField>
+                                            <WrapPanel Orientation="Horizontal">
+                                                <CheckBox Content="{Binding ShellLocalization[calendar.workspace.all-day].Text}"
+                                                          IsChecked="{Binding CalendarEditor.IsAllDay}"
+                                                          MinHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                                                          AutomationProperties.Name="{Binding ShellLocalization[calendar.workspace.all-day].Text}"/>
+                                                <CheckBox Content="{Binding ShellLocalization[calendar.time.floating].Text}"
+                                                          IsChecked="{Binding CalendarEditor.IsFloatingTime}"
+                                                          MinHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                                                          AutomationProperties.Name="{Binding ShellLocalization[calendar.time.floating].Text}"
+                                                          AutomationProperties.HelpText="{Binding ShellLocalization[calendar.time.floating-help].Text}"/>
+                                            </WrapPanel>
+                                            <Expander Header="{Binding ShellLocalization[calendar.time.precise].Text}"
+                                                      HorizontalContentAlignment="Stretch">
+                                                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                                    <TextBox Text="{Binding CalendarEditor.StartsAt}" Classes="CalendarEditorField"
+                                                             PlaceholderText="{Binding ShellLocalization[calendar.time.start].Text}"
+                                                             AutomationProperties.Name="{Binding ShellLocalization[calendar.time.exact-start].Text}"
+                                                             AutomationProperties.HelpText="{Binding CalendarEditor.TimeEntryHelp}"/>
+                                                    <TextBox Text="{Binding CalendarEditor.EndsAt}" Classes="CalendarEditorField"
+                                                             PlaceholderText="{Binding ShellLocalization[calendar.time.end].Text}"
+                                                             AutomationProperties.Name="{Binding ShellLocalization[calendar.time.exact-end].Text}"
+                                                             AutomationProperties.HelpText="{Binding CalendarEditor.TimeEntryHelp}"/>
+                                                    <TextBlock Text="{Binding CalendarEditor.TimeEntryHelp}"
+                                                               Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </Expander>
+                                        </StackPanel>
+                                        <TextBox Grid.Row="4"
+                                                 Text="{Binding CalendarEditor.AttendeeEmails}"
+                                                 PlaceholderText="{Binding ShellLocalization[calendar.editor.attendees].Text}"
+                                                 Classes="CalendarEditorField"
+                                                 IsEnabled="{Binding CanEditCalendarFields}"
+                                                 AutomationProperties.Name="{Binding ShellLocalization[calendar.editor.attendees-name].Text}"
+                                                 AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.attendees-help].Text}"
+                                                 TabIndex="448"/>
+                                        <StackPanel Grid.Row="5" Spacing="{x:Static design:DesignMetrics.GapSmall}"
+                                                    IsEnabled="{Binding CanEditCalendarFields}">
+                                            <innvt:SelectionComboBox SelectedIndex="{Binding CalendarEditor.RepeatPresetIndex, Mode=TwoWay}"
+                                                      PlaceholderText="{Binding ShellLocalization[calendar.repeat.custom].Text}"
+                                                      HorizontalAlignment="Stretch"
+                                                      MinHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                                                      IsEnabled="{Binding CalendarEditor.CanChooseRepeatPreset}"
+                                                      AutomationProperties.Name="{Binding ShellLocalization[calendar.repeat.label].Text}"
+                                                      AutomationProperties.HelpText="{Binding ShellLocalization[calendar.repeat.help].Text}"
+                                                      TabIndex="449">
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.repeat.none].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.repeat.daily].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.repeat.weekly].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.repeat.monthly].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.repeat.yearly].Text}"/>
+                                            </innvt:SelectionComboBox>
+                                            <TextBlock Text="{Binding ShellLocalization[calendar.repeat.additional-dates].Text}"
+                                                       IsVisible="{Binding CalendarEditor.HasAdditionalRecurrenceDates}"
+                                                       Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            <Expander Header="{Binding ShellLocalization[calendar.repeat.custom].Text}"
+                                                      HorizontalContentAlignment="Stretch"
+                                                      IsEnabled="{Binding !CalendarEditor.IsEditingRecurrenceException}">
+                                                <TextBox Text="{Binding CalendarEditor.RecurrenceRule}"
+                                                         PlaceholderText="{Binding ShellLocalization[calendar.repeat.custom].Text}"
+                                                         Classes="CalendarEditorField"
+                                                         AutomationProperties.Name="{Binding ShellLocalization[calendar.repeat.custom].Text}"
+                                                         AutomationProperties.HelpText="{Binding ShellLocalization[calendar.repeat.custom-help].Text}"
+                                                         TabIndex="449"/>
+                                            </Expander>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="6" Spacing="{x:Static design:DesignMetrics.GapSmall}"
+                                                    IsEnabled="{Binding CanEditCalendarFields}">
+                                            <innvt:SelectionComboBox SelectedIndex="{Binding CalendarEditor.ReminderPresetIndex, Mode=TwoWay}"
+                                                      PlaceholderText="{Binding ShellLocalization[calendar.reminder.custom].Text}"
+                                                      HorizontalAlignment="Stretch"
+                                                      MinHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                                                      AutomationProperties.Name="{Binding ShellLocalization[calendar.reminder.label].Text}"
+                                                      AutomationProperties.HelpText="{Binding ShellLocalization[calendar.reminder.help].Text}"
+                                                      TabIndex="450">
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.reminder.none].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.reminder.at-event].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.reminder.five-minutes].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.reminder.fifteen-minutes].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.reminder.thirty-minutes].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.reminder.one-hour].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.reminder.one-day].Text}"/>
+                                            </innvt:SelectionComboBox>
+                                            <StackPanel IsVisible="{Binding CalendarEditor.HasCustomReminders}" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                                <TextBlock Text="{Binding ShellLocalization[calendar.reminder.custom-summary].Text}"
+                                                           Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding CalendarEditor.ReminderMinutesBefore}"
+                                                           Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <Expander Header="{Binding ShellLocalization[calendar.reminder.custom].Text}"
+                                                      HorizontalContentAlignment="Stretch">
+                                                <TextBox Text="{Binding CalendarEditor.ReminderMinutesBefore}"
+                                                         PlaceholderText="{Binding ShellLocalization[calendar.reminder.custom-summary].Text}"
+                                                         Classes="CalendarEditorField"
+                                                         AutomationProperties.Name="{Binding ShellLocalization[calendar.reminder.custom].Text}"
+                                                         AutomationProperties.HelpText="{Binding ShellLocalization[calendar.reminder.custom-help].Text}"
+                                                         TabIndex="450"/>
+                                            </Expander>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="7" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                            <TextBlock Text="{Binding ShellLocalization[calendar.time.zone].Text}" Classes="InspectorRowDetail"/>
+                                            <AutoCompleteBox Text="{Binding CalendarEditor.TimeZoneSelection, Mode=TwoWay}"
+                                                             ItemsSource="{Binding CalendarEditor.TimeZoneSuggestions}"
+                                                             FilterMode="ContainsOrdinal" IsTextCompletionEnabled="False"
+                                                             MinimumPrefixLength="1"
+                                                             HorizontalAlignment="Stretch"
+                                                             MinHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                                                             IsEnabled="{Binding CanEditCalendarTimeZone}"
+                                                             AutomationProperties.Name="{Binding ShellLocalization[calendar.time.zone].Text}"
+                                                             AutomationProperties.HelpText="{Binding ShellLocalization[calendar.time.zone-help].Text}"
+                                                             TabIndex="451"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="8" Spacing="{x:Static design:DesignMetrics.GapSmall}"
+                                                    IsEnabled="{Binding CanEditCalendarFields}">
+                                            <innvt:SelectionComboBox SelectedIndex="{Binding CalendarEditor.AvailabilityPresetIndex, Mode=TwoWay}"
+                                                      PlaceholderText="{Binding ShellLocalization[calendar.availability.custom].Text}"
+                                                      HorizontalAlignment="Stretch"
+                                                      MinHeight="{x:Static design:DesignMetrics.MinTouchSize}"
+                                                      AutomationProperties.Name="{Binding ShellLocalization[calendar.availability.label].Text}"
+                                                      AutomationProperties.HelpText="{Binding ShellLocalization[calendar.availability.help].Text}"
+                                                      TabIndex="452">
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.availability.busy].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.availability.free].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.availability.tentative].Text}"/>
+                                                <ComboBoxItem Content="{Binding ShellLocalization[calendar.availability.out-of-office].Text}"/>
+                                            </innvt:SelectionComboBox>
+                                            <StackPanel IsVisible="{Binding CalendarEditor.HasCustomAvailability}"
+                                                        Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                                <TextBlock Text="{Binding ShellLocalization[calendar.availability.custom].Text}"
+                                                           Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding CalendarEditor.AvailabilityStatus}"
+                                                           Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <Expander Header="{Binding ShellLocalization[calendar.availability.custom].Text}"
+                                                      HorizontalContentAlignment="Stretch">
+                                                <TextBox Text="{Binding CalendarEditor.AvailabilityStatus}"
+                                                         PlaceholderText="{Binding ShellLocalization[calendar.availability.label].Text}"
+                                                         Classes="CalendarEditorField"
+                                                         AutomationProperties.Name="{Binding ShellLocalization[calendar.availability.custom].Text}"
+                                                         AutomationProperties.HelpText="{Binding ShellLocalization[calendar.availability.custom-help].Text}"
+                                                         TabIndex="452"/>
+                                            </Expander>
+                                        </StackPanel>
+                                        <Grid Grid.Row="9" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                            <TextBox Text="{Binding CalendarEditor.Location}"
+                                                     PlaceholderText="{Binding ShellLocalization[calendar.editor.location].Text}"
+                                                     Classes="CalendarEditorField"
+                                                 IsEnabled="{Binding CanEditCalendarFields}"
+                                                     AutomationProperties.Name="{Binding ShellLocalization[calendar.editor.location-name].Text}"
+                                                     AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.location-help].Text}"
+                                                     TabIndex="453"/>
+                                            <Button Grid.Column="1"
+                                                    Content="{Binding ShellLocalization[calendar.editor.save].Text}"
+                                                    Classes="InlineMailButton AccentInlineButton"
+                                                    AutomationProperties.Name="{Binding ShellLocalization[calendar.editor.save-name].Text}"
+                                                    AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.save-help].Text}"
+                                                    TabIndex="454"
+                                                    Command="{Binding SaveCalendarEventCommand}"/>
+                                            <Button Grid.Column="2"
+                                                    Content="{Binding CalendarDeleteActionLabel}"
+                                                    Classes="InlineMailButton"
+                                                    AutomationProperties.Name="{Binding CalendarDeleteActionLabel}"
+                                                    AutomationProperties.HelpText="{Binding ShellLocalization[calendar.editor.delete-help].Text}"
+                                                    TabIndex="455"
+                                                    IsEnabled="{Binding CanDeleteCalendarEdit}"
+                                                    Command="{Binding DeleteCalendarEventCommand}"/>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+
+                            </StackPanel>
+                        </ScrollViewer>
+                    </DataTemplate>
+                </innvt:DeferredContentControl.DeferredTemplate>
+            </innvt:DeferredContentControl>
+        </Expander>
+    </Grid>
+</UserControl>

@@ -30,34 +30,6 @@ public static class FolderNormalizer
             return exact;
         }
 
-        var lower = candidate.ToLowerInvariant();
-        if (lower.Contains("sent", StringComparison.Ordinal))
-        {
-            return WellKnownFolder.Sent;
-        }
-
-        if (lower.Contains("draft", StringComparison.Ordinal))
-        {
-            return WellKnownFolder.Drafts;
-        }
-
-        if (lower.Contains("trash", StringComparison.Ordinal) ||
-            lower.Contains("deleted", StringComparison.Ordinal))
-        {
-            return WellKnownFolder.Trash;
-        }
-
-        if (lower.Contains("junk", StringComparison.Ordinal) ||
-            lower.Contains("spam", StringComparison.Ordinal))
-        {
-            return WellKnownFolder.Junk;
-        }
-
-        if (lower.Contains("archive", StringComparison.Ordinal))
-        {
-            return WellKnownFolder.Archive;
-        }
-
         return WellKnownFolder.Custom;
     }
 

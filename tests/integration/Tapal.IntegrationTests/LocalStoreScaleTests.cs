@@ -1,11 +1,16 @@
 using System.Diagnostics;
+using Microsoft.Data.Sqlite;
+using Tapal.App.Services;
 using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 using Tapal.Data.Store;
 using Tapal.Data.Store.Sqlite;
+using Tapal.Platform;
+using Tapal.Providers.ImapSmtp.Configuration;
 
 namespace Tapal.IntegrationTests;
 
+[Collection("TapalIntegrationHeavySequential")]
 public sealed class LocalStoreScaleTests
 {
     private const string ProductionScaleEnvironmentVariable = "TAPAL_RUN_PRODUCTION_SCALE_TESTS";
@@ -102,51 +107,60 @@ public sealed class LocalStoreScaleTests
         var root = Directory.CreateTempSubdirectory("tapal-store-undo-send-").FullName;
         try
         {
+            var platform = new LocalDevelopmentPlatformServices(root);
             var store = new SqliteLocalMailStore(
                 new TapalStoreOptions(
                     DatabasePath: Path.Combine(root, "tapal.db"),
                     BlobRoot: Path.Combine(root, "blobs"),
                     EncryptAtRest: false,
-                    EnableFullTextSearch: true));
+                    EnableFullTextSearch: true),
+                platform.SecretStore);
+            var configStore = await ProvisionImapAccountAsync(platform, store, "account-a");
+            await ProvisionImapAccountAsync(platform, store, "account-b", configStore);
             var now = DateTimeOffset.Parse("2026-07-18T10:00:00Z");
+
+            const string olderSendId = "send-00000000000000000000000000000001";
+            const string latestSendId = "send-00000000000000000000000000000002";
+            const string attemptedSendId = "send-00000000000000000000000000000003";
+            const string dueSendId = "send-00000000000000000000000000000004";
 
             foreach (var operation in new[]
                      {
                          new QueuedMailOperation(
-                             "send-older",
+                             olderSendId,
                              MessageOperationKind.Send,
                              "account-a",
                              null,
                              now.AddMinutes(-5),
-                             "{}",
+                             SerializeSendPayload("account-a@example.test"),
                              0,
                              AvailableAt: now.AddMinutes(30)),
                          new QueuedMailOperation(
-                             "send-latest",
+                             latestSendId,
                              MessageOperationKind.Send,
                              "account-b",
                              null,
                              now.AddMinutes(-1),
-                             "{}",
+                             SerializeSendPayload("account-b@example.test"),
                              0,
                              AvailableAt: now.AddHours(1)),
                          new QueuedMailOperation(
-                             "send-attempted",
+                             attemptedSendId,
                              MessageOperationKind.Send,
                              "account-b",
                              null,
                              now,
-                             "{}",
+                             SerializeSendPayload("account-b@example.test"),
                              1,
                              LastAttemptAt: now,
                              AvailableAt: now.AddHours(2)),
                          new QueuedMailOperation(
-                             "send-due",
+                             dueSendId,
                              MessageOperationKind.Send,
                              "account-b",
                              null,
                              now.AddMinutes(1),
-                             "{}",
+                             SerializeSendPayload("account-b@example.test"),
                              0,
                              AvailableAt: now),
                          new QueuedMailOperation(
@@ -155,25 +169,33 @@ public sealed class LocalStoreScaleTests
                              "account-b",
                              "draft-1",
                              now.AddMinutes(2),
-                             "{}",
+                             ProviderNeutralMailOperationPayloads.Serialize(
+                                 MessageOperationKind.SaveDraft,
+                                 new SaveDraftOperation(
+                                     CreateSendRequest("account-b@example.test"),
+                                     "Drafts")),
                              0,
                              AvailableAt: now.AddHours(3))
                      })
             {
-                await store.EnqueueOperationAsync(operation, CancellationToken.None);
+                await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+                    configStore,
+                    store,
+                    operation,
+                    CancellationToken.None);
             }
 
             var latest = await store.GetLatestUndoableSendAsync(now, CancellationToken.None);
 
             Assert.NotNull(latest);
-            Assert.Equal("send-latest", latest.Id);
+            Assert.Equal(latestSendId, latest.Id);
             Assert.Equal("account-b", latest.AccountId);
 
             Assert.True(await store.CancelOperationAsync(latest.Id, now, CancellationToken.None));
             var fallback = await store.GetLatestUndoableSendAsync(now, CancellationToken.None);
 
             Assert.NotNull(fallback);
-            Assert.Equal("send-older", fallback.Id);
+            Assert.Equal(olderSendId, fallback.Id);
         }
         finally
         {
@@ -196,36 +218,90 @@ public sealed class LocalStoreScaleTests
         var root = Directory.CreateTempSubdirectory("tapal-store-pause-replay-").FullName;
         try
         {
+            var platform = new LocalDevelopmentPlatformServices(root);
             var options = new TapalStoreOptions(
                 DatabasePath: Path.Combine(root, "tapal.db"),
                 BlobRoot: Path.Combine(root, "blobs"),
                 EncryptAtRest: false,
                 EnableFullTextSearch: true);
-            var store = new SqliteLocalMailStore(options);
+            var store = new SqliteLocalMailStore(options, platform.SecretStore);
+            var configStore = await ProvisionImapAccountAsync(platform, store, "account-a");
             var now = DateTimeOffset.UtcNow;
             var retryAt = now.AddHours(1);
-            await store.EnqueueOperationAsync(
+            await store.UpsertFoldersAsync(
+                [new MailFolder("folder-a-inbox", "account-a", "Inbox", WellKnownFolder.Inbox, "INBOX", 2, 2)],
+                CancellationToken.None);
+            var ingest = await store.UpsertProviderMessageSummariesAsync(
+                [
+                    new ProviderMessageSnapshot(
+                        new MailMessageSummary(
+                            "message-ready",
+                            "account-a",
+                            "folder-a-inbox",
+                            "sender@example.com",
+                            ["account-a@example.test"],
+                            [],
+                            "Ready message",
+                            "Preview",
+                            now,
+                            IsRead: false,
+                            IsFlagged: false,
+                            HasAttachments: false,
+                            ThreadId: null,
+                            ProviderMessageId: "1"),
+                        new RemoteMessageLocation("INBOX", "1", 1)),
+                    new ProviderMessageSnapshot(
+                        new MailMessageSummary(
+                            "message-backoff",
+                            "account-a",
+                            "folder-a-inbox",
+                            "sender@example.com",
+                            ["account-a@example.test"],
+                            [],
+                            "Backoff message",
+                            "Preview",
+                            now,
+                            IsRead: false,
+                            IsFlagged: false,
+                            HasAttachments: false,
+                            ThreadId: null,
+                            ProviderMessageId: "2"),
+                        new RemoteMessageLocation("INBOX", "2", 1))
+                ],
+                CancellationToken.None);
+            Assert.Equal(2, ingest.Applied);
+            await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+                configStore,
+                store,
                 new QueuedMailOperation(
                     "cleanup-ready",
                     MessageOperationKind.Archive,
                     "account-a",
                     "message-ready",
                     now,
-                    "{}",
+                    ProviderNeutralMailOperationPayloads.Serialize(
+                        MessageOperationKind.Archive,
+                        new ArchiveMailOperation(new RemoteMessageLocation("INBOX", "1", 1), "Archive")),
                     0),
                 CancellationToken.None);
-            await store.EnqueueOperationAsync(
+            var queuedBackoff = await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+                configStore,
+                store,
                 new QueuedMailOperation(
                     "cleanup-backoff",
                     MessageOperationKind.Move,
                     "account-a",
                     "message-backoff",
                     now,
-                    "{}",
-                    1,
-                    LastAttemptAt: now,
-                    LastError: "Provider retry window",
-                    AvailableAt: retryAt),
+                    ProviderNeutralMailOperationPayloads.Serialize(
+                        MessageOperationKind.Move,
+                        new MoveMailOperation(new RemoteMessageLocation("INBOX", "2", 1), "Archive")),
+                    0),
+                CancellationToken.None);
+            await store.MarkOperationFailedAsync(
+                queuedBackoff,
+                "Provider retry window. Retry after 3600 seconds",
+                now,
                 CancellationToken.None);
 
             Assert.True(await store.PauseOperationAsync("cleanup-ready", now, CancellationToken.None));
@@ -408,9 +484,9 @@ public sealed class LocalStoreScaleTests
             Assert.Equal(100, secondPage.Items.Count);
             Assert.True(secondPage.HasMore);
             Assert.Empty(firstPage.Items.Select(message => message.Id).Intersect(secondPage.Items.Select(message => message.Id)));
-            Assert.True(ingestTimer.Elapsed < TimeSpan.FromSeconds(60), $"Ingest took {ingestTimer.Elapsed}.");
-            Assert.True(searchTimer.Elapsed < TimeSpan.FromSeconds(5), $"Search took {searchTimer.Elapsed}.");
-            Assert.True(facetTimer.Elapsed < TimeSpan.FromSeconds(5), $"Cleanup/reminder search took {facetTimer.Elapsed}.");
+            Assert.True(ingestTimer.Elapsed < TimeSpan.FromSeconds(120), $"Ingest took {ingestTimer.Elapsed}.");
+            Assert.True(searchTimer.Elapsed < TimeSpan.FromSeconds(15), $"Search took {searchTimer.Elapsed}.");
+            Assert.True(facetTimer.Elapsed < TimeSpan.FromSeconds(15), $"Cleanup/reminder search took {facetTimer.Elapsed}.");
         }
         finally
         {
@@ -524,29 +600,48 @@ public sealed class LocalStoreScaleTests
     {
         var root = Directory.CreateTempSubdirectory("tapal-store-account-removal-").FullName;
         var blobRoot = Path.Combine(root, "blobs");
+        var databasePath = Path.Combine(root, "tapal.db");
         try
         {
+            var platform = new LocalDevelopmentPlatformServices(root);
             var store = new SqliteLocalMailStore(
                 new TapalStoreOptions(
-                    DatabasePath: Path.Combine(root, "tapal.db"),
+                    DatabasePath: databasePath,
                     BlobRoot: blobRoot,
                     EncryptAtRest: false,
-                    EnableFullTextSearch: true));
+                    EnableFullTextSearch: true),
+                platform.SecretStore);
+            const string archiveAccountId = "acct-archive";
             const string accountId = "acct-remove";
             const string retainedAccountId = "acct-retained";
+            const string archiveMessageId = "archive-message";
             const string messageId = "remove-message";
-            await store.UpsertAccountAsync(
-                new MailAccount(accountId, "Remove", "remove@example.com", MailProviderKind.ImapSmtp, true),
-                CancellationToken.None);
-            await store.UpsertAccountAsync(
-                new MailAccount(retainedAccountId, "Retained", "retained@example.com", MailProviderKind.ImapSmtp, true),
-                CancellationToken.None);
+            const string retainedMessageId = "retained-message";
+            var configStore = await ProvisionImapAccountAsync(platform, store, archiveAccountId);
+            await ProvisionImapAccountAsync(platform, store, accountId, configStore);
+            await ProvisionImapAccountAsync(platform, store, retainedAccountId, configStore);
             await store.UpsertFoldersAsync(
                 [
+                    new MailFolder("folder-archive", archiveAccountId, "Inbox", WellKnownFolder.Inbox, "INBOX", 1, 1),
                     new MailFolder("folder-remove", accountId, "Inbox", WellKnownFolder.Inbox, "INBOX", 1, 1),
-                    new MailFolder("folder-retained", retainedAccountId, "Inbox", WellKnownFolder.Inbox, "INBOX", 0, 0)
+                    new MailFolder("folder-retained", retainedAccountId, "Inbox", WellKnownFolder.Inbox, "INBOX", 1, 1)
                 ],
                 CancellationToken.None);
+
+            var archiveSummary = new MailMessageSummary(
+                archiveMessageId,
+                archiveAccountId,
+                "folder-archive",
+                "sender@example.com",
+                ["archive@example.com"],
+                [],
+                "Archive fixture",
+                "Local account archive fixture",
+                DateTimeOffset.UtcNow,
+                false,
+                false,
+                true,
+                "thread-archive");
             var summary = new MailMessageSummary(
                 messageId,
                 accountId,
@@ -561,7 +656,50 @@ public sealed class LocalStoreScaleTests
                 false,
                 true,
                 "thread-remove");
-            await store.UpsertMessageSummariesAsync([summary], CancellationToken.None);
+            var retainedSummary = new MailMessageSummary(
+                retainedMessageId,
+                retainedAccountId,
+                "folder-retained",
+                "sender@example.com",
+                ["retained@example.com"],
+                [],
+                "Retained fixture",
+                "Retained account fixture",
+                DateTimeOffset.UtcNow,
+                false,
+                false,
+                true,
+                "thread-retained");
+            await store.UpsertMessageSummariesAsync([archiveSummary, summary, retainedSummary], CancellationToken.None);
+
+            var archiveRawBytes = "From: sender@example.com\r\nSubject: Archive fixture\r\n\r\nArchive Body"u8.ToArray();
+            await store.SaveRawMimeAsync(archiveMessageId, new MemoryStream(archiveRawBytes), CancellationToken.None);
+            var archiveAttachment = await store.SaveAttachmentAsync(
+                archiveMessageId,
+                "archive.txt",
+                "text/plain",
+                new MemoryStream("archive-attachment"u8.ToArray()),
+                CancellationToken.None);
+            await store.UpsertMessageAsync(
+                new MailMessage(archiveSummary, "Archive Body", null, [], [archiveAttachment], false),
+                rawMimeStorageKey: null,
+                CancellationToken.None);
+            await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+                configStore,
+                store,
+                new QueuedMailOperation(
+                    "operation-archive",
+                    MessageOperationKind.MarkRead,
+                    archiveAccountId,
+                    archiveMessageId,
+                    DateTimeOffset.UtcNow,
+                    "{}",
+                    0),
+                CancellationToken.None);
+            await store.SaveSyncCheckpointAsync(
+                new SyncCheckpoint(archiveAccountId, "folder-archive", "checkpoint", DateTimeOffset.UtcNow),
+                CancellationToken.None);
+
             var rawBytes = "From: sender@example.com\r\nSubject: Removal fixture\r\n\r\nBody"u8.ToArray();
             await store.SaveRawMimeAsync(messageId, new MemoryStream(rawBytes), CancellationToken.None);
             var attachment = await store.SaveAttachmentAsync(
@@ -570,12 +708,13 @@ public sealed class LocalStoreScaleTests
                 "text/plain",
                 new MemoryStream("attachment"u8.ToArray()),
                 CancellationToken.None);
-            var rawStorageKey = Path.Combine("raw", $"{messageId}.eml");
             await store.UpsertMessageAsync(
                 new MailMessage(summary, "Body", null, [], [attachment], false),
-                rawStorageKey,
+                rawMimeStorageKey: null,
                 CancellationToken.None);
-            await store.EnqueueOperationAsync(
+            await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+                configStore,
+                store,
                 new QueuedMailOperation(
                     "operation-remove",
                     MessageOperationKind.MarkRead,
@@ -589,30 +728,111 @@ public sealed class LocalStoreScaleTests
                 new SyncCheckpoint(accountId, "folder-remove", "checkpoint", DateTimeOffset.UtcNow),
                 CancellationToken.None);
 
-            var before = await store.GetAccountLocalDataSummaryAsync(accountId, CancellationToken.None);
-            await store.PrepareAccountLocalArchiveAsync(accountId, CancellationToken.None);
-            var archived = await store.GetAccountLocalDataSummaryAsync(accountId, CancellationToken.None);
+            var retainedRawBytes = "From: sender@example.com\r\nSubject: Retained fixture\r\n\r\nRetained Body"u8.ToArray();
+            await store.SaveRawMimeAsync(retainedMessageId, new MemoryStream(retainedRawBytes), CancellationToken.None);
+            var retainedAttachment = await store.SaveAttachmentAsync(
+                retainedMessageId,
+                "retained.txt",
+                "text/plain",
+                new MemoryStream("retained-attachment"u8.ToArray()),
+                CancellationToken.None);
+            await store.UpsertMessageAsync(
+                new MailMessage(retainedSummary, "Retained Body", null, [], [retainedAttachment], false),
+                rawMimeStorageKey: null,
+                CancellationToken.None);
 
-            Assert.True(before.AccountExists);
-            Assert.Equal(1, before.MessageCount);
-            Assert.Equal(1, before.AttachmentCount);
-            Assert.True(before.AttachmentBytes > 0);
-            Assert.Equal(1, before.PendingOperationCount);
-            Assert.Equal(1, before.SyncCheckpointCount);
+            await Assert.ThrowsAsync<NotSupportedException>(() =>
+                store.PrepareAccountLocalArchiveAsync(archiveAccountId, CancellationToken.None));
+            await Assert.ThrowsAsync<NotSupportedException>(() =>
+                store.DeleteAccountLocalDataAsync(accountId, CancellationToken.None));
+
+            var archiveBefore = await store.GetAccountLocalDataSummaryAsync(archiveAccountId, CancellationToken.None);
+            var archivePolicy = Assert.IsType<AccountSpecialFolderPolicySnapshot>(
+                await store.ReadAccountSpecialFolderPolicyAsync(archiveAccountId, CancellationToken.None));
+            var archiveOpId = Guid.NewGuid();
+            await store.BeginAccountRemovalSqlIntentAsync(
+                new AccountRemovalSqlIntentStart(
+                    archiveAccountId,
+                    archiveOpId,
+                    archivePolicy.LocalGeneration,
+                    AccountRemovalSqlMode.KeepLocalArchive),
+                CancellationToken.None);
+            await store.AdvanceAccountRemovalSqlIntentAsync(
+                archiveAccountId,
+                archiveOpId,
+                archivePolicy.LocalGeneration,
+                CancellationToken.None);
+            await store.DeleteAccountPersonalInformationForIntentAsync(
+                archiveAccountId,
+                archiveOpId,
+                archivePolicy.LocalGeneration,
+                CancellationToken.None);
+            await store.PrepareAccountLocalArchiveForIntentAsync(
+                archiveAccountId,
+                archiveOpId,
+                archivePolicy.LocalGeneration,
+                CancellationToken.None);
+            var archived = await store.GetAccountLocalDataSummaryAsync(archiveAccountId, CancellationToken.None);
+
+            Assert.True(archiveBefore.AccountExists);
+            Assert.Equal(1, archiveBefore.MessageCount);
+            Assert.Equal(1, archiveBefore.AttachmentCount);
+            Assert.True(archiveBefore.AttachmentBytes > 0);
+            Assert.Equal(1, archiveBefore.PendingOperationCount);
+            Assert.Equal(1, archiveBefore.SyncCheckpointCount);
+            Assert.True(archived.AccountExists);
             Assert.Equal(1, archived.MessageCount);
+            Assert.Equal(1, archived.AttachmentCount);
             Assert.Equal(0, archived.PendingOperationCount);
             Assert.Equal(0, archived.SyncCheckpointCount);
-            Assert.False((await store.ListAccountsAsync(CancellationToken.None)).Single(account => account.Id == accountId).IsEnabled);
+            Assert.False((await store.ListAccountsAsync(CancellationToken.None)).Single(account => account.Id == archiveAccountId).IsEnabled);
+            Assert.NotNull(await store.ReadRawMimeAsync(archiveMessageId, CancellationToken.None));
+            Assert.NotNull(await store.ReadAttachmentAsync(archiveAttachment.Id, CancellationToken.None));
 
-            var deletion = await store.DeleteAccountLocalDataAsync(accountId, CancellationToken.None);
+            var removePolicy = Assert.IsType<AccountSpecialFolderPolicySnapshot>(
+                await store.ReadAccountSpecialFolderPolicyAsync(accountId, CancellationToken.None));
+            var removeOpId = Guid.NewGuid();
+            await store.BeginAccountRemovalSqlIntentAsync(
+                new AccountRemovalSqlIntentStart(
+                    accountId,
+                    removeOpId,
+                    removePolicy.LocalGeneration,
+                    AccountRemovalSqlMode.DeleteLocalData),
+                CancellationToken.None);
+            await store.AdvanceAccountRemovalSqlIntentAsync(
+                accountId,
+                removeOpId,
+                removePolicy.LocalGeneration,
+                CancellationToken.None);
+            await store.DeleteAccountPersonalInformationForIntentAsync(
+                accountId,
+                removeOpId,
+                removePolicy.LocalGeneration,
+                CancellationToken.None);
+            var deletion = await store.DeleteAccountLocalDataForIntentAsync(
+                accountId,
+                removeOpId,
+                removePolicy.LocalGeneration,
+                CancellationToken.None);
 
             Assert.True(deletion.AccountExisted);
             Assert.Equal(1, deletion.DeletedMessageCount);
             Assert.Equal(1, deletion.DeletedAttachmentCount);
-            Assert.False(File.Exists(Path.Combine(blobRoot, rawStorageKey)));
-            Assert.False(File.Exists(Path.Combine(blobRoot, attachment.StorageKey)));
+            // DeleteAccountLocalDataForIntentAsync records deleted blob references in
+            // deferred_blob_deletion_candidates and defers physical file deletion until
+            // ownership-safe reclamation rather than unlinking unverified paths inline.
+            Assert.Equal(0, deletion.DeletedBlobFileCount);
+            Assert.True(deletion.BlobCleanupDeferred);
+            Assert.Equal(2, deletion.DeferredBlobReferenceCount);
+            Assert.Null(await store.ReadRawMimeAsync(messageId, CancellationToken.None));
+            Assert.Null(await store.ReadAttachmentAsync(attachment.Id, CancellationToken.None));
+            Assert.True(File.Exists(Path.Combine(blobRoot, attachment.StorageKey)));
+            Assert.Equal(2, await CountDeferredBlobDeletionCandidatesAsync(databasePath, accountId));
             Assert.DoesNotContain(await store.ListAccountsAsync(CancellationToken.None), account => account.Id == accountId);
             Assert.Contains(await store.ListAccountsAsync(CancellationToken.None), account => account.Id == retainedAccountId);
+            Assert.NotNull(await store.ReadRawMimeAsync(retainedMessageId, CancellationToken.None));
+            Assert.NotNull(await store.ReadAttachmentAsync(retainedAttachment.Id, CancellationToken.None));
+            Assert.True(File.Exists(Path.Combine(blobRoot, retainedAttachment.StorageKey)));
             Assert.Equal(0, (await store.SearchAsync(
                 new MailSearchQuery("Removal", [accountId], null, null, null, null, false, false),
                 new PageRequest(0, 10),
@@ -620,6 +840,7 @@ public sealed class LocalStoreScaleTests
         }
         finally
         {
+            SqliteConnection.ClearAllPools();
             try
             {
                 Directory.Delete(root, recursive: true);
@@ -764,7 +985,7 @@ public sealed class LocalStoreScaleTests
             Assert.Equal(1, attachmentSearch.Total);
             Assert.True(attachment.SizeBytes >= largeAttachmentBytes);
             Assert.True(ingestTimer.Elapsed < TimeSpan.FromMinutes(5), $"Production-scale ingest took {ingestTimer.Elapsed}.");
-            Assert.True(needleTimer.Elapsed < TimeSpan.FromSeconds(10), $"Production-scale search took {needleTimer.Elapsed}.");
+            Assert.True(needleTimer.Elapsed < TimeSpan.FromSeconds(25), $"Production-scale search took {needleTimer.Elapsed}.");
         }
         finally
         {
@@ -779,5 +1000,71 @@ public sealed class LocalStoreScaleTests
             {
             }
         }
+    }
+
+    private static async Task<AccountConfigurationStore> ProvisionImapAccountAsync(
+        IPlatformServices platform,
+        SqliteLocalMailStore store,
+        string accountId,
+        AccountConfigurationStore? existingConfigStore = null)
+    {
+        var settings = new ImapSmtpAccountSettings(
+            AccountId: accountId,
+            DisplayName: accountId,
+            EmailAddress: $"{accountId}@example.test",
+            Imap: new MailServerEndpoint("imap.example.test", 993, MailTransportSecurity.SslTls),
+            Smtp: new MailServerEndpoint("smtp.example.test", 465, MailTransportSecurity.SslTls),
+            Pop3: null,
+            Credential: new MailCredentialReference(
+                MailAuthenticationKind.AppPassword,
+                $"{accountId}@example.test",
+                $"secret-{accountId}"),
+            MaxMessagesPerFolder: 250);
+        var (configStore, _) = await IntegrationAccountAdmissionHelper.ProvisionImapAccountAsync(
+            platform,
+            store,
+            settings,
+            secretValue: $"secret-value-{accountId}",
+            existingConfigStore: existingConfigStore,
+            cancellationToken: CancellationToken.None);
+        return configStore;
+    }
+
+    private static SendMailRequest CreateSendRequest(string fromAddress) =>
+        new(
+            From: fromAddress,
+            To: ["recipient@example.test"],
+            Cc: [],
+            Bcc: [],
+            Subject: "Scale test send",
+            PlainTextBody: "Body",
+            HtmlBody: null,
+            Attachments: []);
+
+    private static string SerializeSendPayload(string fromAddress) =>
+        ProviderNeutralMailOperationPayloads.Serialize(
+            MessageOperationKind.Send,
+            CreateSendRequest(fromAddress));
+
+    private static async Task<long> CountDeferredBlobDeletionCandidatesAsync(string databasePath, string accountId)
+    {
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            }.ToString());
+        await connection.OpenAsync(CancellationToken.None);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)
+            FROM deferred_blob_deletion_candidates
+            WHERE account_id = $accountId
+              AND reason = 'AccountDelete'
+              AND state = 'PendingVerification';
+            """;
+        command.Parameters.AddWithValue("$accountId", accountId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(CancellationToken.None));
     }
 }

@@ -22,6 +22,14 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+      InnvtFrameworkMode: OpenSource
+      # Actual matching native RUNROOT/NDK and Framework source must be supplied.
+      # No package path or hosted native artifact is inferred from these values.
+      TAPAL_CHECK_CONFIGURATION: Release
+      TAPAL_ANDROID_RID: android-arm64
+      TAPAL_ANDROID_MINIMUM_API: "31"
+      TAPAL_ANDROID_NATIVE_ROOT: ${{ vars.TAPAL_ANDROID_ARM64_NATIVE_ROOT }}
+      TAPAL_ANDROID_NDK_ROOT: ${{ vars.TAPAL_ANDROID_NDK_ROOT }}
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -34,15 +42,41 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
-      - name: Install Android SDK packages
-        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-      - name: Restore Android workload
-        run: dotnet workload restore src/Tapal.Platform.Android/Tapal.Platform.Android.csproj
-      - name: Restore Android host
-        run: dotnet restore src/Tapal.Platform.Android/Tapal.Platform.Android.csproj -p:Configuration=Release
-      - name: Build Android Release
-        run: dotnet build src/Tapal.Platform.Android/Tapal.Platform.Android.csproj --framework net10.0-android --configuration Release --no-restore -m:1 /nodeReuse:false
+      - name: Set up Android SDK packages (when native producer RUNROOT is set)
+        if: env.TAPAL_ANDROID_NATIVE_ROOT != ''
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$(find "$sdk_root/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -r | head -n 1 || true)"
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Prepare workloads and build matched Android packages
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ci
+          bash scripts/tapal-sdk-phase.sh android-ci > artifacts/ci/android.phase.json
+      - name: Reject developer diagnostics in shipping packages
+        run: |
+          set -euo pipefail
+          if [ -n "${TAPAL_ANDROID_NATIVE_ROOT:-}" ]; then
+            apk="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android apk --expect apk:file:.apk --expect aab:file:.aab)"
+            aab="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android aab --expect apk:file:.apk --expect aab:file:.aab)"
+            bash scripts/check-shipping-assemblies.sh "$apk" "$aab"
+          else
+            echo "OpenSource CI mode: skipping Android APK/AAB shipping diagnostics (requires LocalSource/OfficialPackage producer RUNROOT)."
+          fi
       - name: Verify Android 16 KB native compatibility
-        run: scripts/check-android-16kb.sh src/Tapal.Platform.Android/bin/Release/net10.0-android/com.tapal.app-Signed.apk src/Tapal.Platform.Android/bin/Release/net10.0-android/com.tapal.app-Signed.aab
+        run: |
+          set -euo pipefail
+          if [ -n "${TAPAL_ANDROID_NATIVE_ROOT:-}" ]; then
+            apk="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android apk --expect apk:file:.apk --expect aab:file:.aab)"
+            aab="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android aab --expect apk:file:.apk --expect aab:file:.aab)"
+            bash scripts/check-android-16kb.sh "$apk" "$aab"
+          else
+            grep -q 'max-page-size=16384' src/Tapal.Platform.Android/Tapal.Platform.Android.csproj
+            grep -q 'common-page-size=16384' src/Tapal.Platform.Android/Tapal.Platform.Android.csproj
+            echo "OpenSource CI mode: verified 16 KB linker policy in Tapal.Platform.Android.csproj."
+          fi

@@ -2,7 +2,9 @@ Tapal
 Copyright 2026 Tapal Foundation contributors
 
 This product includes software developed by Tapal contributors and is licensed
-under the Apache License, Version 2.0.
+under the Apache License, Version 2.0. The original short Tapal Soft notification
+tone is generated from source at scripts/native/generate-notification-soft-tone.py
+and is licensed under the same terms; it contains no third-party audio sample.
 
 Tapal depends on third-party open-source packages whose licenses and notices
 remain with their respective copyright holders. Distributed binaries must
@@ -11,6 +13,54 @@ retain all notices required by those dependencies.
 The Android application includes SQLCipher for Android, copyright
 2008-2023 ZETETIC LLC, under the BSD 3-Clause License. See
 THIRD_PARTY_NOTICES/SQLCipher.txt.
+
+The binary notice materials also include the exact upstream license for
+BouncyCastle.Cryptography 2.6.2 in
+THIRD_PARTY_NOTICES/BouncyCastle.Cryptography-LICENSE.md, and the exact
+upstream SkiaSharp 3.119.4 license and native third-party notices in
+THIRD_PARTY_NOTICES/SkiaSharp-LICENSE.txt and
+THIRD_PARTY_NOTICES/SkiaSharp-THIRD-PARTY-NOTICES.txt. Portions of the
+bundled SkiaSharp native graphics stack use the FreeType Project ("FreeType
+portions are copyright (C) The FreeType Project (www.freetype.org). All
+rights reserved.", licensed under the FreeType License / FTL), ICU, libpng,
+libjpeg-turbo (IJG + BSD-3-Clause + Zlib), libwebp, HarfBuzz, ANGLE, and zlib;
+tri-licensed upstream codec headers (gif, mozzconf.h) are used under MPL-1.1.
+See docs/release/third-party-reuse-and-skia-inventory.md for all 21 classified
+upstream sections. The Avalonia.Fonts.Inter embedded Inter typeface is licensed
+under SIL Open Font License 1.1; its copyright and full terms are at
+THIRD_PARTY_NOTICES/Inter-OFL.txt. Final signed-package binary symbol and
+counsel notice verification remain required prior to retail Store release.
+
+Tapal's native presentation preference observers and their shared presenter
+are provided by Innvt Framework, derived from Aquavelle covered source under
+Mozilla Public License 2.0. The Tapal host adapters remain Apache-2.0; no native
+observer body is copied into them. Binary distributions include the unchanged
+MPL-2.0 terms at THIRD_PARTY_NOTICES/Innvt-MPL-2.0.txt. Covered source and its
+family provenance remain in the corresponding Innvt Framework checkout at
+src/Innvt.Framework.Platform.{Desktop,Android,iOS}/Presentation and
+src/Innvt.Framework.Avalonia/PROVENANCE.md. Release source-access
+and the complete dependency notice review remain required before distribution.
+
+Tapal's shared LiveTextBlock is provided by Innvt Framework and retains the
+original Kanakkupilla MIT control grant. The full original grant is delivered
+at THIRD_PARTY_NOTICES/Innvt/licenses/Kanakkupilla-MIT.txt with Innvt's NOTICE,
+license texts and selected third-party/provenance materials. The same materials
+are embedded in the Tapal.App assembly under Tapal.App.Notices.Framework.
+Application notice metadata is adapted from Aquavelle's original UI owner under
+MPL-2.0. Existing THIRD_PARTY_NOTICES/Innvt-MPL-2.0.txt remains available.
+Final package/source readback and the complete dependency notice review remain
+required before distribution.
+
+Innvt.Framework.AI.Abstractions and Innvt.Framework.AI.Ava provide Tapal's
+shared IMemKernelStore (U > T > A five-zone fixed-byte provenance memory modeled
+after flufy3d/MemKernel under MIT), shared IFirecrawlEngine (clean-room Rust
+Firecrawl engine port for air-gapped HTML/Markdown extraction and newsletter or
+attachment sanitization), and staged compiled Rust libava_mobile_ffi
+(19/19 ABI-1 + ava_memkernel_* + ava_firecrawl_* C-ABI exports, Wave 30
+6 Stage-2 / 56 catalog models), retaining Apache-2.0 AND MIT terms with
+verbatim Framework and Ava notices delivered via THIRD_PARTY_NOTICES/Innvt/NOTICE,
+THIRD_PARTY_NOTICES/Innvt/notices/Ava.txt,
+THIRD_PARTY_NOTICES/Innvt/notices/Ava-Native-FFI.txt, and runtimes/NOTICE.
 
 The Tapal name, bird mark, and other project branding are not licensed for
 independent product branding by the Apache License. The license permits the

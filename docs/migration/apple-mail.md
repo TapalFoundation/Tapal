@@ -1,7 +1,8 @@
 # Apple Mail Migration
 
-Status: active first-pass local migration. Tapal exposes Apple Mail migration in
-Settings > Diagnostics through `Migrate Apple Mail`.
+Status: source-backed first-pass local migration; final native/import proof is
+pending. Tapal exposes Apple Mail migration in Settings > Support > Import Mail
+through `Import Apple Mail`.
 
 Tapal imports Apple Mail as a local migration source, not as a runtime
 dependency.
@@ -26,7 +27,7 @@ account so users can insert old signatures while reviewing imported mail. These
 local identities are read-only and do not make the import account send-capable;
 sending still requires a configured provider account.
 
-After migration, Settings > Diagnostics shows a Mail Portability review list
+After migration, Settings > Support shows a Mail Portability review list
 with unsupported rule details, imported signature rows, imported-rule summaries,
 duplicate/conflict notices, and sanitized item-level errors. This list is
 metadata-only and shortens local file paths to filenames where possible.
@@ -44,7 +45,7 @@ metadata-only and shortens local file paths to filenames where possible.
 - Report duplicate message ids, same-id conflicts, verified local writes,
   imported rule/signature counts, and manual-review counts.
 - Surface unsupported rules, conflicts, skipped items, and imported identities
-  as review rows in Settings > Diagnostics.
+  as review rows in Settings > Support.
 
 ## Safety Rules
 
@@ -53,7 +54,7 @@ metadata-only and shortens local file paths to filenames where possible.
   until the user previews, dry-runs, or applies those rules in Tapal.
 - Apple Mail signatures become local composer identities only. They are not
   provider accounts, SMTP settings, or send permissions.
-- Diagnostics review rows are metadata-only and should not quote personal
+- Support review rows are metadata-only and should not quote personal
   message bodies.
 - Bulk cleanup remains preview-first and approval-gated inside Tapal.
 - Calendar invite response is handled through Tapal's provider-neutral iMIP flow,
@@ -72,4 +73,7 @@ Known remaining gaps:
   `.vcf`/`.vcard` files with `Import Contacts`.
 - Apple Mail account alias/default-identity mapping is not implemented yet;
   first-pass `.mailsignature` import is local and read-only.
+- The importer does not read Mail.app account configuration or Envelope Index
+  contents. Version/index hints do not establish complete source coverage;
+  partial runs and source identity still need final recovery proof.
 - Complex Apple Mail rules still need a richer manual conversion/review UI.

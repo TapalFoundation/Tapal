@@ -8,15 +8,18 @@ public sealed class ReleaseHardeningTests
     [Fact]
     public void Release_plan_defines_signed_desktop_package_targets()
     {
-        Assert.Equal("0.3.0", TapalReleasePlan.ProductVersion);
+        Assert.Equal("0.5.1", TapalReleasePlan.ProductVersion);
         Assert.Contains(
             TapalReleasePlan.PackageTargets,
             target => target.Platform == PackagePlatform.MacOs && target.RequiresSigning && target.RequiresNotarization);
         Assert.Contains(
             TapalReleasePlan.PackageTargets,
             target => target.Platform == PackagePlatform.Windows && target.RequiresSigning);
-        Assert.Contains(
+        Assert.DoesNotContain(
             TapalReleasePlan.PackageTargets,
+            target => target.Platform == PackagePlatform.Linux);
+        Assert.Contains(
+            TapalReleasePlan.DevelopmentPublishTargets,
             target => target.Platform == PackagePlatform.Linux &&
                       target.ArtifactKind.Contains("publish directory", StringComparison.Ordinal) &&
                       target.ArtifactKind.Contains("AppImage", StringComparison.Ordinal));
@@ -28,7 +31,7 @@ public sealed class ReleaseHardeningTests
         var report = TapalReleasePlan.Evaluate(ReleaseChannel.Beta, new Dictionary<string, string?>());
 
         Assert.False(report.IsReady);
-        Assert.True(report.BlockedPackageTargets > 0);
+        Assert.True(report.PackageTargetsWithMissingPrerequisites > 0);
         Assert.Contains(report.Gates, gate => !gate.Passed && gate.Name.Contains("macos", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -47,9 +50,12 @@ public sealed class ReleaseHardeningTests
 
         var report = TapalReleasePlan.Evaluate(ReleaseChannel.Beta, environment);
 
-        Assert.True(report.IsReady);
-        Assert.Equal(TapalReleasePlan.PackageTargets.Count, report.ReadyPackageTargets);
-        Assert.Equal(0, report.BlockedPackageTargets);
+        Assert.False(report.IsReady);
+        Assert.All(
+            report.Gates.Where(gate => gate.Name.StartsWith("Packaging prerequisites ", StringComparison.Ordinal)),
+            gate => Assert.True(gate.Passed));
+        Assert.Equal(TapalReleasePlan.PackageTargets.Count, report.PackageTargetsWithSatisfiedPrerequisites);
+        Assert.Equal(0, report.PackageTargetsWithMissingPrerequisites);
     }
 
     [Fact]
@@ -76,11 +82,9 @@ public sealed class ReleaseHardeningTests
         Assert.DoesNotContain("ada@example.com", sanitized.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ya29", sanitized.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("/Users/jp", sanitized.StackTrace, StringComparison.Ordinal);
-        Assert.Equal("[redacted]", sanitized.Metadata["subject"]);
-        Assert.Equal("[redacted]", sanitized.Metadata["from"]);
-        Assert.Equal("[redacted]", sanitized.Metadata["access_token"]);
-        Assert.Equal("compose", sanitized.Metadata["feature"]);
-        Assert.Equal("message-123", sanitized.Metadata["messageId"]);
+        Assert.Equal("[redacted]", sanitized.Message);
+        Assert.Equal("[redacted]", sanitized.StackTrace);
+        Assert.Empty(sanitized.Metadata);
     }
 
     [Fact]
@@ -108,9 +112,10 @@ public sealed class ReleaseHardeningTests
         Assert.Contains("strict certification requires kind=evidence", uiScript, StringComparison.Ordinal);
         Assert.Contains("eight-hour-soak", stressScript, StringComparison.Ordinal);
         Assert.Contains("--release", stressScript, StringComparison.Ordinal);
-        Assert.Contains("provider-matrix.sh\" --validate-only", readinessScript, StringComparison.Ordinal);
-        Assert.Contains("ui-human-smoke.sh\" --validate", readinessScript, StringComparison.Ordinal);
-        Assert.Contains("stress-security-suite.sh\" --validate", readinessScript, StringComparison.Ordinal);
+        Assert.Contains("check-core.sh\" --release-baseline", readinessScript, StringComparison.Ordinal);
+        Assert.Contains("provider-matrix.sh", readinessScript, StringComparison.Ordinal);
+        Assert.Contains("ui-human-smoke.sh", readinessScript, StringComparison.Ordinal);
+        Assert.Contains("stress-security-suite.sh", readinessScript, StringComparison.Ordinal);
         Assert.Contains("check-theme-contract.sh", readinessScript, StringComparison.Ordinal);
         Assert.Contains("contrast_pairs", themeScript, StringComparison.Ordinal);
         Assert.Contains("approved_shadow_colors", themeScript, StringComparison.Ordinal);

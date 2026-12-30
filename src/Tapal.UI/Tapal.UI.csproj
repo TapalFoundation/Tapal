@@ -5,10 +5,13 @@
     <AssemblyName>Tapal.App</AssemblyName>
     <RootNamespace>Tapal.App</RootNamespace>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <InnvtApplicationNoticeResourcePrefix>Tapal.App.Notices.Framework</InnvtApplicationNoticeResourcePrefix>
+    <InnvtApplicationNoticePackagePrefix>THIRD_PARTY_NOTICES/Innvt</InnvtApplicationNoticePackagePrefix>
   </PropertyGroup>
 
   <ItemGroup>
-    <Folder Include="Models\" />
+    <AvaloniaXaml Update="Features/Assistant/AssistantWorkflowChatView.axaml" Link="Views/AssistantWorkflowChatView.axaml" />
+    <AvaloniaXaml Update="Features/Mail/UndoSend/UndoSendNotice.axaml" Link="Views/UndoSendNotice.axaml" />
     <AvaloniaResource Include="Assets\tapal-mark.svg" />
     <AvaloniaResource Include="Assets\tapal-bird-logo.svg" />
     <AvaloniaResource Include="Assets\tapal-bird.png" />
@@ -17,28 +20,42 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia" />
-    <PackageReference Include="Avalonia.Themes.Fluent" />
-    <PackageReference Include="Avalonia.Fonts.Inter" />
-    <PackageReference Include="Avalonia.Diagnostics" Condition="'$(Configuration)' == 'Debug'" />
-    <PackageReference Include="CommunityToolkit.Mvvm" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <InternalsVisibleTo Include="Tapal.UiTests" />
+    <InternalsVisibleTo Include="Tapal.UiInteractionTests" />
+    <InternalsVisibleTo Include="Tapal.UnitTests" />
+    <InternalsVisibleTo Include="Tapal.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Core/Innvt.Framework.Core.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Calendar.Core/Innvt.Framework.Calendar.Core.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Avalonia/Innvt.Framework.Avalonia.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Modules.Chat/Innvt.Framework.Modules.Chat.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Chat.Matrix/Innvt.Framework.Chat.Matrix.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Modules.Calendar/Innvt.Framework.Modules.Calendar.csproj" />
     <ProjectReference Include="..\Tapal.Ai\Tapal.Ai.csproj" />
     <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
     <ProjectReference Include="..\Tapal.Application\Tapal.Application.csproj" />
     <ProjectReference Include="..\Tapal.Data\Tapal.Data.csproj" />
-    <ProjectReference Include="..\Tapal.Sync\Tapal.Sync.csproj" />
     <ProjectReference Include="..\Tapal.Mcp\Tapal.Mcp.csproj" />
+    <ProjectReference Include="..\Tapal.Mime\Tapal.Mime.csproj" />
     <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
     <ProjectReference Include="..\Tapal.Release\Tapal.Release.csproj" />
     <ProjectReference Include="..\Tapal.Providers.ImapSmtp\Tapal.Providers.ImapSmtp.csproj" />
     <ProjectReference Include="..\Tapal.Providers.Gmail\Tapal.Providers.Gmail.csproj" />
     <ProjectReference Include="..\Tapal.Providers.Graph\Tapal.Providers.Graph.csproj" />
-    <ProjectReference Include="..\Tapal.Providers.OAuth\Tapal.Providers.OAuth.csproj" />
     <ProjectReference Include="..\Tapal.Import.AppleMail\Tapal.Import.AppleMail.csproj" />
     <ProjectReference Include="..\Tapal.Import.Thunderbird\Tapal.Import.Thunderbird.csproj" />
   </ItemGroup>
+  <Import Project="$(_TapalInnvtFrameworkRoot)/eng/ApplicationNotices.props"
+          Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And Exists('$(_TapalInnvtFrameworkRoot)/eng/ApplicationNotices.props')" />
 </Project>

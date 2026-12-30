@@ -1,0 +1,49 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Tapal contributors. -->
+<Project>
+  <!-- Tapal chooses host artifacts as data. Framework owns capture/normalization
+       and the single receipt reader. No App-local output-writing algorithm. -->
+  <Target Name="TapalSelectSdkBuildArtifacts" BeforeTargets="InnvtCaptureSdkBuildArtifacts"
+          Condition="'$(InnvtSdkBuildOutputManifest)' != '' And '$(MSBuildProjectFullPath)' == '$(InnvtSdkBuildArtifactProject)' And '$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true'">
+    <Error Condition="('$(InnvtSdkBuildArtifactProfile)' == 'desktop' And '$(MSBuildProjectName)' != 'Tapal.Platform.Desktop') Or
+                      ('$(InnvtSdkBuildArtifactProfile)' == 'android' And '$(MSBuildProjectName)' != 'Tapal.Platform.Android') Or
+                      ('$(InnvtSdkBuildArtifactProfile)' == 'ios' And '$(MSBuildProjectName)' != 'Tapal.Platform.iOS') Or
+                      ('$(InnvtSdkBuildArtifactProfile)' != 'desktop' And '$(InnvtSdkBuildArtifactProfile)' != 'android' And '$(InnvtSdkBuildArtifactProfile)' != 'ios')"
+           Text="The Tapal SDK artifact profile must name this actual host project." />
+    <Error Condition="'$(InnvtSdkBuildArtifactProfile)' == 'desktop' And !Exists('$(TargetPath)')"
+           Text="The matching Desktop target is missing after its actual build." />
+    <ItemGroup>
+      <InnvtSdkBuildArtifact Include="output" Condition="'$(InnvtSdkBuildArtifactProfile)' == 'desktop'">
+        <Path>$(TargetDir)</Path>
+        <Kind>directory</Kind>
+      </InnvtSdkBuildArtifact>
+      <InnvtSdkBuildArtifact Include="bundle" Condition="'$(InnvtSdkBuildArtifactProfile)' == 'ios'">
+        <Path>$(AppBundleDir)</Path>
+        <Kind>directory</Kind>
+      </InnvtSdkBuildArtifact>
+      <InnvtSdkBuildArtifact Include="apk" Condition="'$(InnvtSdkBuildArtifactProfile)' == 'android'">
+        <Path>$(ApkFileSigned)</Path>
+        <Kind>file</Kind>
+      </InnvtSdkBuildArtifact>
+      <InnvtSdkBuildArtifact Include="aab" Condition="'$(InnvtSdkBuildArtifactProfile)' == 'android'">
+        <Path>$(_AabFileSigned)</Path>
+        <Kind>file</Kind>
+      </InnvtSdkBuildArtifact>
+    </ItemGroup>
+  </Target>
+  <!-- SDK10.0.401 original PrepareProjectReferences supplies nearest-TFM,
+       configuration, platform and global-removal metadata. Preserve it intact;
+       do not guess a portable framework from the Desktop/Android/iOS string. -->
+  <Target Name="TapalCaptureApplicationNotices" DependsOnTargets="PrepareProjectReferences">
+    <Error Condition="'$(MSBuildProjectFullPath)' != '$(InnvtApplicationNoticeCaptureHost)' Or '$(InnvtApplicationNoticeInventory)' == ''"
+           Text="Only the original prepared host may forward its nominated UI notice query." />
+    <ItemGroup>
+      <_TapalNoticeProject Include="@(_MSBuildProjectReferenceExistent)"
+          Condition="'%(_MSBuildProjectReferenceExistent.FullPath)' == '$(InnvtApplicationNoticeProject)' And '%(_MSBuildProjectReferenceExistent.BuildReference)' == 'true'" />
+    </ItemGroup>
+    <Error Condition="'@(_TapalNoticeProject->Count())' != '1'" Text="The notice owner must be exactly one actual prepared UI ProjectReference." />
+    <MSBuild Projects="@(_TapalNoticeProject)" Targets="InnvtCaptureApplicationNotices" BuildInParallel="false"
+        Properties="%(_TapalNoticeProject.SetConfiguration); %(_TapalNoticeProject.SetPlatform); %(_TapalNoticeProject.SetTargetFramework)"
+        RemoveProperties="%(_TapalNoticeProject.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)" />
+  </Target>
+</Project>

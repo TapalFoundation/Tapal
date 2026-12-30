@@ -1,0 +1,262 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             xmlns:contracts="using:Tapal.Core.Contracts"
+             xmlns:innvt="using:Innvt.Framework.Avalonia.Controls"
+             xmlns:design="using:Innvt.Framework.Design"
+             x:Class="Tapal.App.Views.JournalWorkspaceView"
+             x:DataType="vm:MainWindowViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="JournalEntrySummary" DataType="vm:JournalEntryRow">
+            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                <innvt:LiveTextBlock Text="{Binding Title}" Classes="InspectorRowTitle" TextTrimming="CharacterEllipsis"/>
+                <innvt:LiveTextBlock Text="{Binding Date}" Classes="InspectorRowDetail"/>
+                <innvt:LiveTextBlock Text="{Binding Preview}" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="JournalQueryControls" DataType="vm:MainWindowViewModel">
+            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                <Border Classes="InspectorCard" IsVisible="{Binding HasJournalLinkedSourceQuery}">
+                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <innvt:LiveTextBlock Text="{Binding JournalLinkedSourceQueryCaption}" Classes="InspectorRowTitle"
+                                             MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"
+                                             AutomationProperties.Name="{Binding JournalLinkedSourceQueryCaption}" ToolTip.Tip="{Binding JournalLinkedSourceQueryCaption}"/>
+                        <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.linked-notes-help].Text}"
+                                             Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        <Button Content="{Binding ShellLocalization[journal.clear-linked-notes].Text}"
+                                Command="{Binding ClearJournalLinkedSourceQueryCommand}"
+                                AutomationProperties.Name="{Binding ShellLocalization[journal.clear-linked-notes].Text}"/>
+                    </StackPanel>
+                </Border>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <TextBox Text="{Binding JournalSearch}" PlaceholderText="{Binding ShellLocalization[journal.search].Text}" MaxLength="{x:Static contracts:LocalJournalInput.MaximumSearchCharacters}"
+                             AutomationProperties.Name="{Binding ShellLocalization[journal.search].Text}"/>
+                    <Button Grid.Column="1" Content="{Binding ShellLocalization[journal.search-action].Text}" Command="{Binding SearchJournalCommand}"/>
+                </Grid>
+                <Expander Header="{Binding ShellLocalization[journal.filters].Text}" HorizontalContentAlignment="Stretch">
+                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <innvt:DateTimeField>
+                            <innvt:DateTimeField.Header>
+                                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.from-day].Text}" Classes="InspectorRowDetail"/>
+                                    <innvt:LiveTextBlock Text="{Binding JournalFrom}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </innvt:DateTimeField.Header>
+                            <innvt:DateTimeField.DateInput>
+                                <CalendarDatePicker SelectedDate="{Binding JournalFromDay, Mode=TwoWay}" IsEnabled="{Binding !Journal.IsBusy}"
+                                                    PlaceholderText="{Binding ShellLocalization[journal.from-day].Text}"
+                                                    AutomationProperties.Name="{Binding ShellLocalization[journal.from-day].Text}"
+                                                    AutomationProperties.HelpText="{Binding ShellLocalization[journal.filter-date-help].Text}"/>
+                            </innvt:DateTimeField.DateInput>
+                            <innvt:DateTimeField.ClearAction>
+                                <Button Content="{Binding ShellLocalization[journal.clear-from].Text}" Command="{Binding ClearJournalFromCommand}"
+                                        AutomationProperties.Name="{Binding ShellLocalization[journal.clear-from].Text}"/>
+                            </innvt:DateTimeField.ClearAction>
+                        </innvt:DateTimeField>
+                        <innvt:DateTimeField>
+                            <innvt:DateTimeField.Header>
+                                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.through-day].Text}" Classes="InspectorRowDetail"/>
+                                    <innvt:LiveTextBlock Text="{Binding JournalThrough}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </innvt:DateTimeField.Header>
+                            <innvt:DateTimeField.DateInput>
+                                <CalendarDatePicker SelectedDate="{Binding JournalThroughDay, Mode=TwoWay}" IsEnabled="{Binding !Journal.IsBusy}"
+                                                    PlaceholderText="{Binding ShellLocalization[journal.through-day].Text}"
+                                                    AutomationProperties.Name="{Binding ShellLocalization[journal.through-day].Text}"
+                                                    AutomationProperties.HelpText="{Binding ShellLocalization[journal.filter-date-help].Text}"/>
+                            </innvt:DateTimeField.DateInput>
+                            <innvt:DateTimeField.ClearAction>
+                                <Button Content="{Binding ShellLocalization[journal.clear-through].Text}" Command="{Binding ClearJournalThroughCommand}"
+                                        AutomationProperties.Name="{Binding ShellLocalization[journal.clear-through].Text}"/>
+                            </innvt:DateTimeField.ClearAction>
+                        </innvt:DateTimeField>
+                        <Expander Header="{Binding ShellLocalization[journal.precise-dates].Text}" HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                <TextBox Text="{Binding JournalFrom}" PlaceholderText="{Binding ShellLocalization[journal.from].Text}" MaxLength="10"
+                                         AutomationProperties.Name="{Binding ShellLocalization[journal.from].Text}"/>
+                                <TextBox Text="{Binding JournalThrough}" PlaceholderText="{Binding ShellLocalization[journal.through].Text}" MaxLength="10"
+                                         AutomationProperties.Name="{Binding ShellLocalization[journal.through].Text}"/>
+                            </StackPanel>
+                        </Expander>
+                        <Button Content="{Binding ShellLocalization[journal.trash-toggle].Text}" Command="{Binding ShowDeletedJournalCommand}"/>
+                    </StackPanel>
+                </Expander>
+                <innvt:LiveTextBlock Text="{Binding JournalCountCaption}"/>
+                <StackPanel Orientation="Horizontal" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <Button Content="{Binding ShellLocalization[journal.previous].Text}" Command="{Binding PreviousJournalPageCommand}"/>
+                    <Button Content="{Binding ShellLocalization[journal.next].Text}" Command="{Binding NextJournalPageCommand}" IsEnabled="{Binding Journal.HasMore}"/>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="JournalList" DataType="vm:MainWindowViewModel">
+            <Grid RowDefinitions="Auto,Auto,*" RowSpacing="{x:Static design:DesignMetrics.GapSmall}">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.title].Text}" Classes="PanelTitle"/>
+                    <Button Grid.Column="1" Content="{Binding ShellLocalization[journal.new].Text}" Command="{Binding NewJournalCommand}"/>
+                    <Button Grid.Column="2" Content="{Binding ShellLocalization[journal.refresh].Text}" Command="{Binding RefreshJournalCommand}"/>
+                </Grid>
+                <StackPanel Grid.Row="1" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <WrapPanel>
+                        <Button Content="{Binding ShellLocalization[journal.new-from-mail].Text}" Command="{Binding NewJournalFromSelectedMailCommand}"
+                                AutomationProperties.Name="{Binding ShellLocalization[journal.new-from-mail].Text}"
+                                AutomationProperties.HelpText="{Binding ShellLocalization[journal.initial-mail-help].Text}"/>
+                        <Button Content="{Binding ShellLocalization[journal.find-mail-notes].Text}" Command="{Binding FindJournalMailNotesCommand}"
+                                AutomationProperties.Name="{Binding ShellLocalization[journal.find-mail-notes].Text}"
+                                AutomationProperties.HelpText="{Binding ShellLocalization[journal.find-mail-notes-help].Text}"/>
+                    </WrapPanel>
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource JournalQueryControls}" HorizontalContentAlignment="Stretch"/>
+                    <innvt:LiveTextBlock Text="{Binding Journal.Status}" TextWrapping="Wrap"/>
+                    <WrapPanel ItemSpacing="{x:Static design:DesignMetrics.GapSmall}" LineSpacing="{x:Static design:DesignMetrics.GapSmall}" IsVisible="{Binding IsJournalRecoveryConfigured}">
+                        <Button Content="{Binding ShellLocalization[journal.recovery-check].Text}" Command="{Binding CheckKeptJournalCommand}"/>
+                        <Button Content="{Binding ShellLocalization[journal.recovery-resume].Text}" Command="{Binding ResumeKeptJournalCommand}"/>
+                        <Button Content="{Binding ShellLocalization[journal.recovery-discard].Text}" Command="{Binding DiscardKeptJournalCommand}" IsVisible="{Binding HasKeptJournal}"/>
+                    </WrapPanel>
+                    <innvt:LiveTextBlock Text="{Binding JournalRecoveryStatus}" TextWrapping="Wrap"/>
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.recovery-help].Text}" Classes="InspectorRowDetail" IsVisible="{Binding HasKeptJournal}" TextWrapping="Wrap"/>
+                </StackPanel>
+                <ListBox Grid.Row="2" ItemsSource="{Binding Journal.Entries}"
+                         AutomationProperties.Name="{Binding ShellLocalization[journal.list].Text}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="vm:JournalEntryRow">
+                            <Button Command="{ReflectionBinding $parent[UserControl].DataContext.OpenJournalEntryCommand}"
+                                    CommandParameter="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                    AutomationProperties.Name="{Binding Title}">
+                                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource JournalEntrySummary}"
+                                                HorizontalContentAlignment="Stretch"/>
+                            </Button>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="JournalEditor" DataType="vm:MainWindowViewModel">
+            <ScrollViewer>
+                <StackPanel Spacing="{x:Static design:DesignMetrics.GapMedium}" IsEnabled="{Binding CanRefreshJournal}">
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.editor].Text}" Classes="PanelTitle"/>
+                    <Button Content="{Binding ShellLocalization[journal.back].Text}" Command="{Binding CloseJournalEditorCommand}"/>
+                    <Button Content="{Binding ShellLocalization[journal.refresh].Text}" Command="{Binding RefreshJournalCommand}"/>
+                    <innvt:DateTimeField>
+                        <innvt:DateTimeField.Header>
+                            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.entry-day].Text}" Classes="InspectorRowDetail"/>
+                                <innvt:LiveTextBlock Text="{Binding JournalDraftDate}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </innvt:DateTimeField.Header>
+                        <innvt:DateTimeField.DateInput>
+                            <CalendarDatePicker SelectedDate="{Binding JournalDraftDay, Mode=TwoWay}" IsEnabled="{Binding !Journal.IsBusy}"
+                                                PlaceholderText="{Binding ShellLocalization[journal.entry-day].Text}"
+                                                AutomationProperties.Name="{Binding ShellLocalization[journal.entry-day].Text}"
+                                                AutomationProperties.HelpText="{Binding ShellLocalization[journal.date-help].Text}"/>
+                        </innvt:DateTimeField.DateInput>
+                    </innvt:DateTimeField>
+                    <Expander Header="{Binding ShellLocalization[journal.precise-dates].Text}" HorizontalContentAlignment="Stretch">
+                        <TextBox Text="{Binding JournalDraftDate}" MaxLength="10" PlaceholderText="{Binding ShellLocalization[journal.date].Text}"
+                                 AutomationProperties.Name="{Binding ShellLocalization[journal.date].Text}"/>
+                    </Expander>
+                    <TextBox Text="{Binding JournalDraftTitle}" MaxLength="{x:Static contracts:LocalJournalInput.MaximumTitleCharacters}" PlaceholderText="{Binding ShellLocalization[journal.entry-title].Text}"
+                             AutomationProperties.Name="{Binding ShellLocalization[journal.entry-title].Text}"/>
+                    <TextBox Text="{Binding JournalDraftBody}" MaxLength="{x:Static contracts:LocalJournalInput.MaximumBodyCharacters}" AcceptsReturn="True" TextWrapping="Wrap"
+                             MaxHeight="{Binding JournalBodyMaximumHeight}"
+                             MinHeight="{x:Static design:DesignMetrics.MinTouchSize}" PlaceholderText="{Binding ShellLocalization[journal.body].Text}"
+                             AutomationProperties.Name="{Binding ShellLocalization[journal.body].Text}"/>
+                    <StackPanel IsVisible="{Binding HasJournalPendingMailSource}" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <WrapPanel>
+                            <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.initial-mail-chip].Text}" Classes="InspectorRowTitle"
+                                                AutomationProperties.Name="{Binding ShellLocalization[journal.initial-mail-chip].Text}"/>
+                            <Button Content="{Binding ShellLocalization[journal.initial-mail-remove].Text}" Command="{Binding RemoveJournalInitialMailSourceCommand}"
+                                    AutomationProperties.Name="{Binding ShellLocalization[journal.initial-mail-remove].Text}"
+                                    AutomationProperties.HelpText="{Binding ShellLocalization[journal.initial-mail-remove-help].Text}"/>
+                        </WrapPanel>
+                        <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.initial-mail-help].Text}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <WrapPanel>
+                        <Button Content="{Binding ShellLocalization[journal.save].Text}" Command="{Binding SaveJournalCommand}"/>
+                        <Button Content="{Binding ShellLocalization[journal.recovery-keep].Text}" Command="{Binding KeepJournalCommand}" IsVisible="{Binding IsJournalRecoveryConfigured}"/>
+                        <Button Content="{Binding ShellLocalization[journal.discard].Text}" Command="{Binding DiscardJournalCommand}"/>
+                        <Button Content="{Binding ShellLocalization[journal.delete].Text}" Command="{Binding DeleteJournalCommand}" IsVisible="{Binding !IsJournalEntryDeleted}"/>
+                        <Button Content="{Binding ShellLocalization[journal.restore].Text}" Command="{Binding RestoreJournalCommand}" IsVisible="{Binding IsJournalEntryDeleted}"/>
+                    </WrapPanel>
+                    <innvt:LiveTextBlock Text="{Binding Journal.Status}" TextWrapping="Wrap"/>
+                    <innvt:LiveTextBlock Text="{Binding JournalRecoveryStatus}" TextWrapping="Wrap"/>
+                    <Expander Header="{Binding ShellLocalization[journal.links].Text}" IsVisible="{Binding Journal.HasSavedEntry}" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                            <WrapPanel>
+                                <Button Content="{Binding ShellLocalization[journal.link-date].Text}" Command="{Binding LinkJournalDateCommand}"/>
+                                <Button Content="{Binding ShellLocalization[journal.link-mail].Text}" Command="{Binding LinkJournalMailCommand}"/>
+                                <Button Content="{Binding ShellLocalization[journal.choose-task].Text}" Command="{Binding ChooseJournalTaskCommand}"/>
+                                <Button Content="{Binding ShellLocalization[journal.choose-peer-chat].Text}" Command="{Binding ChooseJournalPeerChatCommand}"/>
+                                <Button Content="{Binding ShellLocalization[journal.link-task].Text}" Command="{Binding LinkJournalTaskCommand}"/>
+                                <Button Content="{Binding ShellLocalization[journal.link-calendar].Text}" Command="{Binding LinkReviewedJournalCalendarCommand}"/>
+                            </WrapPanel>
+                            <Expander Header="{Binding ShellLocalization[journal.find-entry].Text}" HorizontalContentAlignment="Stretch">
+                                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.link-picker-help].Text}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource JournalQueryControls}" HorizontalContentAlignment="Stretch"/>
+                                </StackPanel>
+                            </Expander>
+                            <ComboBox ItemsSource="{Binding Journal.Entries}" SelectedItem="{Binding JournalLinkTarget}"
+                                      PlaceholderText="{Binding ShellLocalization[journal.choose-entry].Text}"
+                                      AutomationProperties.Name="{Binding ShellLocalization[journal.choose-entry].Text}">
+                                <ComboBox.ItemTemplate><StaticResource ResourceKey="JournalEntrySummary"/></ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <Button Content="{Binding ShellLocalization[journal.link-entry].Text}" Command="{Binding LinkJournalEntryCommand}"/>
+                            <ItemsControl ItemsSource="{Binding Journal.Sources}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="vm:JournalSourceRow">
+                                        <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                            <innvt:LiveTextBlock Text="{Binding Label}"/>
+                                            <innvt:LiveTextBlock Text="{Binding Status}" TextWrapping="Wrap"/>
+                                            <WrapPanel>
+                                                <Button Content="{ReflectionBinding $parent[UserControl].DataContext.ShellLocalization[journal.open-source].Text}"
+                                                        Command="{ReflectionBinding $parent[UserControl].DataContext.OpenJournalSourceCommand}" CommandParameter="{Binding}"/>
+                                                <Button Content="{ReflectionBinding $parent[UserControl].DataContext.ShellLocalization[journal.unlink].Text}"
+                                                        Command="{ReflectionBinding $parent[UserControl].DataContext.UnlinkJournalSourceCommand}" CommandParameter="{Binding}"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Expander>
+                </StackPanel>
+            </ScrollViewer>
+        </DataTemplate>
+        <DataTemplate x:Key="JournalPrimary" DataType="vm:MainWindowViewModel">
+            <Grid RowDefinitions="Auto,*" RowSpacing="{x:Static design:DesignMetrics.GapMedium}">
+                <Border Classes="InspectorCard" IsVisible="{Binding HasJournalCalendarPreview}">
+                    <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.chosen-calendar].Text}" Classes="InspectorRowTitle"/>
+                        <innvt:LiveTextBlock Text="{Binding JournalCalendarPreviewCaption}" TextWrapping="Wrap"
+                                             MaxLines="2" TextTrimming="CharacterEllipsis"
+                                             AutomationProperties.Name="{Binding JournalCalendarPreviewCaption}" ToolTip.Tip="{Binding JournalCalendarPreviewCaption}"/>
+                        <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.calendar-preview-help].Text}" IsVisible="{Binding IsJournalCalendarPreviewCurrent}"
+                                             Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        <innvt:LiveTextBlock Text="{Binding ShellLocalization[journal.calendar-preview-held].Text}" IsVisible="{Binding !IsJournalCalendarPreviewCurrent}"
+                                             Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                        <WrapPanel>
+                            <Button Content="{Binding ShellLocalization[journal.find-calendar-notes].Text}"
+                                    Command="{Binding FindJournalCalendarNotesCommand}"
+                                    AutomationProperties.Name="{Binding ShellLocalization[journal.find-calendar-notes].Text}"
+                                    AutomationProperties.HelpText="{Binding ShellLocalization[journal.find-calendar-notes-help].Text}"/>
+                            <Button Content="{Binding ShellLocalization[journal.link-chosen-calendar].Text}"
+                                    Command="{Binding LinkChosenJournalCalendarCommand}"/>
+                            <Button Content="{Binding ShellLocalization[journal.clear-calendar-choice].Text}"
+                                    Command="{Binding ClearJournalCalendarPreviewCommand}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+                <innvt:DeferredContentControl Grid.Row="1" IsActive="{Binding !Journal.EditorOpen}" IsVisible="{Binding !Journal.EditorOpen}"
+                                              DeferredTemplate="{StaticResource JournalList}" ReleaseWhenInactive="True"
+                                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                <innvt:DeferredContentControl Grid.Row="1" IsActive="{Binding Journal.EditorOpen}" IsVisible="{Binding Journal.EditorOpen}"
+                                              DeferredTemplate="{StaticResource JournalEditor}" ReleaseWhenInactive="True"
+                                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+    <innvt:AdaptiveShell PrimaryContent="{Binding}" PrimaryContentTemplate="{StaticResource JournalPrimary}"
+                         IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
+                         ContentInsets="{Binding JournalWorkspaceMargin}" ShowNavigation="False"/>
+</UserControl>

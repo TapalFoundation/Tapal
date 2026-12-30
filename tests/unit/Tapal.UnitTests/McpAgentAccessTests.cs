@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using Tapal.Ai;
 using Tapal.Core.Contracts;
@@ -74,16 +76,28 @@ public sealed class McpAgentAccessTests
             Call("mail_compose", new { to = "friend@example.com", subject = "Send", body = "Needs approval", send = true }),
             CancellationToken.None);
 
-        Assert.False(draft.IsError);
-        Assert.Contains("Draft queued", draft.Message, StringComparison.Ordinal);
-        Assert.Single(services.QueuedOperations);
-        Assert.Equal(MessageOperationKind.SaveDraft, services.QueuedOperations[0].Kind);
-        var draftPayload = JsonSerializer.Deserialize<SaveDraftOperation>(services.QueuedOperations[0].SerializedPayload);
+        Assert.True(draft.IsError);
+        var draftContent = JsonSerializer.SerializeToElement(draft.StructuredContent);
+        Assert.Equal("draft_prepared_held", draftContent.GetProperty("status").GetString());
+        Assert.False(draftContent.GetProperty("draftSaved").GetBoolean());
+        var saveIntent = draftContent.GetProperty("saveIntent");
+        Assert.Equal("account-1", saveIntent.GetProperty("accountId").GetString());
+        var draftPayload = JsonSerializer.Deserialize<SaveDraftOperation>(saveIntent.GetProperty("serializedPayload").GetString()!);
         Assert.NotNull(draftPayload);
         Assert.Equal("Draft", draftPayload.Draft.Subject);
         Assert.Equal("Drafts", draftPayload.DraftsFolderProviderPath);
-        Assert.False(send.IsError);
-        Assert.Contains("confirmation", send.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(services.QueuedOperations);
+        Assert.True(send.IsError);
+        Assert.Contains("cannot send", send.Message, StringComparison.OrdinalIgnoreCase);
+
+        var (confirmClient, confirmExecutor, _) = BuildExecutor(services, McpClientPolicyPreset.SendWithConfirmation);
+        var confirmSend = await confirmExecutor.ExecuteAsync(
+            confirmClient,
+            Call("mail_compose", new { to = "friend@example.com", subject = "Send", body = "Needs approval", send = true }),
+            CancellationToken.None);
+        Assert.False(confirmSend.IsError);
+        Assert.Contains("confirmation", confirmSend.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(services.QueuedOperations);
     }
 
     [Fact]
@@ -132,7 +146,7 @@ public sealed class McpAgentAccessTests
                 RequestsPerMinute: 60),
             DateTimeOffset.UtcNow,
             null);
-        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), services, BuildAiService(services));
+        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), new AllowedAdmission(), services, BuildAiService(services), services);
 
         await executor.ExecuteAsync(client, Call("mail_mark_read", new { messageId = "msg-1", isRead = true }), CancellationToken.None);
         await executor.ExecuteAsync(client, Call("mail_flag", new { messageId = "msg-1", isFlagged = true }), CancellationToken.None);
@@ -161,7 +175,7 @@ public sealed class McpAgentAccessTests
         var services = new FakeMailServices();
         var (client, executor, audit) = BuildExecutor(services, McpClientPolicyPreset.ReadOnly);
 
-        var result = await executor.ExecuteAsync(client, Call(toolName), CancellationToken.None);
+        var result = await executor.ExecuteAsync(client, Call(toolName, MutatingToolArguments(toolName)), CancellationToken.None);
 
         Assert.True(result.IsError);
         Assert.Contains("denied", JsonSerializer.Serialize(result.StructuredContent), StringComparison.OrdinalIgnoreCase);
@@ -191,7 +205,7 @@ public sealed class McpAgentAccessTests
                 RequestsPerMinute: 60),
             DateTimeOffset.UtcNow,
             null);
-        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), services, BuildAiService(services));
+        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), new AllowedAdmission(), services, BuildAiService(services), services);
         var startsAt = DateTimeOffset.UtcNow.AddDays(1);
 
         var create = await executor.ExecuteAsync(
@@ -200,15 +214,28 @@ public sealed class McpAgentAccessTests
                 "calendar_create_event",
                 new
                 {
-                    id = "event-mcp-created",
-                    summary = "MCP created event",
-                    startsAt,
-                    endsAt = startsAt.AddHours(1),
-                    attendeeEmails = new[] { "reader@example.com" },
-                    recurrenceRule = "FREQ=DAILY;COUNT=2",
-                    reminderOffsetsMinutesBefore = new[] { 10, 30 },
-                    timeZoneId = "America/New_York",
-                    availabilityStatus = "Free"
+                    schemaVersion = 1,
+                    proposed = new
+                    {
+                        id = "event-mcp-created",
+                        externalUid = (string?)null,
+                        summary = "MCP created event",
+                        startsAt = startsAt.ToString("O", CultureInfo.InvariantCulture),
+                        endsAt = startsAt.AddHours(1).ToString("O", CultureInfo.InvariantCulture),
+                        location = (string?)null,
+                        organizerEmail = (string?)null,
+                        attendeeEmails = new[] { "reader@example.com" },
+                        recurrenceRule = "FREQ=DAILY;COUNT=2",
+                        reminderMinutesBefore = 10,
+                        timeZoneId = "America/New_York",
+                        availabilityStatus = "Free",
+                        recurrenceParentId = (string?)null,
+                        recurrenceOriginalStartsAt = (string?)null,
+                        recurrenceExceptionKind = (string?)null,
+                        reminderOffsetsMinutesBefore = new[] { 10, 30 },
+                        sourceAccountId = (string?)null,
+                        temporal = (object?)null
+                    }
                 }),
             CancellationToken.None);
         var afterCreate = await services.ListCalendarEventsAsync(
@@ -216,7 +243,7 @@ public sealed class McpAgentAccessTests
             new PageRequest(0, 10),
             CancellationToken.None);
 
-        Assert.False(create.IsError);
+        Assert.False(create.IsError, create.Message);
         var created = Assert.Single(afterCreate.Items, item => item.Id == "event-mcp-created");
         Assert.Equal("FREQ=DAILY;COUNT=2", created.RecurrenceRule);
         Assert.Equal(10, created.ReminderMinutesBefore);
@@ -224,19 +251,32 @@ public sealed class McpAgentAccessTests
         Assert.Equal("America/New_York", created.TimeZoneId);
         Assert.Equal("Free", created.AvailabilityStatus);
 
+        var readForEdit = await executor.ExecuteAsync(
+            client,
+            Call("calendar_read_for_edit", new { eventId = "event-mcp-created" }),
+            CancellationToken.None);
+        Assert.False(readForEdit.IsError, readForEdit.Message);
+        var expectedGuard = JsonSerializer.SerializeToElement(readForEdit.StructuredContent!).GetProperty("expected");
+
         var delete = await executor.ExecuteAsync(
             client,
-            Call("calendar_delete_event", new { eventId = "event-mcp-created" }),
+            Call("calendar_delete_event", new
+            {
+                schemaVersion = 1,
+                eventId = "event-mcp-created",
+                expected = expectedGuard,
+                intent = "leaf"
+            }),
             CancellationToken.None);
         var afterDelete = await services.ListCalendarEventsAsync(
             new CalendarEventQuery(null, null, "MCP created"),
             new PageRequest(0, 10),
             CancellationToken.None);
 
-        Assert.False(delete.IsError);
+        Assert.False(delete.IsError, delete.Message);
         Assert.DoesNotContain(afterDelete.Items, item => item.Id == "event-mcp-created");
-        Assert.Contains(audit.Snapshot(), entry => entry.ToolName == "calendar_create_event" && entry.Outcome == "allowed");
-        Assert.Contains(audit.Snapshot(), entry => entry.ToolName == "calendar_delete_event" && entry.Outcome == "allowed");
+        Assert.Contains(audit.Snapshot(), entry => entry.ToolName == "calendar_create_event" && entry.Outcome == "calendar_result");
+        Assert.Contains(audit.Snapshot(), entry => entry.ToolName == "calendar_delete_event" && entry.Outcome == "calendar_result");
     }
 
     [Fact]
@@ -249,8 +289,8 @@ public sealed class McpAgentAccessTests
             CancellationToken.None);
         var audit = new InMemoryMcpAuditSink();
         var services = new FakeMailServices();
-        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), services, BuildAiService(services));
-        var endpoint = new McpJsonRpcEndpoint(registry, executor, audit);
+        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), new AllowedAdmission(), services, BuildAiService(services));
+        var endpoint = new McpJsonRpcEndpoint(registry, executor, audit, new AllowedAdmission());
 
         var initializeResponse = await endpoint.HandleAsync(
             JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = 0, method = "initialize" }),
@@ -276,7 +316,7 @@ public sealed class McpAgentAccessTests
             registration.Token,
             CancellationToken.None);
 
-        Assert.Contains("0.3.0-alpha", endpoint.Serialize(initializeResponse!));
+        Assert.Contains("0.5.1-alpha", endpoint.Serialize(initializeResponse!));
         Assert.Contains("mail_accounts", endpoint.Serialize(listResponse!));
         Assert.Contains("Phase 5", endpoint.Serialize(readResponse!));
         Assert.Contains(audit.Snapshot(), entry => entry.ToolName == "tools/list");
@@ -301,19 +341,20 @@ public sealed class McpAgentAccessTests
             services,
             services,
             audit,
-            new InMemoryMcpRateLimiter(),
+            new InMemoryMcpRateLimiter(), new AllowedAdmission(),
             services,
             BuildAiService(services));
-        var server = new McpLoopbackHttpServer(new McpJsonRpcEndpoint(registry, executor, audit));
+        var server = new McpLoopbackHttpServer(new McpJsonRpcEndpoint(registry, executor, audit, new AllowedAdmission()));
         var status = await server.StartAsync("127.0.0.1", FreeLoopbackPort(), CancellationToken.None);
 
         try
         {
-            using var httpClient = new HttpClient { BaseAddress = status.Endpoint };
+            using var httpClient = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = status.Endpoint };
 
             using var noToken = await PostLoopbackRpcAsync(httpClient, null, "tools/list");
             Assert.Equal(-32001, noToken.RootElement.GetProperty("error").GetProperty("code").GetInt32());
 
+            var readOnlySessionId = await InitializeLoopbackSessionAsync(httpClient, readOnly.Token);
             using var accounts = await PostLoopbackRpcAsync(
                 httpClient,
                 readOnly.Token,
@@ -322,7 +363,9 @@ public sealed class McpAgentAccessTests
                 {
                     name = "mail_accounts",
                     arguments = new { }
-                });
+                },
+                sessionId: readOnlySessionId,
+                id: 2);
             var accountsResult = accounts.RootElement.GetProperty("result");
             Assert.False(accountsResult.GetProperty("isError").GetBoolean());
             Assert.Contains("providerCapabilities", accountsResult.GetProperty("structuredContent").GetRawText(), StringComparison.Ordinal);
@@ -335,11 +378,14 @@ public sealed class McpAgentAccessTests
                 {
                     name = "mail_mark_read",
                     arguments = new { messageId = "msg-1", isRead = true }
-                });
+                },
+                sessionId: readOnlySessionId,
+                id: 3);
             var deniedResult = deniedMutation.RootElement.GetProperty("result");
             Assert.True(deniedResult.GetProperty("isError").GetBoolean());
             Assert.Contains("denied", deniedResult.GetProperty("structuredContent").GetRawText(), StringComparison.Ordinal);
 
+            var confirmationSessionId = await InitializeLoopbackSessionAsync(httpClient, sendWithConfirmation.Token);
             using var confirmation = await PostLoopbackRpcAsync(
                 httpClient,
                 sendWithConfirmation.Token,
@@ -354,7 +400,9 @@ public sealed class McpAgentAccessTests
                         body = "Loopback smoke",
                         send = true
                     }
-                });
+                },
+                sessionId: confirmationSessionId,
+                id: 2);
             var confirmationResult = confirmation.RootElement.GetProperty("result");
             Assert.False(confirmationResult.GetProperty("isError").GetBoolean());
             Assert.Contains("requires_confirmation", confirmationResult.GetProperty("structuredContent").GetRawText(), StringComparison.Ordinal);
@@ -364,6 +412,92 @@ public sealed class McpAgentAccessTests
             Assert.Contains(auditEntries, entry => entry.ToolName == "mail_accounts" && entry.Outcome == "allowed");
             Assert.Contains(auditEntries, entry => entry.ToolName == "mail_mark_read" && entry.Outcome == "denied");
             Assert.Contains(auditEntries, entry => entry.ToolName == "mail_compose" && entry.Outcome == "requires_confirmation");
+        }
+        finally
+        {
+            await server.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Loopback_http_rejects_invalid_and_oversized_request_bodies()
+    {
+        var registry = new SecretStoreMcpClientRegistry(new InMemorySecretStore());
+        var services = new FakeMailServices();
+        var audit = new InMemoryMcpAuditSink();
+        var executor = new McpToolExecutor(
+            services,
+            services,
+            audit,
+            new InMemoryMcpRateLimiter(), new AllowedAdmission(),
+            services,
+            BuildAiService(services));
+        var server = new McpLoopbackHttpServer(new McpJsonRpcEndpoint(registry, executor, audit, new AllowedAdmission()));
+        var status = await server.StartAsync("127.0.0.1", FreeLoopbackPort(), CancellationToken.None);
+
+        try
+        {
+            using var httpClient = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = status.Endpoint };
+            using var malformedContent = new StringContent("{not-json", Encoding.UTF8, "application/json");
+            using var malformed = await httpClient.PostAsync(string.Empty, malformedContent, CancellationToken.None);
+            var malformedBody = await malformed.Content.ReadAsStringAsync(CancellationToken.None);
+
+            Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+            Assert.Contains("valid JSON", malformedBody, StringComparison.Ordinal);
+            Assert.DoesNotContain("JsonReaderException", malformedBody, StringComparison.Ordinal);
+            Assert.Equal("no-store", malformed.Headers.CacheControl?.ToString());
+            Assert.Contains("nosniff", malformed.Headers.GetValues("X-Content-Type-Options"));
+
+            using var oversizedContent = new StringContent(
+                new string('x', McpLoopbackHttpServer.MaximumRequestBodyBytes + 1),
+                Encoding.UTF8,
+                "application/json");
+            using var oversizedRequest = new HttpRequestMessage(HttpMethod.Post, string.Empty)
+            {
+                Content = oversizedContent
+            };
+            oversizedRequest.Headers.ExpectContinue = true;
+            using var oversized = await httpClient.SendAsync(oversizedRequest, CancellationToken.None);
+            var oversizedBody = await oversized.Content.ReadAsStringAsync(CancellationToken.None);
+
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
+            Assert.Contains("too large", oversizedBody, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await server.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Loopback_http_does_not_return_internal_exception_details()
+    {
+        const string sensitiveMarker = "private-local-secret";
+        var services = new FakeMailServices();
+        var audit = new InMemoryMcpAuditSink();
+        var executor = new McpToolExecutor(
+            services,
+            services,
+            audit,
+            new InMemoryMcpRateLimiter(), new AllowedAdmission(),
+            services,
+            BuildAiService(services));
+        var server = new McpLoopbackHttpServer(
+            new McpJsonRpcEndpoint(new ThrowingMcpClientRegistry(sensitiveMarker), executor, audit, new AllowedAdmission()));
+        var status = await server.StartAsync("127.0.0.1", FreeLoopbackPort(), CancellationToken.None);
+
+        try
+        {
+            using var httpClient = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = status.Endpoint };
+            using var content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method = "ping" });
+            using var request = new HttpRequestMessage(HttpMethod.Post, string.Empty) { Content = content };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "tapal_test");
+            using var response = await httpClient.SendAsync(request, CancellationToken.None);
+            var body = await response.Content.ReadAsStringAsync(CancellationToken.None);
+
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            Assert.Contains("could not process", body, StringComparison.Ordinal);
+            Assert.DoesNotContain(sensitiveMarker, body, StringComparison.Ordinal);
         }
         finally
         {
@@ -389,7 +523,7 @@ public sealed class McpAgentAccessTests
                 RequestsPerMinute: 1),
             DateTimeOffset.UtcNow,
             null);
-        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), services, BuildAiService(services));
+        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), new AllowedAdmission(), services, BuildAiService(services));
 
         var first = await executor.ExecuteAsync(client, Call("mail_accounts"), CancellationToken.None);
         var second = await executor.ExecuteAsync(client, Call("mail_accounts"), CancellationToken.None);
@@ -417,6 +551,36 @@ public sealed class McpAgentAccessTests
         Assert.Contains("Bearer tapal_secret", http, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(HelperAccessPermission.Paused)]
+    [InlineData(HelperAccessPermission.Unavailable)]
+    public async Task Direct_executor_blocks_reads_and_writes_before_mail_access_then_preserves_policy_on_allow(HelperAccessPermission deniedPermission)
+    {
+        var services = new FakeMailServices();
+        var audit = new InMemoryMcpAuditSink();
+        var admission = new MutableAdmission { Permission = deniedPermission };
+        var client = BuildExecutor(services, McpClientPolicyPreset.ReadOnly).Client;
+        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), admission, services, BuildAiService(services), services);
+        var read = await executor.ExecuteAsync(client, Call("mail_accounts"), default);
+        var write = await executor.ExecuteAsync(client, Call("mail_mark_read", new { messageId = "msg-1", isRead = true }), default);
+        Assert.True(read.IsError);
+        Assert.True(write.IsError);
+        Assert.Equal(HelperAccessAdmission.DenialMessage(deniedPermission), read.Message);
+        Assert.Equal(0, services.AccountQueries);
+        Assert.Empty(services.QueuedOperations);
+        admission.Permission = HelperAccessPermission.Allowed;
+        Assert.False((await executor.ExecuteAsync(client, Call("mail_accounts"), default)).IsError);
+        Assert.Equal(1, services.AccountQueries);
+        Assert.True((await executor.ExecuteAsync(client, Call("mail_mark_read", new { messageId = "msg-1", isRead = true }), default)).IsError);
+        Assert.Empty(services.QueuedOperations);
+    }
+
+    private sealed class MutableAdmission : IMcpRequestAdmission
+    {
+        public HelperAccessPermission Permission { get; set; }
+        public Task<HelperAccessPermission> ReadAsync(CancellationToken cancellationToken) => Task.FromResult(Permission);
+    }
+
     private static (AgentClient Client, IMcpToolExecutor Executor, InMemoryMcpAuditSink Audit) BuildExecutor(
         FakeMailServices services,
         McpClientPolicyPreset preset)
@@ -430,16 +594,50 @@ public sealed class McpAgentAccessTests
             McpClientPolicies.Create(preset, clientId, preset.ToString()),
             DateTimeOffset.UtcNow,
             null);
-        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), services, BuildAiService(services));
+        var executor = new McpToolExecutor(services, services, audit, new InMemoryMcpRateLimiter(), new AllowedAdmission(), services, BuildAiService(services), services);
         return (client, executor, audit);
     }
+
+    private static object? MutatingToolArguments(string toolName) => toolName switch
+    {
+        "mail_reply" => new { messageId = "msg-1", body = "Reply text" },
+        "mail_forward" => new { messageId = "msg-1", to = "friend@example.com", body = "Forward text" },
+        "mail_calendar_respond" => new { messageId = "msg-1", attendeeEmail = "reader@example.com", response = "accepted" },
+        "mail_draft_publish" => new
+        {
+            schemaVersion = 1,
+            accountId = "account-1",
+            operationId = "draft-op-1",
+            messageId = "draft-msg-1",
+            folderId = "drafts",
+            createdAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            availableAt = (string?)null,
+            serializedPayload = JsonSerializer.Serialize(new
+            {
+                Draft = new
+                {
+                    From = "reader@example.com",
+                    To = new[] { "friend@example.com" },
+                    Cc = Array.Empty<string>(),
+                    Bcc = Array.Empty<string>(),
+                    Subject = "Draft",
+                    PlainTextBody = "Body",
+                    HtmlBody = (string?)null,
+                    Attachments = Array.Empty<object>(),
+                    ClientOperationId = (string?)null
+                },
+                DraftsFolderProviderPath = "Drafts"
+            })
+        },
+        _ => null
+    };
 
     public static IEnumerable<object[]> MutatingToolNames() =>
         McpToolCatalog.Tools
             .Where(tool => !tool.ReadOnly)
             .Select(tool => new object[] { tool.Name });
 
-    private static IAiMailboxIntelligenceService BuildAiService(FakeMailServices services) =>
+    internal static IAiMailboxIntelligenceService BuildAiService(FakeMailServices services) =>
         new AiMailboxIntelligenceService(
             services,
             new LocalHeuristicTextConnector(),
@@ -461,11 +659,54 @@ public sealed class McpAgentAccessTests
         return dictionary;
     }
 
+    private static async Task<string> InitializeLoopbackSessionAsync(
+        HttpClient httpClient,
+        string token)
+    {
+        using var initRequest = new HttpRequestMessage(HttpMethod.Post, string.Empty);
+        initRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        initRequest.Content = JsonContent.Create(new
+        {
+            jsonrpc = "2.0",
+            id = 1,
+            method = "initialize",
+            @params = new
+            {
+                protocolVersion = "2025-06-18",
+                capabilities = new { },
+                clientInfo = new { name = "tapal-test-client", version = "1.0.0" }
+            }
+        });
+
+        using var initResponse = await httpClient.SendAsync(initRequest, CancellationToken.None);
+        initResponse.EnsureSuccessStatusCode();
+        var sessionId = Assert.Single(initResponse.Headers.GetValues("Mcp-Session-Id"));
+        var initBody = await initResponse.Content.ReadAsStringAsync(CancellationToken.None);
+        using var initDoc = JsonDocument.Parse(initBody);
+        Assert.True(initDoc.RootElement.TryGetProperty("result", out _));
+
+        using var initializedRequest = new HttpRequestMessage(HttpMethod.Post, string.Empty);
+        initializedRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        initializedRequest.Headers.Add("Mcp-Session-Id", sessionId);
+        initializedRequest.Content = JsonContent.Create(new
+        {
+            jsonrpc = "2.0",
+            method = "notifications/initialized",
+            @params = new { }
+        });
+
+        using var initializedResponse = await httpClient.SendAsync(initializedRequest, CancellationToken.None);
+        Assert.Equal(HttpStatusCode.Accepted, initializedResponse.StatusCode);
+        return sessionId;
+    }
+
     private static async Task<JsonDocument> PostLoopbackRpcAsync(
         HttpClient httpClient,
         string? token,
         string method,
-        object? parameters = null)
+        object? parameters = null,
+        string? sessionId = null,
+        object? id = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, string.Empty);
         if (!string.IsNullOrWhiteSpace(token))
@@ -473,10 +714,15 @@ public sealed class McpAgentAccessTests
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
 
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            request.Headers.Add("Mcp-Session-Id", sessionId);
+        }
+
         request.Content = JsonContent.Create(new
         {
             jsonrpc = "2.0",
-            id = 1,
+            id = id ?? 1,
             method,
             @params = parameters
         });
@@ -492,6 +738,29 @@ public sealed class McpAgentAccessTests
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private sealed class ThrowingMcpClientRegistry(string message) : IMcpClientRegistry
+    {
+        public Task<McpClientRegistrationResult> RegisterAsync(
+            string displayName,
+            McpClientPolicyPreset preset,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<AgentClient>> ListAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<AgentClient?> AuthenticateAsync(
+            string? token,
+            CancellationToken cancellationToken) =>
+            throw new InvalidOperationException(message);
+
+        public Task<AgentClient?> RevalidateAsync(string? token, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException(message);
+
+        public Task RevokeAsync(string clientId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     [Fact]
@@ -538,14 +807,21 @@ public sealed class McpAgentAccessTests
         Assert.Contains("Suggestions require", serialized, StringComparison.Ordinal);
     }
 
-    private sealed class FakeMailServices : IMailQueryService, IMailCommandService, IPersonalInformationService
+    internal sealed class FakeMailServices : IMailQueryService, IMailCommandService, IPersonalInformationService, IRetainedQueueCreationIdentityIssuer
     {
+        private static readonly string FakeIncarnationId = "11111111111111111111111111111111";
+        private static readonly string FakeWriterGeneration = "22222222222222222222222222222222";
+        private static readonly string FakeAuthorityDigest = new('a', 64);
+
         private readonly MailAccount account = new(
             "account-1",
             "Personal",
             "reader@example.com",
             MailProviderKind.ImapSmtp,
-            true);
+            true)
+        {
+            AccountIncarnationId = FakeIncarnationId
+        };
 
         private readonly List<MailFolder> folders =
         [
@@ -621,8 +897,13 @@ public sealed class McpAgentAccessTests
                 ["reader@example.com"])
         ];
 
-        public Task<IReadOnlyList<MailAccount>> ListAccountsAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<MailAccount>>([account]);
+        public int AccountQueries { get; private set; }
+
+        public Task<IReadOnlyList<MailAccount>> ListAccountsAsync(CancellationToken cancellationToken)
+        {
+            AccountQueries++;
+            return Task.FromResult<IReadOnlyList<MailAccount>>([account]);
+        }
 
         public Task<IReadOnlyList<MailFolder>> ListFoldersAsync(
             string? accountId,
@@ -684,6 +965,146 @@ public sealed class McpAgentAccessTests
         {
             QueuedOperations.Add(operation);
             return Task.FromResult(operation);
+        }
+
+        public Task<QueuedMailOperation> QueueOperationAsync(
+            QueuedMailOperation operation,
+            IQueueCreationIdentityAdmission admission,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(admission);
+            QueuedOperations.Add(operation);
+            return Task.FromResult(operation);
+        }
+
+        public Task<QueuedMailOperation> ApplyMessageStateOperationAsync(
+            QueuedMailOperation operation,
+            IQueueCreationIdentityAdmission admission,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(admission);
+            QueuedOperations.Add(operation);
+            return Task.FromResult(operation);
+        }
+
+        public async Task<string> ApplyMessageMoveOperationAsync(
+            QueuedMailOperation operation,
+            string destinationFolderId,
+            IQueueCreationIdentityAdmission admission,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(admission);
+            var previous = operation.MessageId is not null && messages.TryGetValue(operation.MessageId, out var existing)
+                ? existing.Summary.FolderId
+                : "inbox";
+            if (operation.MessageId is not null)
+                await MoveMessageToFolderAsync(operation.MessageId, destinationFolderId, cancellationToken);
+            QueuedOperations.Add(operation);
+            return previous;
+        }
+
+        public Task<CalendarSourceReadResult> ReadCalendarOccurrenceSourcesAsync(
+            CalendarOccurrenceSourceScope scope,
+            CalendarSourceReadLimits limits,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new CalendarSourceReadResult(
+                CalendarSourceReadStatus.Complete,
+                new CalendarOccurrenceSourceSnapshot(scope, calendarEvents.ToArray()),
+                calendarEvents.Count,
+                null));
+
+        public Task<CalendarMutationContextResult> ReadLocalCalendarMutationContextAsync(
+            string selectedEventId,
+            CalendarSourceReadLimits limits,
+            CancellationToken cancellationToken)
+        {
+            var found = calendarEvents.FirstOrDefault(item => string.Equals(item.Id, selectedEventId, StringComparison.Ordinal));
+            if (found is null)
+                return Task.FromResult(new CalendarMutationContextResult(
+                    CalendarMutationContextStatus.Missing, null, 0, CalendarMutationContextFailure.SelectedMissing));
+            var version = new CalendarRowVersion(found.Id, FakeIncarnationId, 1);
+            var guard = new CalendarMutationGuard(version, []);
+            return Task.FromResult(new CalendarMutationContextResult(
+                CalendarMutationContextStatus.Complete,
+                new CalendarMutationContext(found.Id, found, [], guard),
+                1,
+                null));
+        }
+
+        public Task<LocalCalendarMutationResult> ApplyLocalCalendarMutationAsync(
+            LocalCalendarMutationRequest request,
+            CancellationToken cancellationToken)
+        {
+            switch (request)
+            {
+                case CreateLocalCalendarRoot create:
+                    calendarEvents.Add(create.Proposed);
+                    return Task.FromResult(new LocalCalendarMutationResult(
+                        LocalCalendarMutationStatus.Applied, null, [create.Proposed.Id]));
+                case DeleteLocalCalendarLeaf delete:
+                    calendarEvents.RemoveAll(item => string.Equals(item.Id, delete.EventId, StringComparison.Ordinal));
+                    return Task.FromResult(new LocalCalendarMutationResult(
+                        LocalCalendarMutationStatus.Applied, null, [delete.EventId]));
+                default:
+                    throw new NotSupportedException();
+            }
+        }
+
+        private QueueCreationIdentity BuildIdentity(string accountId) => new(
+            accountId,
+            FakeIncarnationId,
+            MailProviderKind.ImapSmtp,
+            account.PrimaryAddress,
+            ImapWriterGeneration: FakeWriterGeneration,
+            ImapAuthorityDigest: FakeAuthorityDigest);
+
+        public Task<QueueCreationIdentity> CaptureCurrentAsync(string accountId, CancellationToken cancellationToken) =>
+            Task.FromResult(BuildIdentity(accountId));
+
+        public Task RequireSameCurrentAsync(QueueCreationIdentity expected, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task<IQueueCreationIdentitySelection> CaptureCurrentSelectionAsync(string accountId, CancellationToken cancellationToken) =>
+            Task.FromResult<IQueueCreationIdentitySelection>(new FakeQueueSelection(BuildIdentity(accountId)));
+
+        public Task<IQueueCreationIdentityAdmission> AcquireSameSelectedAdmissionAsync(
+            IQueueCreationIdentitySelection selection, CancellationToken cancellationToken) =>
+            Task.FromResult<IQueueCreationIdentityAdmission>(new FakeQueueAdmission(selection.Identity));
+
+        public Task<IQueueCreationIdentityAdmission> AcquireSameCurrentAdmissionAsync(
+            QueueCreationIdentity expected, string selectedSecretName, string? selectedWriterGeneration, CancellationToken cancellationToken) =>
+            Task.FromResult<IQueueCreationIdentityAdmission>(new FakeQueueAdmission(expected));
+
+        public IDisposable RetainOperation(IQueueCreationIdentityAdmission admission, string accountId) => new NoopDisposable();
+
+        public Task<IDraftPublicationCreationSelection> CaptureNewDraftSelectionAsync(string accountId, CancellationToken cancellationToken) =>
+            Task.FromResult<IDraftPublicationCreationSelection>(new FakeDraftSelection(
+                BuildIdentity(accountId), $"draft-{Guid.NewGuid():N}", $"draft-{Guid.NewGuid():N}"));
+
+        public Task<IDraftPublicationCreationAdmission> AcquireSameDraftAdmissionAsync(
+            IDraftPublicationCreationSelection selection, CancellationToken cancellationToken) =>
+            Task.FromResult<IDraftPublicationCreationAdmission>(new FakeDraftAdmission(
+                selection.Identity, selection.OperationId, selection.MessageId));
+
+        public IDisposable RetainDraftOperation(
+            IDraftPublicationCreationAdmission admission, string accountId, string operationId, string messageId) =>
+            new NoopDisposable();
+
+        private sealed record FakeQueueSelection(QueueCreationIdentity Identity) : IQueueCreationIdentitySelection;
+        private sealed record FakeQueueAdmission(QueueCreationIdentity Identity) : IQueueCreationIdentityAdmission
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+        private sealed record FakeDraftSelection(QueueCreationIdentity Identity, string OperationId, string MessageId)
+            : IDraftPublicationCreationSelection;
+        private sealed record FakeDraftAdmission(QueueCreationIdentity Identity, string OperationId, string MessageId)
+            : IDraftPublicationCreationAdmission
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+        private sealed class NoopDisposable : IDisposable
+        {
+            public void Dispose() { }
         }
 
         public Task UpdateMessageStateAsync(
@@ -814,4 +1235,10 @@ public sealed class McpAgentAccessTests
                 page.Offset + items.Length < ordered.Length));
         }
     }
+    internal sealed class AllowedAdmission : IMcpRequestAdmission
+    {
+        public Task<HelperAccessPermission> ReadAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(HelperAccessPermission.Allowed);
+    }
+
 }

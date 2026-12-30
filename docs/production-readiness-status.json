@@ -4,43 +4,52 @@
   "productionTarget": "cross-platform-v1",
   "providerStrategy": "certified-core-plus-generic-imap-smtp",
   "aiPosture": "local-only",
-  "authority": "workspace-private-production-plan",
+  "authority": "workspace-private-goal-checklist",
+  "projectionRole": "public-readiness-metadata-only",
+  "sourceOfTruth": "Requirements/Execution/tapal-ongoing-goal-checklist.md",
+  "projectionAsOf": "2026-09-29",
   "publicSummary": "docs/release/public-readiness-status.md",
   "status": "in-progress",
   "platforms": [
     {
       "id": "macos",
       "host": "Tapal.Platform.Desktop",
+      "releaseScope": "current",
       "sourceStatus": "in-progress",
       "certificationStatus": "blocked"
     },
     {
       "id": "windows",
       "host": "Tapal.Platform.Desktop",
+      "releaseScope": "current",
       "sourceStatus": "in-progress",
       "certificationStatus": "blocked"
     },
     {
       "id": "linux",
       "host": "Tapal.Platform.Desktop",
+      "releaseScope": "development",
       "sourceStatus": "in-progress",
       "certificationStatus": "blocked"
     },
     {
       "id": "android",
       "host": "Tapal.Platform.Android",
+      "releaseScope": "current",
       "sourceStatus": "in-progress",
       "certificationStatus": "blocked"
     },
     {
       "id": "ios",
       "host": "Tapal.Platform.iOS",
+      "releaseScope": "current",
       "sourceStatus": "in-progress",
       "certificationStatus": "blocked"
     },
     {
       "id": "ipados",
       "host": "Tapal.Platform.iOS",
+      "releaseScope": "current",
       "sourceStatus": "in-progress",
       "certificationStatus": "blocked"
     }
@@ -49,7 +58,7 @@
     {
       "id": 0,
       "name": "Reconciliation and Baseline",
-      "status": "complete",
+      "status": "in-progress",
       "owner": "Release Lead",
       "verificationCommand": "bash scripts/release-readiness.sh",
       "releaseGate": "Current source, package, tests, capabilities, risks, and evidence are reconciled with no unexplained red baseline result."
@@ -139,7 +148,7 @@
       "name": "Distribution and Release Candidates",
       "status": "blocked",
       "owner": "Release Engineering Lead",
-      "verificationCommand": "TAPAL_VERIFY_SIGNING=1 bash scripts/verify-macos-dmg.sh artifacts/beta/osx-arm64/Tapal-beta-osx-arm64.dmg",
+      "verificationCommand": "bash scripts/verify-macos-dmg.sh beta artifacts/beta/osx-arm64/Tapal-beta-osx-arm64.dmg",
       "releaseGate": "Every platform has trusted signing or store identity, clean-device install and launch evidence, update and rollback validation, uninstall/data-retention validation, and an approved final claim audit."
     }
   ]

@@ -3,12 +3,17 @@
   <ItemGroup>
     <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
     <ProjectReference Include="..\Tapal.Data\Tapal.Data.csproj" />
+    <ProjectReference Include="..\Tapal.Mime\Tapal.Mime.csproj" />
     <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="MailKit" />
     <PackageReference Include="MimeKit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Tapal.Providers.Shared\OutboundQueuePayloadAdmission.cs" Link="OutboundQueuePayloadAdmission.cs" />
   </ItemGroup>
 
   <PropertyGroup>

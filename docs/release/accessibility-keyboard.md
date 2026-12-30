@@ -37,6 +37,8 @@ XAML; user-facing shortcut text remains `Ctrl+/`.
 - Preserve text wrapping in dense panels so long subjects, account paths, and
   release evidence do not overlap.
 
-Before beta, run platform screen-reader smoke tests on macOS, Windows, and Linux.
+Before beta, run platform screen-reader smoke tests on current release desktop
+targets macOS and Windows. Linux development support remains, but a future
+Linux release needs its own screen-reader certification.
 Before 1.0, add repeatable UI automation for focus order, platform screen-reader
 announcements, and full keyboard-only compose/search/delete/recovery flows.

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Tapal.Core.Contracts;
 
 namespace Tapal.Providers.OAuth;
@@ -35,6 +36,12 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
         OAuthAuthorizationRequest request,
         CancellationToken cancellationToken)
     {
+        if (MobileOAuthAdmission.IsUnavailable)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Failure(MobileOAuthAdmission.UnavailableMessage);
+        }
+
         var validationError = Validate(request, out var registration, out var scopes);
         if (validationError is not null)
         {
@@ -42,6 +49,7 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
         }
 
         var state = RandomBase64Url(32);
+        var nonce = request.ProviderId == "microsoft-graph" ? RandomBase64Url(32) : null;
         var codeVerifier = RandomBase64Url(64);
         var codeChallenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(codeVerifier)));
         var timeout = request.Timeout ?? DefaultTimeout;
@@ -63,9 +71,12 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
                 scopes,
                 callbackSession.RedirectUri,
                 state,
-                codeChallenge);
+                codeChallenge,
+                nonce);
             await browserLauncher.OpenAsync(authorizationUri, timeoutSource.Token);
-            var callback = await callbackSession.WaitForCallbackAsync(timeoutSource.Token);
+            var callback = callbackSession is IOAuthStateBoundLoopbackSession stateBound
+                ? await stateBound.WaitForStateBoundCallbackAsync(state, timeoutSource.Token)
+                : await callbackSession.WaitForCallbackAsync(timeoutSource.Token);
             if (!FixedTimeEquals(state, callback.State))
             {
                 return Failure("Secure sign-in returned an invalid state value. No account was connected.");
@@ -81,17 +92,20 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
                 return Failure("Secure sign-in did not return an authorization code. No account was connected.");
             }
 
-            var token = await ExchangeCodeAsync(
-                registration!,
-                callback.Code,
-                codeVerifier,
-                callbackSession.RedirectUri,
-                timeoutSource.Token);
-            await credentialStore.StoreCredentialAsync(
+            MicrosoftOAuthPrincipal? microsoftPrincipal = null;
+            var token = await credentialStore.ExchangeAndStoreCredentialAsync(
                 registration!,
                 request.CredentialSecretName,
-                token,
                 scopes,
+                async exchangeCancellation =>
+                {
+                    var issued = await ExchangeCodeAsync(
+                        registration!, callback.Code, codeVerifier,
+                        callbackSession.RedirectUri, exchangeCancellation);
+                    microsoftPrincipal = nonce is null ? null : ReadMicrosoftPrincipal(
+                        issued.IdToken, registration!.ClientId, nonce);
+                    return issued;
+                },
                 timeoutSource.Token);
             var grantedScopes = ParseScopes(token.Scope, scopes);
             var expiresAt = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(token.ExpiresIn ?? 3600, 60, 86_400));
@@ -101,27 +115,28 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
                 OAuthAccessTokenProvider.RefreshSecretName(request.CredentialSecretName),
                 expiresAt,
                 null,
-                grantedScopes);
+                grantedScopes,
+                microsoftPrincipal);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return Failure("Secure sign-in timed out. No account was connected; try again when the browser is ready.");
+            return Failure("Secure sign-in timed out. Review the account state before retrying.");
         }
-        catch (OAuthReconnectRequiredException exception)
+        catch (OAuthReconnectRequiredException)
         {
-            return Failure(exception.Message);
+            return Failure($"{registration!.DisplayName} sign-in needs renewal. Review the account before retrying.");
         }
-        catch (OAuthConfigurationException exception)
+        catch (OAuthConfigurationException)
         {
-            return Failure(exception.Message);
+            return Failure($"{registration!.DisplayName} sign-in configuration needs attention. Review the account before retrying.");
         }
         catch (HttpRequestException)
         {
             return Failure($"{registration!.DisplayName} sign-in could not reach the provider. Check the connection and try again.");
         }
-        catch (InvalidOperationException exception)
+        catch (InvalidOperationException)
         {
-            return Failure(SafeOperationalMessage(registration!, exception));
+            return Failure(SafeOperationalMessage(registration!));
         }
     }
 
@@ -132,6 +147,12 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
         Uri redirectUri,
         CancellationToken cancellationToken)
     {
+        if (!OAuthProtocolCustodyPolicy.TryValidateTokenEndpointUri(registration.TokenEndpoint, out var endpointRefusal))
+        {
+            throw new OAuthConfigurationException(
+                $"Token endpoint for provider '{registration.ProviderId}' was rejected: {endpointRefusal}.");
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Post, registration.TokenEndpoint)
         {
             Content = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -147,6 +168,13 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
             request,
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests ||
+            (int)response.StatusCode >= 500 ||
+            !OAuthProtocolCustodyPolicy.IsNonRedirectingResponse(response, out _))
+        {
+            throw OAuthAccessTokenProvider.TokenFailure(registration, response.StatusCode);
+        }
+
         var token = await OAuthAccessTokenProvider.ReadTokenResponseAsync(response, cancellationToken);
         if (!response.IsSuccessStatusCode || !string.IsNullOrWhiteSpace(token.Error))
         {
@@ -201,7 +229,8 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
         IReadOnlyList<string> scopes,
         Uri redirectUri,
         string state,
-        string codeChallenge)
+        string codeChallenge,
+        string? nonce)
     {
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -214,6 +243,7 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
             ["code_challenge_method"] = "S256",
             ["login_hint"] = emailAddress
         };
+        if (nonce is not null) parameters["nonce"] = nonce;
         foreach (var (name, value) in registration.AuthorizationParameters)
         {
             parameters[name] = value;
@@ -226,6 +256,68 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
                 .Select(pair => $"{Encode(pair.Key)}={Encode(pair.Value)}"))
         };
         return builder.Uri;
+    }
+
+    // The ID token arrives directly from the configured Microsoft token endpoint
+    // over TLS after this PKCE/code exchange. Graph access tokens are opaque to
+    // this native client; only the ID token is an identity input. The nonce and
+    // audience tie this observation to this request and application.
+    private static MicrosoftOAuthPrincipal ReadMicrosoftPrincipal(string? idToken, string clientId, string nonce)
+    {
+        if (string.IsNullOrWhiteSpace(idToken) || idToken.Length > 16_384)
+            throw new InvalidOperationException("Secure sign-in did not return a bounded Microsoft identity token.");
+        var segments = idToken.Split('.');
+        if (segments.Length != 3 || segments[1].Length > 12_000)
+            throw new InvalidOperationException("Secure sign-in returned an invalid Microsoft identity token.");
+        byte[] bytes;
+        try
+        {
+            var encoded = segments[1].Replace('-', '+').Replace('_', '/');
+            bytes = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("Secure sign-in returned an invalid Microsoft identity token.");
+        }
+        if (bytes.Length > 8_192)
+            throw new InvalidOperationException("Secure sign-in returned an oversized Microsoft identity token.");
+        try
+        {
+            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("Secure sign-in returned an invalid Microsoft identity token.");
+            var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var property in document.RootElement.EnumerateObject())
+                if (property.Name is "tid" or "oid" or "sub" or "iss" or "aud" or "azp" or "nonce" or "exp")
+                    if (!values.TryAdd(property.Name, property.Value))
+                        throw new InvalidOperationException("Secure sign-in returned duplicate Microsoft identity claims.");
+            static string? Claim(Dictionary<string, JsonElement> source, string name) =>
+                source.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString() : null;
+            var tenant = Claim(values, "tid");
+            var user = Claim(values, "oid");
+            var subject = Claim(values, "sub");
+            var issuer = Claim(values, "iss");
+            if (!Guid.TryParse(tenant, out var tenantId) || tenantId == Guid.Empty ||
+                !Guid.TryParse(user, out var userId) || userId == Guid.Empty ||
+                !MicrosoftOAuthPrincipal.IsValidPairwiseSubject(subject) ||
+                !string.Equals(Claim(values, "aud"), clientId, StringComparison.Ordinal) ||
+                (values.ContainsKey("azp") && !string.Equals(Claim(values, "azp"), clientId, StringComparison.Ordinal)) ||
+                !FixedTimeEquals(nonce, Claim(values, "nonce")) ||
+                !values.TryGetValue("exp", out var expiry) || expiry.ValueKind != JsonValueKind.Number ||
+                !expiry.TryGetInt64(out var expirySeconds) ||
+                expirySeconds <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                throw new InvalidOperationException("Secure sign-in could not establish the Microsoft account identity.");
+            var canonicalTenant = tenantId.ToString("D");
+            var expectedIssuer = $"https://login.microsoftonline.com/{canonicalTenant}/v2.0";
+            if (!string.Equals(issuer, expectedIssuer, StringComparison.Ordinal))
+                throw new InvalidOperationException("Secure sign-in returned a different Microsoft identity issuer.");
+            return new MicrosoftOAuthPrincipal(canonicalTenant, userId.ToString("D"), expectedIssuer, subject);
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("Secure sign-in returned an invalid Microsoft identity token.");
+        }
     }
 
     private static IReadOnlyList<string> ParseScopes(string? scope, IReadOnlyList<string> fallback) =>
@@ -250,12 +342,8 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
             _ => $"{registration.DisplayName} could not complete secure sign-in. No account was connected."
         };
 
-    private static string SafeOperationalMessage(
-        OAuthProviderRegistration registration,
-        InvalidOperationException exception) =>
-        exception.Message.StartsWith("Secure sign-in", StringComparison.Ordinal)
-            ? exception.Message
-            : $"{registration.DisplayName} could not complete secure sign-in. No account was connected.";
+    private static string SafeOperationalMessage(OAuthProviderRegistration registration) =>
+        $"{registration.DisplayName} could not complete secure sign-in. Review the account before retrying.";
 
     private static bool FixedTimeEquals(string expected, string? actual)
     {

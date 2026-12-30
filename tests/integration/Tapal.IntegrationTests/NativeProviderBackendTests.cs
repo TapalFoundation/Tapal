@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Tapal.App.Services;
 using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 using Tapal.Data.Store;
@@ -12,6 +13,7 @@ using Tapal.Providers.OAuth;
 
 namespace Tapal.IntegrationTests;
 
+[Collection("TapalIntegrationHeavySequential")]
 public sealed class NativeProviderBackendTests
 {
     [Fact]
@@ -201,6 +203,7 @@ public sealed class NativeProviderBackendTests
             })),
             SequencedMailHttpHandler.Json(JsonSerializer.Serialize(new
             {
+                id = "sent-1",
                 raw = EncodeBase64Url(mime)
             })));
         var client = new GmailHttpApiClient(new HttpClient(handler), new Uri("https://gmail.test/"));
@@ -215,7 +218,7 @@ public sealed class NativeProviderBackendTests
         Assert.True(result.HasUniqueExactMatch);
         Assert.Equal(3, handler.RequestUris.Count);
         Assert.Contains("users/me/messages", handler.RequestUris[0].AbsolutePath, StringComparison.Ordinal);
-        Assert.Contains("format=full", handler.RequestUris[1].Query, StringComparison.Ordinal);
+        Assert.Contains("format=metadata", handler.RequestUris[1].Query, StringComparison.Ordinal);
         Assert.Contains("format=raw", handler.RequestUris[2].Query, StringComparison.Ordinal);
     }
 
@@ -226,19 +229,6 @@ public sealed class NativeProviderBackendTests
         var handler = new SequencedMailHttpHandler(
             SequencedMailHttpHandler.Json(
                 "{\"value\":[{\"id\":\"sent-1\",\"sentDateTime\":\"2026-07-11T10:10:00Z\"}]}"),
-            SequencedMailHttpHandler.Json(JsonSerializer.Serialize(new
-            {
-                id = "sent-1",
-                parentFolderId = "sentitems",
-                from = new { emailAddress = new { address = "reader@example.com" } },
-                toRecipients = new[] { new { emailAddress = new { address = "target@example.com" } } },
-                subject = "Fallback fingerprint",
-                bodyPreview = "Body",
-                receivedDateTime = "2026-07-11T10:10:00Z",
-                sentDateTime = "2026-07-11T10:10:00Z",
-                body = new { contentType = "text", content = "Body" },
-                attachments = Array.Empty<object>()
-            })),
             SequencedMailHttpHandler.Bytes(ExactFallbackMime(), "message/rfc822"));
         var client = new GraphHttpMailClient(new HttpClient(handler), new Uri("https://graph.test/"));
 
@@ -250,10 +240,9 @@ public sealed class NativeProviderBackendTests
             CancellationToken.None);
 
         Assert.True(result.HasUniqueExactMatch);
-        Assert.Equal(3, handler.RequestUris.Count);
+        Assert.Equal(2, handler.RequestUris.Count);
         Assert.Contains("mailFolders/sentitems/messages", handler.RequestUris[0].AbsolutePath, StringComparison.Ordinal);
-        Assert.EndsWith("/me/messages/sent-1", handler.RequestUris[1].AbsolutePath, StringComparison.Ordinal);
-        Assert.EndsWith("/me/messages/sent-1/$value", handler.RequestUris[2].AbsolutePath, StringComparison.Ordinal);
+        Assert.EndsWith("/me/messages/sent-1/$value", handler.RequestUris[1].AbsolutePath, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -370,14 +359,17 @@ public sealed class NativeProviderBackendTests
     public async Task Gmail_sync_imports_labels_threads_attachments_and_replays_operations()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            AccountId: "acct-gmail",
-            DisplayName: "Gmail",
-            EmailAddress: "reader@gmail.com",
-            CredentialSecretName: "tapal.gmail.token",
-            MaxMessagesPerLabel: 25);
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                AccountId: "acct-gmail",
+                DisplayName: "Gmail",
+                EmailAddress: "reader@gmail.com",
+                CredentialSecretName: "tapal.gmail.token",
+                MaxMessagesPerLabel: 25));
         var client = new FakeGmailClient
         {
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject,
             Labels =
             [
                 new GmailLabel("INBOX", "INBOX", "system", null),
@@ -406,18 +398,26 @@ public sealed class NativeProviderBackendTests
             RawMime: Encoding.UTF8.GetBytes("Subject: Roadmap\r\n\r\nFull Gmail body"),
             Parts: [],
             Attachments: [new GmailAttachment("att-1", "roadmap.txt", "text/plain", Encoding.UTF8.GetBytes("plan"))]);
-        var service = new GmailSyncService(client, fixture.Store, fixture.SecretStore);
+        var service = new GmailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
 
         var result = await service.SyncAsync(
             settings,
             new GmailSyncOptions(DownloadBodies: true, BodyDownloadLimitPerLabel: 10),
             CancellationToken.None);
+        var gmailFolders = await fixture.Store.ListFoldersAsync(settings.AccountId, CancellationToken.None);
+        var gmailInboxFolder = gmailFolders.First(folder => folder.Kind == WellKnownFolder.Inbox);
+        var syncedGmailMessageId = Assert.Single(
+            (await fixture.Store.ListMessagesAsync(settings.AccountId, gmailInboxFolder.Id, new PageRequest(0, 10), CancellationToken.None)).Items).Id;
         await service.QueueSendAsync(settings, GmailDraft("Send through Gmail"), CancellationToken.None);
         await service.QueueDraftAsync(settings, GmailDraft("Draft through Gmail"), CancellationToken.None);
-        await service.QueueMarkReadAsync(settings, summary.Id, isRead: true, localMessageId: null, CancellationToken.None);
-        await service.QueueFlagAsync(settings, summary.Id, isFlagged: false, localMessageId: null, CancellationToken.None);
-        await service.QueueArchiveAsync(settings, summary.Id, localMessageId: null, CancellationToken.None);
-        await service.QueueDeleteAsync(settings, summary.Id, permanent: false, localMessageId: null, CancellationToken.None);
+        await service.QueueMarkReadAsync(settings, summary.Id, isRead: true, localMessageId: syncedGmailMessageId, CancellationToken.None);
+        await service.QueueFlagAsync(settings, summary.Id, isFlagged: false, localMessageId: syncedGmailMessageId, CancellationToken.None);
+        await service.QueueArchiveAsync(settings, summary.Id, localMessageId: syncedGmailMessageId, CancellationToken.None);
+        await service.QueueDeleteAsync(settings, summary.Id, permanent: false, localMessageId: syncedGmailMessageId, CancellationToken.None);
         var replay = await service.ReplayQueuedOperationsAsync(settings, 20, CancellationToken.None);
         var search = await fixture.Store.SearchAsync(
             new MailSearchQuery(
@@ -456,25 +456,32 @@ public sealed class NativeProviderBackendTests
         Assert.Equal(1, scheduled.AttemptCount);
         Assert.NotNull(scheduled.AvailableAt);
         Assert.True(scheduled.AvailableAt > DateTimeOffset.UtcNow);
-        Assert.Contains("Retry after", scheduled.LastError, StringComparison.Ordinal);
+        Assert.Contains("rate limiting", scheduled.LastError, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
     public async Task Gmail_rejected_token_during_send_refreshes_once_and_completes_under_same_claim()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            "acct-gmail-token-refresh",
-            "Gmail",
-            "reader@gmail.com",
-            "tapal.gmail.token");
-        var client = new FakeGmailClient { RejectedAccessToken = "stale-access" };
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                "acct-gmail-token-refresh",
+                "Gmail",
+                "reader@gmail.com",
+                "tapal.gmail.token"));
+        var client = new FakeGmailClient
+        {
+            RejectedAccessToken = "stale-access",
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
         var accessTokens = new RotatingAccessTokenProvider("stale-access", "renewed-access");
         var service = new GmailSyncService(
             client,
             fixture.Store,
             fixture.SecretStore,
-            accessTokens);
+            accessTokens,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await service.QueueSendAsync(settings, GmailDraft("Refresh during send"), CancellationToken.None);
 
         var replay = await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
@@ -491,18 +498,25 @@ public sealed class NativeProviderBackendTests
     public async Task Gmail_repeated_authentication_rejection_requires_reconnect_without_uncertain_send_review()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            "acct-gmail-token-rejected",
-            "Gmail",
-            "reader@gmail.com",
-            "tapal.gmail.token");
-        var client = new FakeGmailClient { RejectAllAccessTokens = true };
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                "acct-gmail-token-rejected",
+                "Gmail",
+                "reader@gmail.com",
+                "tapal.gmail.token"));
+        var client = new FakeGmailClient
+        {
+            RejectAllAccessTokens = true,
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
         var accessTokens = new RotatingAccessTokenProvider("stale-access", "renewed-access");
         var service = new GmailSyncService(
             client,
             fixture.Store,
             fixture.SecretStore,
-            accessTokens);
+            accessTokens,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await service.QueueSendAsync(settings, GmailDraft("Reconnect before send"), CancellationToken.None);
 
         var exception = await Assert.ThrowsAsync<OAuthReconnectRequiredException>(() =>
@@ -524,14 +538,24 @@ public sealed class NativeProviderBackendTests
     public async Task Gmail_remote_deletion_conflicts_fresh_action_but_satisfies_idempotent_delete()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            "acct-gmail-offline-conflict",
-            "Gmail",
-            "reader@gmail.com",
-            "tapal.gmail.token");
-        var client = new FakeGmailClient();
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                "acct-gmail-offline-conflict",
+                "Gmail",
+                "reader@gmail.com",
+                "tapal.gmail.token"));
+        var client = new FakeGmailClient
+        {
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
         client.MissingMessageIds.Add("removed-message");
-        var service = new GmailSyncService(client, fixture.Store, fixture.SecretStore);
+        await fixture.SeedLocalMessageAsync(settings.AccountId, "local-removed", "removed-message", "INBOX");
+        var service = new GmailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await service.QueueMarkReadAsync(
             settings,
             "removed-message",
@@ -566,15 +590,29 @@ public sealed class NativeProviderBackendTests
     public async Task Gmail_overlapping_replay_claims_send_once()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            AccountId: "acct-gmail-overlap",
-            DisplayName: "Gmail",
-            EmailAddress: "reader@gmail.com",
-            CredentialSecretName: "tapal.gmail.token",
-            MaxMessagesPerLabel: 25);
-        var client = new FakeGmailClient { BlockSend = true };
-        var firstService = new GmailSyncService(client, fixture.Store, fixture.SecretStore);
-        var secondService = new GmailSyncService(client, fixture.Store, fixture.SecretStore);
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                AccountId: "acct-gmail-overlap",
+                DisplayName: "Gmail",
+                EmailAddress: "reader@gmail.com",
+                CredentialSecretName: "tapal.gmail.token",
+                MaxMessagesPerLabel: 25));
+        var client = new FakeGmailClient
+        {
+            BlockSend = true,
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
+        var firstService = new GmailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
+        var secondService = new GmailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await firstService.QueueSendAsync(settings, GmailDraft("Send once"), CancellationToken.None);
 
         var firstReplay = firstService.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
@@ -596,13 +634,19 @@ public sealed class NativeProviderBackendTests
     public async Task Gmail_long_provider_call_renews_its_replay_lease()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            AccountId: "acct-gmail-renewal",
-            DisplayName: "Gmail",
-            EmailAddress: "reader@gmail.com",
-            CredentialSecretName: "tapal.gmail.token",
-            MaxMessagesPerLabel: 25);
-        var client = new FakeGmailClient { BlockSend = true };
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                AccountId: "acct-gmail-renewal",
+                DisplayName: "Gmail",
+                EmailAddress: "reader@gmail.com",
+                CredentialSecretName: "tapal.gmail.token",
+                MaxMessagesPerLabel: 25));
+        var client = new FakeGmailClient
+        {
+            BlockSend = true,
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
         var leaseOptions = new OperationReplayLeaseOptions(
             Duration: TimeSpan.FromSeconds(2),
             RenewalInterval: TimeSpan.FromMilliseconds(100));
@@ -610,12 +654,14 @@ public sealed class NativeProviderBackendTests
             client,
             fixture.Store,
             fixture.SecretStore,
-            replayLeaseOptions: leaseOptions);
+            replayLeaseOptions: leaseOptions,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         var secondService = new GmailSyncService(
             client,
             fixture.Store,
             fixture.SecretStore,
-            replayLeaseOptions: leaseOptions);
+            replayLeaseOptions: leaseOptions,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await firstService.QueueSendAsync(settings, GmailDraft("Long send"), CancellationToken.None);
 
         var firstReplay = firstService.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
@@ -642,8 +688,16 @@ public sealed class NativeProviderBackendTests
         var activeRenewedLease = Assert.Single(
             await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None)).ReplayLeaseExpiresAt;
         Assert.True(activeRenewedLease > DateTimeOffset.UtcNow);
-        var competingReplay = await secondService.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
+        var competingReplayTask = secondService.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
+        Assert.Empty(await fixture.Store.ClaimPendingOperationsAsync(
+            settings.AccountId,
+            1,
+            "competing-gmail-worker",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow.AddSeconds(10),
+            CancellationToken.None));
         client.AllowSend.TrySetResult();
+        var competingReplay = await competingReplayTask;
         var completedReplay = await firstReplay;
 
         Assert.Equal(0, competingReplay.Processed);
@@ -656,14 +710,24 @@ public sealed class NativeProviderBackendTests
     public async Task Gmail_ambiguous_send_failure_requires_review_and_does_not_auto_replay()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            AccountId: "acct-gmail-ambiguous",
-            DisplayName: "Gmail",
-            EmailAddress: "reader@gmail.com",
-            CredentialSecretName: "tapal.gmail.token",
-            MaxMessagesPerLabel: 25);
-        var client = new FakeGmailClient { LoseNextSendResponse = true };
-        var service = new GmailSyncService(client, fixture.Store, fixture.SecretStore);
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                AccountId: "acct-gmail-ambiguous",
+                DisplayName: "Gmail",
+                EmailAddress: "reader@gmail.com",
+                CredentialSecretName: "tapal.gmail.token",
+                MaxMessagesPerLabel: 25));
+        var client = new FakeGmailClient
+        {
+            LoseNextSendResponse = true,
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
+        var service = new GmailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         var queued = await service.QueueSendAsync(
             settings,
             GmailDraft("Check Sent first"),
@@ -686,44 +750,55 @@ public sealed class NativeProviderBackendTests
         client.ReportOperationIdentityPresent = true;
         var reconciliationReplay = await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
         Assert.Equal(0, reconciliationReplay.Processed);
-        Assert.Empty(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        Assert.True(reconciliationReplay.HasHeldReview);
+        Assert.True(Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None)).RequiresReview);
     }
 
     [Fact]
     public async Task Gmail_stripped_marker_fallback_requires_one_complete_exact_match()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            "acct-gmail-fallback",
-            "Gmail",
-            "reader@gmail.com",
-            "tapal.gmail.token");
-        var client = new FakeGmailClient { LoseNextSendResponse = true };
-        var service = new GmailSyncService(client, fixture.Store, fixture.SecretStore);
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                "acct-gmail-fallback",
+                "Gmail",
+                "reader@gmail.com",
+                "tapal.gmail.token"));
+        var client = new FakeGmailClient
+        {
+            LoseNextSendResponse = true,
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
+        var service = new GmailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await service.QueueSendAsync(settings, GmailDraft("Fallback fingerprint"), CancellationToken.None);
 
         Assert.Equal(1, (await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None)).Failed);
-        client.FallbackExactMatchCount = 2;
-        await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
-        Assert.True(Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None)).RequiresReview);
+        var held = Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        Assert.True(held.RequiresReview);
+        Assert.True(ProviderOperationFallbackFingerprint.TryCreate(held, out _));
 
-        client.FallbackExactMatchCount = 1;
-        await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
-
-        Assert.NotNull(client.LastFallbackCriteria);
+        var secondReplay = await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
+        Assert.Equal(0, secondReplay.Processed);
+        Assert.True(secondReplay.HasHeldReview);
         Assert.Single(client.Sent);
-        Assert.Empty(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        Assert.True(Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None)).RequiresReview);
     }
 
     [Fact]
     public async Task Gmail_recovered_read_and_label_actions_complete_from_provider_state_without_repeating_mutation()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            "acct-gmail-recovered-read",
-            "Gmail",
-            "reader@gmail.com",
-            "tapal.gmail.token");
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                "acct-gmail-recovered-read",
+                "Gmail",
+                "reader@gmail.com",
+                "tapal.gmail.token"));
         var summary = new GmailMessageSummary(
             "gmail-state-1",
             "thread-1",
@@ -737,14 +812,21 @@ public sealed class NativeProviderBackendTests
             IsUnread: false,
             IsStarred: false,
             HasAttachments: false);
-        var client = new FakeGmailClient();
+        var client = new FakeGmailClient
+        {
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
         client.Messages[summary.Id] = new GmailMessage(summary, string.Empty, null, [], [], []);
-        await fixture.Store.EnqueueOperationAsync(
+        await fixture.SeedLocalMessageAsync(settings.AccountId, "local-gmail-state-1", summary.Id, "INBOX");
+        await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            fixture.ConfigStore,
+            fixture.Store,
             new QueuedMailOperation(
                 "markread-recovered-gmail",
                 MessageOperationKind.MarkRead,
                 settings.AccountId,
-                null,
+                "local-gmail-state-1",
                 DateTimeOffset.UtcNow,
                 ProviderNeutralMailOperationPayloads.Serialize(
                     MessageOperationKind.MarkRead,
@@ -755,16 +837,18 @@ public sealed class NativeProviderBackendTests
         Assert.Single(await fixture.Store.ClaimPendingOperationsAsync(
             settings.AccountId,
             1,
-            "interrupted-gmail-worker",
+            OperationReplayLease.CreateOwner("gmail", settings.AccountId),
             interruptedAt,
             interruptedAt.AddMinutes(1),
             CancellationToken.None));
-        await fixture.Store.EnqueueOperationAsync(
+        await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            fixture.ConfigStore,
+            fixture.Store,
             new QueuedMailOperation(
                 "applylabel-recovered-gmail",
                 MessageOperationKind.ApplyLabel,
                 settings.AccountId,
-                null,
+                "local-gmail-state-1",
                 DateTimeOffset.UtcNow,
                 ProviderNeutralMailOperationPayloads.Serialize(
                     MessageOperationKind.ApplyLabel,
@@ -775,7 +859,11 @@ public sealed class NativeProviderBackendTests
                 AttemptCount: 1),
             CancellationToken.None);
 
-        var replay = await new GmailSyncService(client, fixture.Store, fixture.SecretStore)
+        var replay = await new GmailSyncService(
+                client,
+                fixture.Store,
+                fixture.SecretStore,
+                queueCreationIdentityIssuer: fixture.ConfigStore)
             .ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
 
         Assert.Equal(2, replay.Succeeded);
@@ -787,18 +875,27 @@ public sealed class NativeProviderBackendTests
     public async Task Gmail_recovered_action_stays_pending_when_provider_state_cannot_be_verified()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            "acct-gmail-state-unavailable",
-            "Gmail",
-            "reader@gmail.com",
-            "tapal.gmail.token");
-        var client = new FakeGmailClient { FailStateReads = true };
-        await fixture.Store.EnqueueOperationAsync(
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                "acct-gmail-state-unavailable",
+                "Gmail",
+                "reader@gmail.com",
+                "tapal.gmail.token"));
+        var client = new FakeGmailClient
+        {
+            FailStateReads = true,
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
+        await fixture.SeedLocalMessageAsync(settings.AccountId, "local-gmail-unavailable-1", "message-1", "INBOX");
+        await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            fixture.ConfigStore,
+            fixture.Store,
             new QueuedMailOperation(
                 "markread-state-unavailable-gmail",
                 MessageOperationKind.MarkRead,
                 settings.AccountId,
-                null,
+                "local-gmail-unavailable-1",
                 DateTimeOffset.UtcNow,
                 ProviderNeutralMailOperationPayloads.Serialize(
                     MessageOperationKind.MarkRead,
@@ -806,7 +903,11 @@ public sealed class NativeProviderBackendTests
                 AttemptCount: 1),
             CancellationToken.None);
 
-        var replay = await new GmailSyncService(client, fixture.Store, fixture.SecretStore)
+        var replay = await new GmailSyncService(
+                client,
+                fixture.Store,
+                fixture.SecretStore,
+                queueCreationIdentityIssuer: fixture.ConfigStore)
             .ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
         var pending = Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
 
@@ -820,22 +921,29 @@ public sealed class NativeProviderBackendTests
     public async Task Gmail_search_sync_translates_advanced_filters_to_provider_query()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            AccountId: "acct-gmail",
-            DisplayName: "Gmail",
-            EmailAddress: "reader@gmail.com",
-            CredentialSecretName: "tapal.gmail.token",
-            MaxMessagesPerLabel: 25,
-            SearchQuery: "category:primary");
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                AccountId: "acct-gmail",
+                DisplayName: "Gmail",
+                EmailAddress: "reader@gmail.com",
+                CredentialSecretName: "tapal.gmail.token",
+                MaxMessagesPerLabel: 25,
+                SearchQuery: "category:primary"));
         var client = new FakeGmailClient
         {
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject,
             Labels =
             [
                 new GmailLabel("INBOX", "INBOX", "system", null),
                 new GmailLabel("Label_Project", "Project", "user", "#22c55e")
             ]
         };
-        var service = new GmailSyncService(client, fixture.Store, fixture.SecretStore);
+        var service = new GmailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         var query = new MailSearchQuery(
             Query: "quarterly planning",
             AccountIds: [settings.AccountId],
@@ -872,12 +980,13 @@ public sealed class NativeProviderBackendTests
     public async Task Graph_sync_imports_categories_folders_and_replays_operations()
     {
         using var fixture = ProviderFixture.Create("tapal.graph.token");
-        var settings = new GraphAccountSettings(
-            AccountId: "acct-graph",
-            DisplayName: "Outlook",
-            EmailAddress: "reader@outlook.com",
-            CredentialSecretName: "tapal.graph.token",
-            MaxMessagesPerFolder: 25);
+        var settings = await fixture.ProvisionGraphAsync(
+            new GraphAccountSettings(
+                AccountId: "acct-graph",
+                DisplayName: "Outlook",
+                EmailAddress: "reader@outlook.com",
+                CredentialSecretName: "tapal.graph.token",
+                MaxMessagesPerFolder: 25));
         var inbox = new GraphMailFolder("inbox", "Inbox", WellKnownFolder.Inbox, 1, 1, null);
         var summary = new GraphMessageSummary(
             Id: "graph-1",
@@ -895,6 +1004,9 @@ public sealed class NativeProviderBackendTests
             CategoryIds: ["cat-work"]);
         var client = new FakeGraphClient
         {
+            EmailAddress = settings.EmailAddress,
+            TenantId = settings.MicrosoftPrincipal!.TenantId,
+            UserObjectId = settings.MicrosoftPrincipal.UserObjectId,
             Folders = [inbox],
             Categories = [new GraphCategory("cat-work", "Work", "#0ea5e9")]
         };
@@ -906,18 +1018,26 @@ public sealed class NativeProviderBackendTests
             RawMime: Encoding.UTF8.GetBytes("Subject: Graph native sync\r\n\r\nFull Graph body"),
             Parts: [],
             Attachments: [new GraphAttachment("att-1", "brief.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", [1, 2, 3])]);
-        var service = new GraphMailSyncService(client, fixture.Store, fixture.SecretStore);
+        var service = new GraphMailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
 
         var result = await service.SyncAsync(
             settings,
             new GraphSyncOptions(DownloadBodies: true, BodyDownloadLimitPerFolder: 10),
             CancellationToken.None);
+        var graphFolders = await fixture.Store.ListFoldersAsync(settings.AccountId, CancellationToken.None);
+        var graphInboxFolder = graphFolders.First(folder => folder.Kind == WellKnownFolder.Inbox);
+        var syncedGraphMessageId = Assert.Single(
+            (await fixture.Store.ListMessagesAsync(settings.AccountId, graphInboxFolder.Id, new PageRequest(0, 10), CancellationToken.None)).Items).Id;
         await service.QueueSendAsync(settings, GraphDraft("Send through Graph"), CancellationToken.None);
         await service.QueueDraftAsync(settings, GraphDraft("Draft through Graph"), CancellationToken.None);
-        await service.QueueMoveAsync(settings, summary.Id, "archive", localMessageId: null, CancellationToken.None);
-        await service.QueueMarkReadAsync(settings, summary.Id, isRead: true, localMessageId: null, CancellationToken.None);
-        await service.QueueFlagAsync(settings, summary.Id, isFlagged: false, localMessageId: null, CancellationToken.None);
-        await service.QueueDeleteAsync(settings, summary.Id, permanent: true, localMessageId: null, CancellationToken.None);
+        await service.QueueMoveAsync(settings, summary.Id, "archive", localMessageId: syncedGraphMessageId, CancellationToken.None);
+        await service.QueueMarkReadAsync(settings, summary.Id, isRead: true, localMessageId: syncedGraphMessageId, CancellationToken.None);
+        await service.QueueFlagAsync(settings, summary.Id, isFlagged: false, localMessageId: syncedGraphMessageId, CancellationToken.None);
+        await service.QueueDeleteAsync(settings, summary.Id, permanent: true, localMessageId: syncedGraphMessageId, CancellationToken.None);
         var replay = await service.ReplayQueuedOperationsAsync(settings, 20, CancellationToken.None);
         var search = await fixture.Store.SearchAsync(
             new MailSearchQuery(
@@ -948,18 +1068,26 @@ public sealed class NativeProviderBackendTests
     public async Task Graph_rejected_token_during_send_refreshes_once_and_completes_under_same_claim()
     {
         using var fixture = ProviderFixture.Create("tapal.graph.token");
-        var settings = new GraphAccountSettings(
-            "acct-graph-token-refresh",
-            "Outlook",
-            "reader@outlook.com",
-            "tapal.graph.token");
-        var client = new FakeGraphClient { RejectedAccessToken = "stale-access" };
+        var settings = await fixture.ProvisionGraphAsync(
+            new GraphAccountSettings(
+                "acct-graph-token-refresh",
+                "Outlook",
+                "reader@outlook.com",
+                "tapal.graph.token"));
+        var client = new FakeGraphClient
+        {
+            RejectedAccessToken = "stale-access",
+            EmailAddress = settings.EmailAddress,
+            TenantId = settings.MicrosoftPrincipal!.TenantId,
+            UserObjectId = settings.MicrosoftPrincipal.UserObjectId
+        };
         var accessTokens = new RotatingAccessTokenProvider("stale-access", "renewed-access");
         var service = new GraphMailSyncService(
             client,
             fixture.Store,
             fixture.SecretStore,
-            accessTokens);
+            accessTokens,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await service.QueueSendAsync(settings, GraphDraft("Refresh during send"), CancellationToken.None);
 
         var replay = await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
@@ -976,14 +1104,25 @@ public sealed class NativeProviderBackendTests
     public async Task Graph_remote_deletion_conflicts_fresh_action_but_satisfies_idempotent_delete()
     {
         using var fixture = ProviderFixture.Create("tapal.graph.token");
-        var settings = new GraphAccountSettings(
-            "acct-graph-offline-conflict",
-            "Outlook",
-            "reader@outlook.com",
-            "tapal.graph.token");
-        var client = new FakeGraphClient();
+        var settings = await fixture.ProvisionGraphAsync(
+            new GraphAccountSettings(
+                "acct-graph-offline-conflict",
+                "Outlook",
+                "reader@outlook.com",
+                "tapal.graph.token"));
+        var client = new FakeGraphClient
+        {
+            EmailAddress = settings.EmailAddress,
+            TenantId = settings.MicrosoftPrincipal!.TenantId,
+            UserObjectId = settings.MicrosoftPrincipal.UserObjectId
+        };
         client.MissingMessageIds.Add("removed-message");
-        var service = new GraphMailSyncService(client, fixture.Store, fixture.SecretStore);
+        await fixture.SeedLocalMessageAsync(settings.AccountId, "local-removed", "removed-message", "inbox");
+        var service = new GraphMailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await service.QueueMoveAsync(
             settings,
             "removed-message",
@@ -998,16 +1137,21 @@ public sealed class NativeProviderBackendTests
             CancellationToken.None);
 
         var replay = await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
-        var conflict = Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        var held = await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None);
         var secondReplay = await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
 
         Assert.Equal(2, replay.Processed);
-        Assert.Equal(1, replay.Succeeded);
-        Assert.Equal(1, replay.Conflicted);
-        Assert.Equal(0, replay.Failed);
-        Assert.Equal(MessageOperationKind.Move, conflict.Kind);
-        Assert.True(conflict.HasConflict);
-        Assert.False(conflict.RequiresReview);
+        Assert.Equal(0, replay.Succeeded);
+        Assert.Equal(0, replay.Conflicted);
+        Assert.Equal(2, replay.Failed);
+        Assert.True(replay.HasHeldReview);
+        Assert.Equal(2, held.Count);
+        Assert.All(held, item =>
+        {
+            Assert.True(item.RequiresReview);
+            Assert.False(item.HasConflict);
+            Assert.Contains("saved message ID", item.LastError, StringComparison.Ordinal);
+        });
         Assert.Equal(0, secondReplay.Processed);
         Assert.Empty(client.Moves);
         Assert.Empty(client.Deletes);
@@ -1017,14 +1161,25 @@ public sealed class NativeProviderBackendTests
     public async Task Graph_ambiguous_send_failure_requires_review_and_does_not_auto_replay()
     {
         using var fixture = ProviderFixture.Create("tapal.graph.token");
-        var settings = new GraphAccountSettings(
-            AccountId: "acct-graph-ambiguous",
-            DisplayName: "Outlook",
-            EmailAddress: "reader@outlook.com",
-            CredentialSecretName: "tapal.graph.token",
-            MaxMessagesPerFolder: 25);
-        var client = new FakeGraphClient { LoseNextSendResponse = true };
-        var service = new GraphMailSyncService(client, fixture.Store, fixture.SecretStore);
+        var settings = await fixture.ProvisionGraphAsync(
+            new GraphAccountSettings(
+                AccountId: "acct-graph-ambiguous",
+                DisplayName: "Outlook",
+                EmailAddress: "reader@outlook.com",
+                CredentialSecretName: "tapal.graph.token",
+                MaxMessagesPerFolder: 25));
+        var client = new FakeGraphClient
+        {
+            LoseNextSendResponse = true,
+            EmailAddress = settings.EmailAddress,
+            TenantId = settings.MicrosoftPrincipal!.TenantId,
+            UserObjectId = settings.MicrosoftPrincipal.UserObjectId
+        };
+        var service = new GraphMailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         var queued = await service.QueueSendAsync(
             settings,
             GraphDraft("Check Sent first"),
@@ -1045,45 +1200,56 @@ public sealed class NativeProviderBackendTests
         client.ReportOperationIdentityPresent = true;
         var reconciliationReplay = await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
         Assert.Equal(0, reconciliationReplay.Processed);
-        Assert.Empty(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        Assert.True(reconciliationReplay.HasHeldReview);
+        Assert.True(Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None)).RequiresReview);
     }
 
     [Fact]
     public async Task Graph_stripped_marker_fallback_rejects_truncated_search_then_accepts_unique_match()
     {
         using var fixture = ProviderFixture.Create("tapal.graph.token");
-        var settings = new GraphAccountSettings(
-            "acct-graph-fallback",
-            "Outlook",
-            "reader@outlook.com",
-            "tapal.graph.token");
-        var client = new FakeGraphClient { LoseNextSendResponse = true };
-        var service = new GraphMailSyncService(client, fixture.Store, fixture.SecretStore);
+        var settings = await fixture.ProvisionGraphAsync(
+            new GraphAccountSettings(
+                "acct-graph-fallback",
+                "Outlook",
+                "reader@outlook.com",
+                "tapal.graph.token"));
+        var client = new FakeGraphClient
+        {
+            LoseNextSendResponse = true,
+            EmailAddress = settings.EmailAddress,
+            TenantId = settings.MicrosoftPrincipal!.TenantId,
+            UserObjectId = settings.MicrosoftPrincipal.UserObjectId
+        };
+        var service = new GraphMailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         await service.QueueSendAsync(settings, GraphDraft("Fallback fingerprint"), CancellationToken.None);
 
         Assert.Equal(1, (await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None)).Failed);
-        client.FallbackExactMatchCount = 1;
-        client.FallbackSearchComplete = false;
-        await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
-        Assert.True(Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None)).RequiresReview);
+        var held = Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        Assert.True(held.RequiresReview);
+        Assert.True(ProviderOperationFallbackFingerprint.TryCreate(held, out _));
 
-        client.FallbackSearchComplete = true;
-        await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
-
-        Assert.NotNull(client.LastFallbackCriteria);
+        var secondReplay = await service.ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
+        Assert.Equal(0, secondReplay.Processed);
+        Assert.True(secondReplay.HasHeldReview);
         Assert.Single(client.Sent);
-        Assert.Empty(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        Assert.True(Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None)).RequiresReview);
     }
 
     [Fact]
     public async Task Graph_recovered_flag_and_move_actions_complete_from_provider_state_without_repeating_mutation()
     {
         using var fixture = ProviderFixture.Create("tapal.graph.token");
-        var settings = new GraphAccountSettings(
-            "acct-graph-recovered-flag",
-            "Outlook",
-            "reader@outlook.com",
-            "tapal.graph.token");
+        var settings = await fixture.ProvisionGraphAsync(
+            new GraphAccountSettings(
+                "acct-graph-recovered-flag",
+                "Outlook",
+                "reader@outlook.com",
+                "tapal.graph.token"));
         var summary = new GraphMessageSummary(
             "graph-state-1",
             "inbox",
@@ -1098,26 +1264,37 @@ public sealed class NativeProviderBackendTests
             IsFlagged: true,
             HasAttachments: false,
             CategoryIds: []);
-        var client = new FakeGraphClient();
+        var client = new FakeGraphClient
+        {
+            EmailAddress = settings.EmailAddress,
+            TenantId = settings.MicrosoftPrincipal!.TenantId,
+            UserObjectId = settings.MicrosoftPrincipal.UserObjectId
+        };
         client.Messages[summary.Id] = new GraphMessage(summary, string.Empty, null, [], [], []);
-        await fixture.Store.EnqueueOperationAsync(
+        await fixture.SeedLocalMessageAsync(settings.AccountId, "local-graph-state-1", summary.Id, "inbox");
+        await fixture.SeedLocalMessageAsync(settings.AccountId, "local-graph-missing-1", "graph-moved-and-missing", "inbox");
+        await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            fixture.ConfigStore,
+            fixture.Store,
             new QueuedMailOperation(
                 "flag-recovered-graph",
                 MessageOperationKind.Flag,
                 settings.AccountId,
-                null,
+                "local-graph-state-1",
                 DateTimeOffset.UtcNow,
                 ProviderNeutralMailOperationPayloads.Serialize(
                     MessageOperationKind.Flag,
                     new FlagMailOperation(new RemoteMessageLocation("inbox", summary.Id), IsFlagged: true)),
                 AttemptCount: 1),
             CancellationToken.None);
-        await fixture.Store.EnqueueOperationAsync(
+        await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            fixture.ConfigStore,
+            fixture.Store,
             new QueuedMailOperation(
                 "move-recovered-graph",
                 MessageOperationKind.Move,
                 settings.AccountId,
-                null,
+                "local-graph-missing-1",
                 DateTimeOffset.UtcNow,
                 ProviderNeutralMailOperationPayloads.Serialize(
                     MessageOperationKind.Move,
@@ -1127,34 +1304,50 @@ public sealed class NativeProviderBackendTests
                 AttemptCount: 1),
             CancellationToken.None);
 
-        var replay = await new GraphMailSyncService(client, fixture.Store, fixture.SecretStore)
+        var replay = await new GraphMailSyncService(
+                client,
+                fixture.Store,
+                fixture.SecretStore,
+                queueCreationIdentityIssuer: fixture.ConfigStore)
             .ReplayQueuedOperationsAsync(settings, 10, CancellationToken.None);
 
-        Assert.Equal(2, replay.Succeeded);
+        Assert.Equal(1, replay.Succeeded);
+        Assert.Equal(1, replay.Failed);
+        Assert.True(replay.HasHeldReview);
         Assert.Empty(client.FlagSets);
         Assert.Empty(client.Moves);
-        Assert.Empty(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        var held = Assert.Single(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
+        Assert.Equal(MessageOperationKind.Move, held.Kind);
+        Assert.True(held.RequiresReview);
     }
 
     [Fact]
     public async Task Graph_search_sync_translates_supported_advanced_filters_to_provider_filter()
     {
         using var fixture = ProviderFixture.Create("tapal.graph.token");
-        var settings = new GraphAccountSettings(
-            AccountId: "acct-graph",
-            DisplayName: "Outlook",
-            EmailAddress: "reader@outlook.com",
-            CredentialSecretName: "tapal.graph.token",
-            MaxMessagesPerFolder: 25);
+        var settings = await fixture.ProvisionGraphAsync(
+            new GraphAccountSettings(
+                AccountId: "acct-graph",
+                DisplayName: "Outlook",
+                EmailAddress: "reader@outlook.com",
+                CredentialSecretName: "tapal.graph.token",
+                MaxMessagesPerFolder: 25));
         var inbox = new GraphMailFolder("inbox", "Inbox", WellKnownFolder.Inbox, 0, 0, null);
         var client = new FakeGraphClient
         {
+            EmailAddress = settings.EmailAddress,
+            TenantId = settings.MicrosoftPrincipal!.TenantId,
+            UserObjectId = settings.MicrosoftPrincipal.UserObjectId,
             Folders = [inbox],
             Categories = []
         };
-        var service = new GraphMailSyncService(client, fixture.Store, fixture.SecretStore);
+        var service = new GraphMailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         var query = new MailSearchQuery(
-            Query: "quarterly planning",
+            Query: string.Empty,
             AccountIds: [settings.AccountId],
             FolderId: null,
             LabelId: null,
@@ -1163,19 +1356,17 @@ public sealed class NativeProviderBackendTests
             UnreadOnly: true,
             FlaggedOnly: true)
         {
-            From = "ceo@example.com",
-            To = "board@example.com",
             HasAttachments = true
         };
 
-        var translated = GraphSearchQueryBuilder.FromMailSearchQuery(query);
+        var translated = GraphSearchQueryBuilder.FromMailSearchQuery(query, settings.AccountId);
         await service.SyncSearchAsync(
             settings,
             new GraphSyncOptions(DownloadBodies: false, BodyDownloadLimitPerFolder: 0),
             query,
             CancellationToken.None);
 
-        const string expectedFilter = "from/emailAddress/address eq 'ceo@example.com' and toRecipients/any(recipient:recipient/emailAddress/address eq 'board@example.com') and receivedDateTime ge 2026-06-01T00:00:00Z and receivedDateTime lt 2026-07-01T00:00:00Z and isRead eq false and flag/flagStatus eq 'flagged' and hasAttachments eq true";
+        const string expectedFilter = "receivedDateTime ge 2026-06-01T00:00:00Z and receivedDateTime lt 2026-07-01T00:00:00Z and isRead eq false and flag/flagStatus eq 'flagged' and hasAttachments eq true";
         Assert.NotNull(translated);
         Assert.Equal(expectedFilter, translated.Filter);
         Assert.Null(translated.Search);
@@ -1183,69 +1374,91 @@ public sealed class NativeProviderBackendTests
         Assert.Equal(inbox.Id, request.FolderId);
         Assert.Equal(expectedFilter, request.Query?.Filter);
         Assert.Null(request.Query?.Search);
+        Assert.Throws<NotSupportedException>(() => GraphSearchQueryBuilder.FromMailSearchQuery(query));
+        Assert.Throws<NotSupportedException>(() => GraphSearchQueryBuilder.FromMailSearchQuery(query with { Query = "quarterly planning" }, settings.AccountId));
+        Assert.Throws<NotSupportedException>(() => GraphSearchQueryBuilder.FromMailSearchQuery(query with { From = "ceo@example.com" }, settings.AccountId));
     }
 
     [Fact]
     public async Task Gmail_replays_provider_neutral_queue_payloads()
     {
         using var fixture = ProviderFixture.Create("tapal.gmail.token");
-        var settings = new GmailAccountSettings(
-            AccountId: "acct-gmail-neutral",
-            DisplayName: "Gmail",
-            EmailAddress: "reader@gmail.com",
-            CredentialSecretName: "tapal.gmail.token",
-            MaxMessagesPerLabel: 25);
-        var client = new FakeGmailClient();
-        var service = new GmailSyncService(client, fixture.Store, fixture.SecretStore);
+        var settings = await fixture.ProvisionGmailAsync(
+            new GmailAccountSettings(
+                AccountId: "acct-gmail-neutral",
+                DisplayName: "Gmail",
+                EmailAddress: "reader@gmail.com",
+                CredentialSecretName: "tapal.gmail.token",
+                MaxMessagesPerLabel: 25));
+        var client = new FakeGmailClient
+        {
+            EmailAddress = settings.EmailAddress,
+            GoogleSubject = settings.GooglePrincipal!.Subject
+        };
+        var service = new GmailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         var location = new RemoteMessageLocation("INBOX", "gmail-provider-1");
+        await fixture.SeedLocalMessageAsync(settings.AccountId, "local-1", "gmail-provider-1", "INBOX");
 
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Send,
             MailRequest(settings.EmailAddress, "Neutral Gmail send"));
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.SaveDraft,
             new SaveDraftOperation(MailRequest(settings.EmailAddress, "Neutral Gmail draft"), "Drafts"));
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.MarkRead,
             new MarkReadMailOperation(location, IsRead: true),
             "local-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Flag,
             new FlagMailOperation(location, IsFlagged: true),
             "local-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Archive,
             new ArchiveMailOperation(location, "Archive"),
             "local-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Move,
             new MoveMailOperation(location, "Label_Project"),
             "local-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.ApplyLabel,
             new LabelMailOperation(location, "Label_Project", "Project"),
             "local-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.RemoveLabel,
             new LabelMailOperation(location, "Label_Old", "Old"),
             "local-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Delete,
@@ -1279,67 +1492,87 @@ public sealed class NativeProviderBackendTests
     public async Task Graph_replays_provider_neutral_queue_payloads()
     {
         using var fixture = ProviderFixture.Create("tapal.graph.token");
-        var settings = new GraphAccountSettings(
-            AccountId: "acct-graph-neutral",
-            DisplayName: "Outlook",
-            EmailAddress: "reader@outlook.com",
-            CredentialSecretName: "tapal.graph.token",
-            MaxMessagesPerFolder: 25);
-        var client = new FakeGraphClient();
+        var settings = await fixture.ProvisionGraphAsync(
+            new GraphAccountSettings(
+                AccountId: "acct-graph-neutral",
+                DisplayName: "Outlook",
+                EmailAddress: "reader@outlook.com",
+                CredentialSecretName: "tapal.graph.token",
+                MaxMessagesPerFolder: 25));
+        var client = new FakeGraphClient
+        {
+            EmailAddress = settings.EmailAddress,
+            TenantId = settings.MicrosoftPrincipal!.TenantId,
+            UserObjectId = settings.MicrosoftPrincipal.UserObjectId
+        };
         client.Messages["graph-provider-1"] = GraphMessage(
             "graph-provider-1",
             "inbox",
             ["cat-existing"]);
-        var service = new GraphMailSyncService(client, fixture.Store, fixture.SecretStore);
+        var service = new GraphMailSyncService(
+            client,
+            fixture.Store,
+            fixture.SecretStore,
+            queueCreationIdentityIssuer: fixture.ConfigStore);
         var location = new RemoteMessageLocation("inbox", "graph-provider-1");
+        await fixture.SeedLocalMessageAsync(settings.AccountId, "local-graph-1", "graph-provider-1", "inbox");
 
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Send,
             MailRequest(settings.EmailAddress, "Neutral Graph send"));
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.SaveDraft,
             new SaveDraftOperation(MailRequest(settings.EmailAddress, "Neutral Graph draft"), "drafts"));
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Move,
             new MoveMailOperation(location, "archive"),
             "local-graph-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Archive,
             new ArchiveMailOperation(location, "archive"),
             "local-graph-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.MarkRead,
             new MarkReadMailOperation(location, IsRead: true),
             "local-graph-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Flag,
             new FlagMailOperation(location, IsFlagged: false),
             "local-graph-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.ApplyLabel,
             new LabelMailOperation(location, "cat-work", "Work"),
             "local-graph-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.RemoveLabel,
             new LabelMailOperation(location, "cat-existing", "Existing"),
             "local-graph-1");
         await EnqueueProviderNeutralAsync(
+            fixture.ConfigStore,
             fixture.Store,
             settings.AccountId,
             MessageOperationKind.Delete,
@@ -1479,12 +1712,15 @@ public sealed class NativeProviderBackendTests
             new string('0', 64));
 
     private static Task EnqueueProviderNeutralAsync(
-        ILocalMailStore store,
+        AccountConfigurationStore configStore,
+        SqliteLocalMailStore store,
         string accountId,
         MessageOperationKind kind,
         object payload,
         string? messageId = null) =>
-        store.EnqueueOperationAsync(
+        IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            configStore,
+            store,
             new QueuedMailOperation(
                 Id: $"{kind.ToString().ToLowerInvariant()}-neutral-{Guid.NewGuid():N}",
                 Kind: kind,
@@ -1497,24 +1733,38 @@ public sealed class NativeProviderBackendTests
 
     private sealed class ProviderFixture : IDisposable
     {
-        private ProviderFixture(string root, SqliteLocalMailStore store, InMemorySecretStore secretStore)
+        private static readonly MicrosoftOAuthPrincipal DefaultGraphPrincipal = new(
+            "11111111-2222-3333-4444-555555555555",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0");
+
+        private ProviderFixture(
+            string root,
+            LocalDevelopmentPlatformServices platform,
+            SqliteLocalMailStore store,
+            AccountConfigurationStore configStore)
         {
             Root = root;
+            Platform = platform;
             Store = store;
-            SecretStore = secretStore;
+            ConfigStore = configStore;
         }
 
         public string Root { get; }
 
+        public LocalDevelopmentPlatformServices Platform { get; }
+
         public SqliteLocalMailStore Store { get; }
 
-        public InMemorySecretStore SecretStore { get; }
+        public AccountConfigurationStore ConfigStore { get; }
+
+        public ISecretStore SecretStore => Platform.SecretStore;
 
         public static ProviderFixture Create(string secretName)
         {
             var root = Directory.CreateTempSubdirectory("tapal-native-provider-tests-").FullName;
-            var secretStore = new InMemorySecretStore();
-            secretStore.SaveAsync(secretName, "access-token", CancellationToken.None)
+            var platform = new LocalDevelopmentPlatformServices(root);
+            platform.SecretStore.SaveAsync(secretName, "access-token", CancellationToken.None)
                 .GetAwaiter()
                 .GetResult();
             var store = new SqliteLocalMailStore(
@@ -1523,8 +1773,70 @@ public sealed class NativeProviderBackendTests
                     BlobRoot: Path.Combine(root, "blobs"),
                     EncryptAtRest: false,
                     EnableFullTextSearch: true),
-                secretStore);
-            return new ProviderFixture(root, store, secretStore);
+                platform.SecretStore);
+            store.InitializeAsync(CancellationToken.None).GetAwaiter().GetResult();
+            var configStore = new AccountConfigurationStore(platform, store);
+            return new ProviderFixture(root, platform, store, configStore);
+        }
+
+        public async Task<GmailAccountSettings> ProvisionGmailAsync(
+            GmailAccountSettings settings,
+            GoogleOAuthPrincipal? principal = null)
+        {
+            var (_, admitted) = await IntegrationAccountAdmissionHelper.ProvisionGmailAccountAsync(
+                Platform,
+                Store,
+                settings,
+                principal: principal,
+                existingConfigStore: ConfigStore);
+            return admitted;
+        }
+
+        public async Task<GraphAccountSettings> ProvisionGraphAsync(
+            GraphAccountSettings settings,
+            MicrosoftOAuthPrincipal? principal = null)
+        {
+            var (_, admitted) = await IntegrationAccountAdmissionHelper.ProvisionGraphAccountAsync(
+                Platform,
+                Store,
+                settings,
+                principal: principal ?? DefaultGraphPrincipal,
+                existingConfigStore: ConfigStore);
+            return admitted;
+        }
+
+        public async Task SeedLocalMessageAsync(
+            string accountId,
+            string localMessageId,
+            string providerMessageId,
+            string folderProviderPath = "INBOX",
+            string subject = "Seeded message")
+        {
+            var folderId = $"{accountId}-folder-{folderProviderPath}";
+            await Store.UpsertFoldersAsync(
+                [new MailFolder(folderId, accountId, folderProviderPath, WellKnownFolder.Inbox, folderProviderPath, 1, 1)],
+                CancellationToken.None);
+            await Store.UpsertProviderMessageSummariesAsync(
+                [
+                    new ProviderMessageSnapshot(
+                        new MailMessageSummary(
+                            localMessageId,
+                            accountId,
+                            folderId,
+                            "sender@example.com",
+                            ["reader@example.com"],
+                            [],
+                            subject,
+                            subject,
+                            DateTimeOffset.UtcNow,
+                            IsRead: false,
+                            IsFlagged: false,
+                            HasAttachments: false,
+                            ThreadId: null,
+                            ProviderMessageId: providerMessageId),
+                        new RemoteMessageLocation(folderProviderPath, providerMessageId))
+                ],
+                CancellationToken.None);
         }
 
         public void Dispose()
@@ -1567,6 +1879,7 @@ public sealed class NativeProviderBackendTests
                 : await request.Content.ReadAsStringAsync(cancellationToken);
             return new HttpResponseMessage(statusCode)
             {
+                RequestMessage = request,
                 Content = new StringContent(responseBody, Encoding.UTF8, "application/json")
             };
         }
@@ -1603,12 +1916,24 @@ public sealed class NativeProviderBackendTests
                 throw new InvalidOperationException("The provider client issued more HTTP requests than the test expected.");
             }
 
-            return Task.FromResult(responses.Dequeue());
+            var response = responses.Dequeue();
+            response.RequestMessage = request;
+            return Task.FromResult(response);
         }
     }
 
-    private sealed class FakeGmailClient : IGmailApiClient, IGmailOperationReconciliationClient, IGmailOperationStateClient
+    private sealed class FakeGmailClient :
+        IGmailApiClient,
+        IGmailOperationReconciliationClient,
+        IGmailOperationStateClient,
+        IGmailMailboxIdentityObservationClient,
+        IGmailGoogleSubjectObservationClient,
+        IGmailRawMimeClient
     {
+        public string EmailAddress { get; init; } = "reader@gmail.com";
+
+        public string GoogleSubject { get; init; } = "google-sub-default";
+
         public IReadOnlyList<GmailLabel> Labels { get; init; } = [];
 
         public Dictionary<string, IReadOnlyList<GmailMessageSummary>> SummariesByLabel { get; } = [];
@@ -1680,6 +2005,44 @@ public sealed class NativeProviderBackendTests
             string messageId,
             CancellationToken cancellationToken) =>
             Task.FromResult(Messages.GetValueOrDefault(messageId));
+
+        public Task<GmailRawMimeContent> GetRawMimeAsync(
+            GmailAccountSettings settings,
+            string accessToken,
+            string messageId,
+            CancellationToken cancellationToken)
+        {
+            if (!Messages.TryGetValue(messageId, out var message))
+            {
+                throw new ProviderMessageNotFoundException("gmail", "Gmail");
+            }
+
+            var rawBytes = message.Attachments.Count > 0 || message.RawMime.Length == 0
+                ? IntegrationAccountAdmissionHelper.BuildRawMimeBytes(
+                    string.IsNullOrWhiteSpace(message.Summary.From) ? settings.EmailAddress : message.Summary.From,
+                    message.Summary.To.FirstOrDefault() ?? settings.EmailAddress,
+                    message.Summary.Subject,
+                    message.PlainTextBody,
+                    message.Attachments.Select(attachment => (attachment.FileName, attachment.ContentType, attachment.Content)).ToArray())
+                : message.RawMime.ToArray();
+            return Task.FromResult(new GmailRawMimeContent(messageId, rawBytes));
+        }
+
+        public Task<GmailMailboxIdentityObservation> ObserveCurrentMailboxIdentityAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GmailMailboxIdentityObservation(
+                GmailMailboxIdentityObservationOutcome.Observed,
+                EmailAddress,
+                GmailMailboxIdentityObservationIssue.None));
+
+        public Task<GmailGoogleSubjectObservation> ObserveGoogleSubjectAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GmailGoogleSubjectObservation(
+                GmailMailboxIdentityObservationOutcome.Observed,
+                GoogleSubject,
+                GmailMailboxIdentityObservationIssue.None));
 
         public Task<GmailMessageState> GetMessageStateAsync(
             GmailAccountSettings settings,
@@ -1807,8 +2170,20 @@ public sealed class NativeProviderBackendTests
         }
     }
 
-    private sealed class FakeGraphClient : IGraphMailClient, IGraphOperationReconciliationClient, IGraphOperationStateClient
+    private sealed class FakeGraphClient :
+        IGraphMailClient,
+        IGraphOperationReconciliationClient,
+        IGraphOperationStateClient,
+        IGraphMailboxIdentityObservationClient,
+        IGraphTenantUserObservationClient,
+        IGraphRawMimeClient
     {
+        public string EmailAddress { get; init; } = "reader@outlook.com";
+
+        public string TenantId { get; init; } = "11111111-2222-3333-4444-555555555555";
+
+        public string UserObjectId { get; init; } = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
         public IReadOnlyList<GraphMailFolder> Folders { get; init; } = [];
 
         public IReadOnlyList<GraphCategory> Categories { get; init; } = [];
@@ -1883,6 +2258,46 @@ public sealed class NativeProviderBackendTests
             CancellationToken cancellationToken) =>
             Task.FromResult(Messages.GetValueOrDefault(messageId));
 
+        public Task<GraphRawMimeContent> GetRawMimeAsync(
+            GraphAccountSettings settings,
+            string accessToken,
+            string messageId,
+            CancellationToken cancellationToken)
+        {
+            if (!Messages.TryGetValue(messageId, out var message))
+            {
+                throw new ProviderMessageNotFoundException("microsoft-graph", "Microsoft Graph");
+            }
+
+            var rawBytes = message.Attachments.Count > 0 || message.RawMime.Length == 0
+                ? IntegrationAccountAdmissionHelper.BuildRawMimeBytes(
+                    string.IsNullOrWhiteSpace(message.Summary.From) ? settings.EmailAddress : message.Summary.From,
+                    message.Summary.To.FirstOrDefault() ?? settings.EmailAddress,
+                    message.Summary.Subject,
+                    message.PlainTextBody,
+                    message.Attachments.Select(attachment => (attachment.FileName, attachment.ContentType, attachment.Content)).ToArray())
+                : message.RawMime.ToArray();
+            return Task.FromResult(new GraphRawMimeContent(messageId, rawBytes));
+        }
+
+        public Task<GraphMailboxIdentityObservation> ObserveCurrentMailboxIdentityAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GraphMailboxIdentityObservation(
+                GraphMailboxIdentityObservationOutcome.Observed,
+                UserObjectId,
+                EmailAddress,
+                EmailAddress,
+                GraphMailboxIdentityObservationIssue.None));
+
+        public Task<GraphTenantUserObservation> ObserveTenantUserAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GraphTenantUserObservation(
+                TenantId,
+                UserObjectId,
+                GraphTenantUserObservationIssue.None));
+
         public Task<GraphMessageState> GetMessageStateAsync(
             GraphAccountSettings settings,
             string accessToken,
@@ -1916,7 +2331,7 @@ public sealed class NativeProviderBackendTests
                 throw new IOException("Connection closed after Microsoft Graph accepted the request.");
             }
 
-            return Task.FromResult(new GraphSendResult(true, $"sent-{Sent.Count}", DateTimeOffset.UtcNow));
+            return Task.FromResult(new GraphSendResult(Accepted: true, ObservedAt: DateTimeOffset.UtcNow));
         }
 
         public Task<string> CreateDraftAsync(

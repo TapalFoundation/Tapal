@@ -1,4 +1,5 @@
 using Tapal.App.Services;
+using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 using Tapal.Data.Store;
 using Tapal.Data.Store.Sqlite;
@@ -22,22 +23,21 @@ public sealed class BackgroundSyncCoordinatorTests
         var graph = new FakeGraphClient();
         var coordinator = fixture.CreateCoordinator(gmail, graph);
         var account = fixture.NativeAccount("acct-gmail", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
-        await fixture.Store.EnqueueOperationAsync(
-            fixture.Operation(
-                account.AccountId,
-                MessageOperationKind.Send,
-                new SendMailRequest(
-                    account.EmailAddress,
-                    ["target@example.com"],
-                    [],
-                    [],
-                    "Native Gmail send",
-                    "Body",
-                    null,
-                    [])),
-            CancellationToken.None);
+        await fixture.EnqueueOperationAsync(
+            account.AccountId,
+            MessageOperationKind.Send,
+            new SendMailRequest(
+                account.EmailAddress,
+                ["target@example.com"],
+                [],
+                [],
+                "Native Gmail send",
+                "Body",
+                null,
+                []),
+            cancellationToken: CancellationToken.None);
 
         var health = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
         var pending = await fixture.Store.GetPendingOperationsAsync(10, CancellationToken.None);
@@ -61,16 +61,16 @@ public sealed class BackgroundSyncCoordinatorTests
             "Gmail",
             "reader@gmail.com",
             GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
-        await fixture.Store.EnqueueOperationAsync(
-            fixture.Operation(
-                account.AccountId,
-                MessageOperationKind.MarkRead,
-                new MarkReadMailOperation(
-                    new RemoteMessageLocation("INBOX", "removed-provider-message"),
-                    IsRead: true),
-                "local-removed-message"),
+        await fixture.SeedLocalMessageAsync(account.AccountId, "local-removed-message", "INBOX", "removed-provider-message", CancellationToken.None);
+        await fixture.EnqueueOperationAsync(
+            account.AccountId,
+            MessageOperationKind.MarkRead,
+            new MarkReadMailOperation(
+                new RemoteMessageLocation("INBOX", "removed-provider-message"),
+                IsRead: true),
+            "local-removed-message",
             CancellationToken.None);
 
         var first = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -101,7 +101,7 @@ public sealed class BackgroundSyncCoordinatorTests
         var gmail = new FakeGmailClient { BlockListLabels = true };
         var coordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-overlap", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var firstSync = coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -123,7 +123,7 @@ public sealed class BackgroundSyncCoordinatorTests
         var firstCoordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var secondCoordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-process-overlap", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var firstSync = firstCoordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -145,7 +145,7 @@ public sealed class BackgroundSyncCoordinatorTests
         var syncingCoordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var quiescingCoordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-process-quiesce", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var sync = syncingCoordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -166,7 +166,7 @@ public sealed class BackgroundSyncCoordinatorTests
         var gmail = new FakeGmailClient { BlockListLabels = true };
         var coordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-quiesce", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var sync = coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -187,18 +187,29 @@ public sealed class BackgroundSyncCoordinatorTests
         var gmail = new FakeGmailClient { BlockListLabels = true };
         var coordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-remove-race", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var sync = coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
         await gmail.ListLabelsEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.True(await fixture.Configuration.RemoveAsync(account.AccountId, CancellationToken.None));
-        gmail.AllowListLabels.TrySetResult();
+        try
+        {
+            using var competingLeaseTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                fixture.Configuration.AcquireAccountSyncLeaseAsync(account.AccountId, competingLeaseTimeout.Token));
+        }
+        finally
+        {
+            gmail.AllowListLabels.TrySetResult();
+        }
         var result = await sync;
 
-        Assert.Equal(SyncHealthState.Paused, result.State);
-        Assert.Empty(await fixture.Configuration.ListAsync(CancellationToken.None));
-        Assert.DoesNotContain(account.AccountId, coordinator.AccountHealth.Keys);
+        Assert.Equal(SyncHealthState.Connected, result.State);
+        var removalError = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            fixture.RemoveAccountAsync(account.AccountId, CancellationToken.None));
+        Assert.Contains("exact-operation", removalError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
+        Assert.Equal(SyncHealthState.Connected, Assert.Single(coordinator.AccountHealth.Values).State);
     }
 
     [Fact]
@@ -208,28 +219,57 @@ public sealed class BackgroundSyncCoordinatorTests
         var gmail = new FakeGmailClient { BlockListLabels = true };
         var coordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-pause-race", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var sync = coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
         await gmail.ListLabelsEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await fixture.Configuration.UpdateAsync(
-            account.AccountId,
-            current => current with
-            {
-                SyncPolicy = (current.SyncPolicy ?? ProductionDefaults.DefaultSyncPolicy) with { IsEnabled = false },
-                Health = new SyncHealth(
-                    SyncHealthState.Paused,
-                    current.Health?.LastSuccessfulSync,
-                    DateTimeOffset.UtcNow,
-                    "Resume this account when you want to sync again.",
-                    null)
-            },
-            CancellationToken.None);
-        gmail.AllowListLabels.TrySetResult();
-        var result = await sync;
+        try
+        {
+            var ownershipError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                fixture.Configuration.UpdateAsync(
+                    account.AccountId,
+                    current => current with
+                    {
+                        SyncPolicy = (current.SyncPolicy ?? ProductionDefaults.DefaultSyncPolicy) with { IsEnabled = false },
+                        Health = new SyncHealth(
+                            SyncHealthState.Paused,
+                            current.Health?.LastSuccessfulSync,
+                            DateTimeOffset.UtcNow,
+                            "Resume this account when you want to sync again.",
+                            null)
+                    },
+                    CancellationToken.None));
+            Assert.Contains("retained account ownership", ownershipError.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            gmail.AllowListLabels.TrySetResult();
+        }
+        var firstResult = await sync;
+        Assert.Equal(SyncHealthState.Connected, firstResult.State);
 
+        await using (var pauseOwner = await fixture.Configuration.AcquireAccountSyncLeaseAsync(account.AccountId, CancellationToken.None))
+        {
+            await fixture.Configuration.UpdateAsync(
+                account.AccountId,
+                current => current with
+                {
+                    SyncPolicy = (current.SyncPolicy ?? ProductionDefaults.DefaultSyncPolicy) with { IsEnabled = false },
+                    Health = new SyncHealth(
+                        SyncHealthState.Paused,
+                        current.Health?.LastSuccessfulSync,
+                        DateTimeOffset.UtcNow,
+                        "Resume this account when you want to sync again.",
+                        null)
+                },
+                CancellationToken.None,
+                pauseOwner);
+        }
+
+        var result = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
         Assert.Equal(SyncHealthState.Paused, result.State);
+        Assert.Equal(1, gmail.ListLabelsCalls);
         var stored = Assert.Single(await fixture.Configuration.ListAsync(CancellationToken.None));
         Assert.False(stored.SyncPolicy?.IsEnabled);
         Assert.Equal(SyncHealthState.Paused, stored.Health?.State);
@@ -243,16 +283,16 @@ public sealed class BackgroundSyncCoordinatorTests
         var graph = new FakeGraphClient();
         var coordinator = fixture.CreateCoordinator(gmail, graph);
         var account = fixture.NativeAccount("acct-graph", "Outlook", "reader@outlook.com", GraphProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "graph-token", CancellationToken.None);
-        await fixture.Store.EnqueueOperationAsync(
-            fixture.Operation(
-                account.AccountId,
-                MessageOperationKind.MarkRead,
-                new MarkReadMailOperation(
-                    new RemoteMessageLocation("inbox", "graph-provider-1"),
-                    IsRead: true),
-                "local-graph-1"),
+        await fixture.SeedLocalMessageAsync(account.AccountId, "local-graph-1", "inbox", "graph-provider-1", CancellationToken.None);
+        await fixture.EnqueueOperationAsync(
+            account.AccountId,
+            MessageOperationKind.MarkRead,
+            new MarkReadMailOperation(
+                new RemoteMessageLocation("inbox", "graph-provider-1"),
+                IsRead: true),
+            "local-graph-1",
             CancellationToken.None);
 
         var health = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -273,26 +313,33 @@ public sealed class BackgroundSyncCoordinatorTests
         using var fixture = await SyncFixture.CreateAsync();
         var gmail = new FakeGmailClient();
         var coordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
-        var account = fixture.NativeAccount("acct-paused", "Paused Gmail", "paused@gmail.com", GmailProvider.Descriptor.Id) with
-        {
-            SyncPolicy = ProductionDefaults.DefaultSyncPolicy with { IsEnabled = false }
-        };
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        var account = fixture.NativeAccount("acct-paused", "Paused Gmail", "paused@gmail.com", GmailProvider.Descriptor.Id);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
-        await fixture.Store.EnqueueOperationAsync(
-            fixture.Operation(
+        await fixture.EnqueueOperationAsync(
+            account.AccountId,
+            MessageOperationKind.Send,
+            new SendMailRequest(
+                account.EmailAddress,
+                ["target@example.com"],
+                [],
+                [],
+                "Must stay queued",
+                "Body",
+                null,
+                []),
+            cancellationToken: CancellationToken.None);
+        await using (var pauseOwner = await fixture.Configuration.AcquireAccountSyncLeaseAsync(account.AccountId, CancellationToken.None))
+        {
+            await fixture.Configuration.UpdateAsync(
                 account.AccountId,
-                MessageOperationKind.Send,
-                new SendMailRequest(
-                    account.EmailAddress,
-                    ["target@example.com"],
-                    [],
-                    [],
-                    "Must stay queued",
-                    "Body",
-                    null,
-                    [])),
-            CancellationToken.None);
+                current => current with
+                {
+                    SyncPolicy = (current.SyncPolicy ?? ProductionDefaults.DefaultSyncPolicy) with { IsEnabled = false }
+                },
+                CancellationToken.None,
+                pauseOwner);
+        }
 
         var direct = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
         var all = await coordinator.SyncAllAsync(CancellationToken.None);
@@ -316,7 +363,7 @@ public sealed class BackgroundSyncCoordinatorTests
         };
         var coordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-gmail", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var health = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -351,7 +398,7 @@ public sealed class BackgroundSyncCoordinatorTests
             "Gmail",
             "reader@gmail.com",
             GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "expired-token", CancellationToken.None);
 
         var health = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -376,7 +423,7 @@ public sealed class BackgroundSyncCoordinatorTests
         };
         var coordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-redacted-sync", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var health = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -398,13 +445,13 @@ public sealed class BackgroundSyncCoordinatorTests
         {
             ListLabelsException = new LocalStoreFailureException(
                 LocalStoreFailureKind.DiskFull,
-                "Tapal could not save mail because this Mac does not have enough free storage.",
-                "Free storage on this Mac, then retry. Tapal did not discard the existing local mailbox.",
+                "Tapal could not save mail because this device does not have enough free storage.",
+                "Free storage on this device, then retry. Tapal did not discard the existing local mailbox.",
                 new IOException("No space left at /Users/private/Tapal/tapal.db for ceo@example.com"))
         };
         var coordinator = fixture.CreateCoordinator(gmail, new FakeGraphClient());
         var account = fixture.NativeAccount("acct-storage-failure", "Gmail", "reader@gmail.com", GmailProvider.Descriptor.Id);
-        await fixture.Configuration.SaveAsync(account, CancellationToken.None);
+        await fixture.SaveAccountAsync(account, CancellationToken.None);
         await fixture.SecretStore.SaveAsync(account.SecretName, "gmail-token", CancellationToken.None);
 
         var health = await coordinator.SyncAccountAsync(account.AccountId, CancellationToken.None);
@@ -463,8 +510,112 @@ public sealed class BackgroundSyncCoordinatorTests
                 root,
                 platform,
                 store,
-                new AccountConfigurationStore(platform),
+                new AccountConfigurationStore(platform, store),
                 new FakeImapGateway());
+        }
+
+        public async Task SaveAccountAsync(StoredImapSmtpAccount account, CancellationToken cancellationToken)
+        {
+            await using var owner = await Configuration.AcquireAccountSyncLeaseAsync(account.AccountId, cancellationToken);
+            if (account.ProviderProfileId == GmailProvider.Descriptor.Id &&
+                account.AuthenticationKind == MailAuthenticationKind.OAuth2Bearer)
+            {
+                using var provisioning = await Configuration.BeginGmailProvisioningAsync(account, owner, cancellationToken);
+                var issued = provisioning.Account;
+                await Configuration.SaveAsync(issued, cancellationToken, owner);
+                await Store.UpsertAccountAsync(
+                    new MailAccount(
+                        issued.AccountId,
+                        issued.DisplayName,
+                        issued.EmailAddress,
+                        MailProviderKind.Gmail,
+                        IsEnabled: issued.SyncPolicy?.IsEnabled ?? true)
+                    {
+                        AccountIncarnationId = issued.AccountIncarnationId,
+                        InitialSpecialFolderPolicy = issued.InitialSpecialFolderChoice ?? issued.SpecialFolderBaseline,
+                        InitialSpecialFolderBaselineNewInstall = issued.SpecialFolderBaseline == MailSpecialFolderViewPolicy.NewInstall
+                    },
+                    cancellationToken);
+                return;
+            }
+            if (account.ProviderProfileId == GraphProvider.Descriptor.Id &&
+                account.AuthenticationKind == MailAuthenticationKind.OAuth2Bearer)
+            {
+                using var provisioning = await Configuration.BeginGraphProvisioningAsync(account, owner, cancellationToken);
+                var issued = provisioning.Account;
+                await Configuration.SaveAsync(issued, cancellationToken, owner);
+                await Store.UpsertAccountAsync(
+                    new MailAccount(
+                        issued.AccountId,
+                        issued.DisplayName,
+                        issued.EmailAddress,
+                        MailProviderKind.MicrosoftGraph,
+                        IsEnabled: issued.SyncPolicy?.IsEnabled ?? true)
+                    {
+                        AccountIncarnationId = issued.AccountIncarnationId,
+                        InitialSpecialFolderPolicy = issued.InitialSpecialFolderChoice ?? issued.SpecialFolderBaseline,
+                        InitialSpecialFolderBaselineNewInstall = issued.SpecialFolderBaseline == MailSpecialFolderViewPolicy.NewInstall
+                    },
+                    cancellationToken);
+                return;
+            }
+            await Configuration.SaveAsync(account, cancellationToken, owner);
+        }
+
+        public async Task<QueuedMailOperation> EnqueueOperationAsync(
+            string accountId,
+            MessageOperationKind kind,
+            object payload,
+            string? messageId = null,
+            CancellationToken cancellationToken = default)
+        {
+            var selection = await Configuration.CaptureCurrentSelectionAsync(accountId, cancellationToken);
+            await using var admission = await Configuration.AcquireSameSelectedAdmissionAsync(selection, cancellationToken);
+            var operation = Operation(accountId, kind, payload, messageId) with
+            {
+                CreationIdentity = selection.Identity
+            };
+            return await Store.EnqueueOperationAsync(operation, admission, cancellationToken);
+        }
+
+        public async Task SeedLocalMessageAsync(
+            string accountId,
+            string messageId,
+            string folderProviderPath,
+            string providerMessageId,
+            CancellationToken cancellationToken)
+        {
+            var folderId = $"{accountId}:inbox";
+            await Store.UpsertFoldersAsync(
+                [new MailFolder(folderId, accountId, "Inbox", WellKnownFolder.Inbox, folderProviderPath, 1, 1)],
+                cancellationToken);
+            var summary = new MailMessageSummary(
+                messageId,
+                accountId,
+                folderId,
+                "sender@example.com",
+                ["reader@example.com"],
+                [],
+                "Seeded queued subject",
+                "Body preview",
+                DateTimeOffset.UtcNow,
+                IsRead: false,
+                IsFlagged: false,
+                HasAttachments: false,
+                ThreadId: null,
+                ProviderMessageId: providerMessageId);
+            await Store.UpsertMessageAsync(
+                new MailMessage(summary, "Body", null, [], [], false),
+                null,
+                cancellationToken);
+        }
+
+        public async Task<bool> RemoveAccountAsync(string accountId, CancellationToken cancellationToken)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            await using var owner = await Configuration.AcquireAccountSyncLeaseAsync(accountId, timeout.Token);
+            return await Configuration.RemoveAsync(accountId, timeout.Token, owner);
         }
 
         public BackgroundSyncCoordinator CreateCoordinator(
@@ -472,9 +623,23 @@ public sealed class BackgroundSyncCoordinatorTests
             FakeGraphClient graph) =>
             new(
                 Configuration,
-                new ImapSmtpSyncService(Imap, new FakeSmtpGateway(), new FakePop3Gateway(), Store, Platform.SecretStore),
-                new GmailSyncService(gmail, Store, Platform.SecretStore),
-                new GraphMailSyncService(graph, Store, Platform.SecretStore));
+                new ImapSmtpSyncService(
+                    Imap,
+                    new FakeSmtpGateway(),
+                    new FakePop3Gateway(),
+                    Store,
+                    Platform.SecretStore,
+                    accountWriterAdmission: Configuration),
+                new GmailSyncService(
+                    gmail,
+                    Store,
+                    Platform.SecretStore,
+                    queueCreationIdentityIssuer: Configuration),
+                new GraphMailSyncService(
+                    graph,
+                    Store,
+                    Platform.SecretStore,
+                    queueCreationIdentityIssuer: Configuration));
 
         public StoredImapSmtpAccount NativeAccount(
             string accountId,
@@ -513,7 +678,19 @@ public sealed class BackgroundSyncCoordinatorTests
                         displayName,
                         null)
                 ],
-                Aliases: []);
+                Aliases: [])
+            {
+                GooglePrincipal = providerProfileId == GmailProvider.Descriptor.Id
+                    ? new GoogleOAuthPrincipal(GoogleOAuthPrincipal.CanonicalIssuer, $"google-sub-{emailAddress}")
+                    : null,
+                MicrosoftPrincipal = providerProfileId == GraphProvider.Descriptor.Id
+                    ? new MicrosoftOAuthPrincipal(
+                        "11111111-2222-3333-4444-555555555555",
+                        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                        "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0",
+                        $"microsoft-sub-{emailAddress}")
+                    : null
+            };
 
         public QueuedMailOperation Operation(
             string accountId,
@@ -544,8 +721,15 @@ public sealed class BackgroundSyncCoordinatorTests
         }
     }
 
-    private sealed class FakeGmailClient : IGmailApiClient
+    private sealed class FakeGmailClient :
+        IGmailApiClient,
+        IGmailMailboxIdentityObservationClient,
+        IGmailGoogleSubjectObservationClient
     {
+        public string ObservedEmail { get; init; } = "reader@gmail.com";
+
+        public string ObservedSubject { get; init; } = "google-sub-reader@gmail.com";
+
         public Exception? ListLabelsException { get; init; }
 
         public int ListLabelsCalls { get; private set; }
@@ -559,6 +743,22 @@ public sealed class BackgroundSyncCoordinatorTests
         public List<GmailDraftRequest> Sent { get; } = [];
 
         public HashSet<string> MissingMessageIds { get; } = new(StringComparer.Ordinal);
+
+        public Task<GmailMailboxIdentityObservation> ObserveCurrentMailboxIdentityAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GmailMailboxIdentityObservation(
+                GmailMailboxIdentityObservationOutcome.Observed,
+                ObservedEmail,
+                GmailMailboxIdentityObservationIssue.None));
+
+        public Task<GmailGoogleSubjectObservation> ObserveGoogleSubjectAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GmailGoogleSubjectObservation(
+                GmailMailboxIdentityObservationOutcome.Observed,
+                ObservedSubject,
+                GmailMailboxIdentityObservationIssue.None));
 
         public async Task<IReadOnlyList<GmailLabel>> ListLabelsAsync(
             GmailAccountSettings settings,
@@ -656,11 +856,35 @@ public sealed class BackgroundSyncCoordinatorTests
         }
     }
 
-    private sealed class FakeGraphClient : IGraphMailClient
+    private sealed class FakeGraphClient : IGraphMailClient, IGraphMailboxIdentityObservationClient, IGraphTenantUserObservationClient
     {
+        public string ObservedTenantId { get; init; } = "11111111-2222-3333-4444-555555555555";
+
+        public string ObservedUserObjectId { get; init; } = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+        public string ObservedEmail { get; init; } = "reader@outlook.com";
+
         public int ListFoldersCalls { get; private set; }
 
         public List<GraphReadOperation> ReadSets { get; } = [];
+
+        public Task<GraphMailboxIdentityObservation> ObserveCurrentMailboxIdentityAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GraphMailboxIdentityObservation(
+                GraphMailboxIdentityObservationOutcome.Observed,
+                ObservedUserObjectId,
+                ObservedEmail,
+                ObservedEmail,
+                GraphMailboxIdentityObservationIssue.None));
+
+        public Task<GraphTenantUserObservation> ObserveTenantUserAsync(
+            string accessToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GraphTenantUserObservation(
+                ObservedTenantId,
+                ObservedUserObjectId,
+                GraphTenantUserObservationIssue.None));
 
         public Task<IReadOnlyList<GraphMailFolder>> ListFoldersAsync(
             GraphAccountSettings settings,
@@ -698,7 +922,7 @@ public sealed class BackgroundSyncCoordinatorTests
             string accessToken,
             GraphDraftRequest request,
             CancellationToken cancellationToken) =>
-            Task.FromResult(new GraphSendResult(true, "sent-graph", DateTimeOffset.UtcNow));
+            Task.FromResult(new GraphSendResult(Accepted: true, ObservedAt: DateTimeOffset.UtcNow));
 
         public Task<string> CreateDraftAsync(
             GraphAccountSettings settings,
@@ -792,13 +1016,16 @@ public sealed class BackgroundSyncCoordinatorTests
             CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
-        public Task MoveMessageAsync(
+        public Task<RemoteMessageMoveResult> MoveMessageAsync(
             ImapSmtpAccountSettings settings,
             string secret,
             RemoteMessageLocation message,
             string destinationFolderProviderPath,
             CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+            Task.FromResult(new RemoteMessageMoveResult(
+                new RemoteMessageLocation(destinationFolderProviderPath, message.ProviderMessageId, 1),
+                message.UidValidity ?? 1,
+                1));
 
         public Task DeleteMessageAsync(
             ImapSmtpAccountSettings settings,

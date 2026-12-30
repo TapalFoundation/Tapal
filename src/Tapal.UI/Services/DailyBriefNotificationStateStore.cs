@@ -48,7 +48,14 @@ public sealed class DailyBriefNotificationStateStore
         path = Path.Combine(platformServices.Paths.ConfigDirectory, "daily-brief-notifications.json");
     }
 
-    public async Task<DailyBriefObservationResult> ObserveAsync(
+    public Task<DailyBriefObservationResult> ObserveAsync(
+        DailyBriefNotificationCandidate candidate,
+        bool suppressNewCandidate,
+        DateTimeOffset observedAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ObserveAsyncProfileDocumentCore1(candidate, suppressNewCandidate, observedAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<DailyBriefObservationResult> ObserveAsyncProfileDocumentCore1(
         DailyBriefNotificationCandidate candidate,
         bool suppressNewCandidate,
         DateTimeOffset observedAtUtc,
@@ -63,6 +70,8 @@ public sealed class DailyBriefNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var document = await ReadCoreAsync(cancellationToken);
             var baseline = document?.IsInitialized != true || suppressNewCandidate;
             var states = (document?.States ?? [])
@@ -132,7 +141,13 @@ public sealed class DailyBriefNotificationStateStore
         }
     }
 
-    public async Task<bool> MarkDeliveredAsync(
+    public Task<bool> MarkDeliveredAsync(
+        DailyBriefNotificationCandidate delivered,
+        DateTimeOffset deliveredAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => MarkDeliveredAsyncProfileDocumentCore2(delivered, deliveredAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<bool> MarkDeliveredAsyncProfileDocumentCore2(
         DailyBriefNotificationCandidate delivered,
         DateTimeOffset deliveredAtUtc,
         CancellationToken cancellationToken)
@@ -140,6 +155,8 @@ public sealed class DailyBriefNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var document = await ReadCoreAsync(cancellationToken);
             if (document?.IsInitialized != true)
             {
@@ -176,30 +193,32 @@ public sealed class DailyBriefNotificationStateStore
         }
     }
 
-    public async Task<IReadOnlyList<DailyBriefNotificationState>> ListAsync(
+    public Task<IReadOnlyList<DailyBriefNotificationState>> ListAsync(
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ListAsyncProfileDocumentCore3(cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<DailyBriefNotificationState>> ListAsyncProfileDocumentCore3(
         CancellationToken cancellationToken) =>
         (await ReadCoreAsync(cancellationToken))?.States ?? [];
 
     private async Task<DailyBriefNotificationStateDocument?> ReadCoreAsync(
         CancellationToken cancellationToken)
     {
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
+        var text = await NotificationStateFileReader.ReadExistingTextAsync(path, cancellationToken);
+        if (text is null) return null;
         try
         {
-            var text = await File.ReadAllTextAsync(path, cancellationToken);
-            var document = string.IsNullOrWhiteSpace(text)
-                ? null
-                : AppJsonSerializer.Deserialize<DailyBriefNotificationStateDocument>(text, JsonOptions);
-            return document?.SchemaVersion == CurrentSchemaVersion ? document : null;
+            var document = AppJsonSerializer.Deserialize<DailyBriefNotificationStateDocument>(text, JsonOptions);
+            if (document is null || document.SchemaVersion != CurrentSchemaVersion || !document.IsInitialized ||
+                document.States is null || document.States.Any(state => state is null ||
+                    !DateOnly.TryParseExact(state.LocalDate, "yyyy-MM-dd", out _)))
+                throw NotificationStateFileReader.Unavailable();
+            return document;
         }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+            exception is JsonException or NotSupportedException)
         {
-            return null;
+            throw NotificationStateFileReader.Unavailable();
         }
     }
 

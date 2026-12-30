@@ -29,7 +29,11 @@ internal sealed record GmailPimSyncCheckpointState(
     string? ProviderSyncCursor,
     string? ProviderSyncCursorKind,
     bool IsComplete,
-    DateTimeOffset CompletedAtUtc);
+    DateTimeOffset CompletedAtUtc,
+    string? AccountIncarnationId = null,
+    string? GoogleSubject = null,
+    int PageSize = 0,
+    int QueryShapeVersion = 0);
 
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(GmailDraftRequest))]

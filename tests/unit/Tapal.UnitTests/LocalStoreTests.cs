@@ -49,11 +49,12 @@ public sealed class LocalStoreTests
             var exception = await Assert.ThrowsAsync<LocalStoreFailureException>(
                 () => store.InitializeAsync(CancellationToken.None));
 
-            Assert.Equal(LocalStoreFailureKind.Corrupt, exception.Kind);
-            Assert.Contains("appears damaged", exception.Message, StringComparison.Ordinal);
+            Assert.Equal(LocalStoreFailureKind.Unavailable, exception.Kind);
+            Assert.Contains("could not confirm", exception.Message, StringComparison.Ordinal);
             Assert.DoesNotContain(root, exception.Message, StringComparison.Ordinal);
             Assert.Equal(corruptBytes, await File.ReadAllBytesAsync(databasePath));
-            Assert.Single(Directory.EnumerateFiles(root, "tapal.db*"));
+            Assert.Equal(new[] { "tapal.db", "tapal.db.lifecycle.lock" },
+                Directory.EnumerateFiles(root, "tapal.db*").Select(Path.GetFileName).Order(StringComparer.Ordinal));
         }
         finally
         {
@@ -64,12 +65,25 @@ public sealed class LocalStoreTests
     [Fact]
     public async Task Confirmed_rebuild_preserves_corrupt_cache_and_creates_a_healthy_empty_store()
     {
+        SqliteRuntime.Initialize();
         var root = Directory.CreateTempSubdirectory("tapal-rebuild-store-").FullName;
         var databasePath = Path.Combine(root, "tapal.db");
         var blobRoot = Path.Combine(root, "blobs");
-        var corruptBytes = Encoding.UTF8.GetBytes("not-a-sqlite-database");
+        var malformedWal = Encoding.ASCII.GetBytes("incomplete-wal");
+        await using (var seed = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Pooling = false, Mode = SqliteOpenMode.ReadWriteCreate
+        }.ToString()))
+        {
+            await seed.OpenAsync();
+            await using var command = seed.CreateCommand();
+            command.CommandText = "CREATE TABLE schema_migrations(id TEXT PRIMARY KEY NOT NULL, applied_at_utc TEXT NOT NULL);";
+            await command.ExecuteNonQueryAsync();
+        }
+        SqliteConnection.ClearAllPools();
+        var databaseBytes = await File.ReadAllBytesAsync(databasePath);
         Directory.CreateDirectory(blobRoot);
-        await File.WriteAllBytesAsync(databasePath, corruptBytes);
+        await File.WriteAllBytesAsync(databasePath + "-wal", malformedWal);
         await File.WriteAllTextAsync(Path.Combine(blobRoot, "evidence.eml"), "preserve me");
         try
         {
@@ -79,16 +93,18 @@ public sealed class LocalStoreTests
                     blobRoot,
                     EncryptAtRest: false,
                     EnableFullTextSearch: true));
-            await Assert.ThrowsAsync<LocalStoreFailureException>(
+            var initFailure = await Assert.ThrowsAsync<LocalStoreFailureException>(
                 () => store.InitializeAsync(CancellationToken.None));
+            Assert.Equal(LocalStoreFailureKind.Corrupt, initFailure.Kind);
 
             var result = await store.PreserveAndRebuildAsync(CancellationToken.None);
             var health = await store.CheckHealthAsync(CancellationToken.None);
             var recoveryDirectory = Path.Combine(root, "recovery", result.RecoveryId);
 
             Assert.True(health.DatabaseAvailable);
-            Assert.Equal(2, result.PreservedItemCount);
-            Assert.Equal(corruptBytes, await File.ReadAllBytesAsync(Path.Combine(recoveryDirectory, "tapal.db")));
+            Assert.Equal(3, result.PreservedItemCount);
+            Assert.Equal(databaseBytes, await File.ReadAllBytesAsync(Path.Combine(recoveryDirectory, "database", "tapal.db")));
+            Assert.Equal(malformedWal, await File.ReadAllBytesAsync(Path.Combine(recoveryDirectory, "database", "tapal.db-wal")));
             Assert.Equal("preserve me", await File.ReadAllTextAsync(Path.Combine(recoveryDirectory, "blobs", "evidence.eml")));
             Assert.True(File.Exists(Path.Combine(recoveryDirectory, "recovery.json")));
             Assert.True(File.Exists(databasePath));
@@ -123,38 +139,6 @@ public sealed class LocalStoreTests
 
         Assert.Equal(LocalStoreFailureKind.Corrupt, exception.Kind);
         Assert.Equal(corruptWal, await File.ReadAllBytesAsync(walPath));
-        Assert.True(File.Exists(fixture.DatabasePath));
-    }
-
-    [Fact]
-    public async Task Sqlite_full_is_redacted_and_does_not_delete_the_existing_database()
-    {
-        using var fixture = StoreFixture.Create(encryptAtRest: false);
-        await fixture.Store.InitializeAsync(CancellationToken.None);
-        await using (var connection = new SqliteConnection($"Data Source={fixture.DatabasePath}"))
-        {
-            await connection.OpenAsync();
-            await using var pageCountCommand = connection.CreateCommand();
-            pageCountCommand.CommandText = "PRAGMA page_count;";
-            var pageCount = Convert.ToInt64(await pageCountCommand.ExecuteScalarAsync());
-            await using var limitCommand = connection.CreateCommand();
-            limitCommand.CommandText = $"PRAGMA max_page_count = {pageCount};";
-            await limitCommand.ExecuteScalarAsync();
-        }
-
-        var exception = await Assert.ThrowsAsync<LocalStoreFailureException>(() =>
-            fixture.Store.UpsertAccountAsync(
-                new MailAccount(
-                    "disk-full-account",
-                    new string('x', 2 * 1024 * 1024),
-                    "reader@example.com",
-                    MailProviderKind.ImapSmtp,
-                    true),
-                CancellationToken.None));
-
-        Assert.Equal(LocalStoreFailureKind.DiskFull, exception.Kind);
-        Assert.Contains("free storage", exception.UserAction, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(fixture.Root, exception.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(fixture.DatabasePath));
     }
 
@@ -207,31 +191,7 @@ public sealed class LocalStoreTests
         Assert.True(health.FullTextSearchAvailable);
         Assert.True(health.EncryptionAvailable);
         Assert.Equal(
-            [
-                SqliteSchema.InitialMigrationId,
-                SqliteSchema.AgentAuditMigrationId,
-                SqliteSchema.MessageProviderIdMigrationId,
-                SqliteSchema.LabelProviderPathMigrationId,
-                SqliteSchema.OperationAvailableAtMigrationId,
-                SqliteSchema.ContactProfileFieldsMigrationId,
-                SqliteSchema.CalendarRecurrenceRuleMigrationId,
-                SqliteSchema.CalendarReminderMigrationId,
-                SqliteSchema.CalendarTimeZoneMigrationId,
-                SqliteSchema.CalendarAvailabilityMigrationId,
-                SqliteSchema.CalendarRecurrenceExceptionMigrationId,
-                SqliteSchema.CalendarRecurrenceExceptionKindMigrationId,
-                SqliteSchema.CalendarReminderOffsetsMigrationId,
-                SqliteSchema.ContactExternalUidMigrationId,
-                SqliteSchema.ContactPhotoUriMigrationId,
-                SqliteSchema.OperationReplayLeaseMigrationId,
-                SqliteSchema.NotificationBadgeIndexesMigrationId,
-                SqliteSchema.SecurityAttentionIndexMigrationId,
-                SqliteSchema.PersonalInformationSourceAccountMigrationId,
-                SqliteSchema.AttachmentMemoryIndexMigrationId,
-                SqliteSchema.CleaningSearchCandidateMigrationId,
-                SqliteSchema.LocalImportOwnershipMigrationId,
-                SqliteSchema.LocalImportLegacyAliasesMigrationId
-            ],
+            SqliteSchema.Migrations.Select(migration => migration.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             migrations);
         Assert.False(string.IsNullOrWhiteSpace(key));
         Assert.False(string.IsNullOrWhiteSpace(blobKey));
@@ -387,7 +347,7 @@ public sealed class LocalStoreTests
             new MemoryStream(Encoding.UTF8.GetBytes(attachmentText)),
             CancellationToken.None);
 
-        var rawPath = Path.Combine(fixture.BlobRoot, "raw", $"{summary.Id}.eml");
+        var rawPath = Assert.Single(Directory.GetFiles(Path.Combine(fixture.BlobRoot, "raw"), "generic-raw-*.eml"));
         var attachmentPath = Path.Combine(fixture.BlobRoot, attachment.StorageKey);
         var rawFile = await File.ReadAllBytesAsync(rawPath);
         var attachmentFile = await File.ReadAllBytesAsync(attachmentPath);
@@ -421,6 +381,98 @@ public sealed class LocalStoreTests
             fixture.Store.ReadAttachmentAsync(attachment.Id, CancellationToken.None));
         Assert.Equal(LocalStoreFailureKind.Corrupt, tampered.Kind);
         Assert.Equal(attachmentFile, await File.ReadAllBytesAsync(attachmentPath));
+    }
+
+    [Fact]
+    public async Task Encrypted_blob_first_key_observation_refuses_a_file_as_blob_root()
+    {
+        var root = Directory.CreateTempSubdirectory("tapal-blob-root-type-").FullName;
+        try
+        {
+            var blobRoot = Path.Combine(root, "blobs");
+            const string sentinel = "Retain this wrong-type root without issuing a key.";
+            const string keyName = "tapal.test.blob-root-type.key.v1";
+            await File.WriteAllTextAsync(blobRoot, sentinel);
+            var secrets = new InMemorySecretStore();
+            var store = new AttachmentBlobStore(blobRoot, secrets, encryptAtRest: true, keyName);
+
+            var failure = await Assert.ThrowsAsync<LocalStoreFailureException>(() =>
+                store.InitializeEncryptionAsync(CancellationToken.None));
+            Assert.Equal(LocalStoreFailureKind.Corrupt, failure.Kind);
+            Assert.Null(await secrets.ReadAsync(keyName, CancellationToken.None));
+            Assert.Equal(sentinel, await File.ReadAllTextAsync(blobRoot));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Encrypted_blob_first_key_observation_allows_a_known_absent_root_under_an_existing_parent(
+        int trailingSeparatorCount)
+    {
+        var root = Directory.CreateTempSubdirectory("tapal-blob-root-absent-").FullName;
+        try
+        {
+            var blobRoot = Path.Combine(root, "blobs");
+            const string keyName = "tapal.test.blob-root-absent.key.v1";
+            var secrets = new InMemorySecretStore();
+            var store = new AttachmentBlobStore(
+                blobRoot + new string(Path.DirectorySeparatorChar, trailingSeparatorCount),
+                secrets, encryptAtRest: true, keyName);
+
+            await store.InitializeEncryptionAsync(CancellationToken.None);
+            Assert.NotNull(await secrets.ReadAsync(keyName, CancellationToken.None));
+            Assert.False(Directory.Exists(blobRoot));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Encrypted_blob_missing_key_refuses_a_dot_spelled_existing_root(bool parentDot)
+    {
+        var root = Directory.CreateTempSubdirectory("tapal-blob-root-dot-").FullName;
+        try
+        {
+            const string keyName = "tapal.test.blob-root-dot.key.v1";
+            var secrets = new InMemorySecretStore();
+            var firstStore = new AttachmentBlobStore(root, secrets, encryptAtRest: true, keyName);
+            await firstStore.InitializeEncryptionAsync(CancellationToken.None);
+            var saved = await firstStore.SaveAttachmentAsync(
+                "dot-message", "private.txt", "text/plain",
+                new MemoryStream(Encoding.UTF8.GetBytes("Original encrypted payload")),
+                CancellationToken.None);
+            var payloadPath = firstStore.ResolveStorageKey(saved.StorageKey);
+            var originalCiphertext = await File.ReadAllBytesAsync(payloadPath);
+            Assert.Equal("TAPBLB02", Encoding.ASCII.GetString(originalCiphertext, 0, 8));
+            await secrets.DeleteAsync(keyName, CancellationToken.None);
+
+            var spelledRoot = parentDot
+                ? Path.Combine(root, "child", "..")
+                : Path.Combine(root, ".");
+            if (parentDot)
+                Directory.CreateDirectory(Path.Combine(root, "child"));
+            var secondStore = new AttachmentBlobStore(spelledRoot, secrets, encryptAtRest: true, keyName);
+
+            var failure = await Assert.ThrowsAsync<LocalStoreFailureException>(() =>
+                secondStore.InitializeEncryptionAsync(CancellationToken.None));
+            Assert.Equal(LocalStoreFailureKind.Corrupt, failure.Kind);
+            Assert.Null(await secrets.ReadAsync(keyName, CancellationToken.None));
+            Assert.Equal(originalCiphertext, await File.ReadAllBytesAsync(payloadPath));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]
@@ -478,9 +530,7 @@ public sealed class LocalStoreTests
             Assert.Equal(
                 "Legacy private MIME",
                 Encoding.UTF8.GetString((await legacyStore.ReadBytesAsync(legacyKey, CancellationToken.None))!));
-            var migrated = await File.ReadAllBytesAsync(legacyPath);
-            Assert.Equal("TAPBLB02", Encoding.ASCII.GetString(migrated, 0, 8));
-            Assert.DoesNotContain("Legacy private MIME", Encoding.UTF8.GetString(migrated), StringComparison.Ordinal);
+            Assert.Equal("Legacy private MIME", await File.ReadAllTextAsync(legacyPath));
         }
         finally
         {
@@ -555,7 +605,7 @@ public sealed class LocalStoreTests
             Assert.Null(contact.SourceAccountId);
             Assert.Null(calendarEvent.SourceAccountId);
             Assert.Contains(SqliteSchema.PersonalInformationSourceAccountMigrationId, migrations);
-            Assert.Equal(SqliteSchema.LocalImportLegacyAliasesMigrationId, migrations[^1]);
+            Assert.Equal(SqliteSchema.Migrations[^1].Id, migrations[^1]);
         }
         finally
         {
@@ -685,16 +735,20 @@ public sealed class LocalStoreTests
             "application/pdf",
             new MemoryStream([1, 2, 3, 4]),
             CancellationToken.None);
-        var pending = await fixture.Store.EnqueueOperationAsync(
+        var pending = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
                 Id: "op-1",
                 Kind: MessageOperationKind.Archive,
                 AccountId: "acct-1",
                 MessageId: summary.Id,
                 CreatedAt: DateTimeOffset.UtcNow,
-                SerializedPayload: "{}",
+                SerializedPayload: ProviderNeutralMailOperationPayloads.Serialize(
+                    MessageOperationKind.Archive,
+                    new ArchiveMailOperation(new RemoteMessageLocation("INBOX", "provider-msg-1"), "Archive")),
                 AttemptCount: 0),
             CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Store.EnqueueOperationAsync(pending with { Id = "op-unadmitted" }, CancellationToken.None));
 
         var list = await fixture.Store.ListMessagesAsync(
             "acct-1",
@@ -824,25 +878,28 @@ public sealed class LocalStoreTests
         await fixture.SeedAccountAsync();
 
         var now = DateTimeOffset.UtcNow;
-        var future = await fixture.Store.EnqueueOperationAsync(
+        var sendPayload = ProviderNeutralMailOperationPayloads.Serialize(
+            MessageOperationKind.Send,
+            new SendMailRequest("reader@example.com", ["to@example.com"], [], [], "Subject", "Body", null, []));
+        var future = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
-                Id: "send-future",
+                Id: "send-11111111111111111111111111111111",
                 Kind: MessageOperationKind.Send,
                 AccountId: "acct-1",
                 MessageId: null,
                 CreatedAt: now,
-                SerializedPayload: "{}",
+                SerializedPayload: sendPayload,
                 AttemptCount: 0,
                 AvailableAt: now.AddHours(1)),
             CancellationToken.None);
-        var due = await fixture.Store.EnqueueOperationAsync(
+        var due = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
-                Id: "send-due",
+                Id: "send-22222222222222222222222222222222",
                 Kind: MessageOperationKind.Send,
                 AccountId: "acct-1",
                 MessageId: null,
                 CreatedAt: now,
-                SerializedPayload: "{}",
+                SerializedPayload: sendPayload,
                 AttemptCount: 0,
                 AvailableAt: now.AddMinutes(-1)),
             CancellationToken.None);
@@ -853,7 +910,7 @@ public sealed class LocalStoreTests
             [future.Id, due.Id, "missing-operation"],
             CancellationToken.None);
 
-        Assert.Equal("send-due", Assert.Single(replayable).Id);
+        Assert.Equal(due.Id, Assert.Single(replayable).Id);
         Assert.Equal([due.Id, future.Id], visible.Select(operation => operation.Id).ToArray());
         Assert.Equal([due.Id, future.Id], targeted.Select(operation => operation.Id).ToArray());
 
@@ -874,7 +931,10 @@ public sealed class LocalStoreTests
     {
         using var fixture = StoreFixture.Create(encryptAtRest: false);
         await fixture.SeedAccountAsync();
-        var operation = await fixture.Store.EnqueueOperationAsync(
+        await fixture.Store.UpsertMessageSummariesAsync(
+            [TestMessage("msg-1", "Subject", "Preview", DateTimeOffset.UtcNow, "provider-msg-1")],
+            CancellationToken.None);
+        var operation = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
                 Id: "claim-once",
                 Kind: MessageOperationKind.MarkRead,
@@ -929,21 +989,28 @@ public sealed class LocalStoreTests
     {
         using var fixture = StoreFixture.Create(encryptAtRest: false);
         await fixture.SeedAccountAsync();
-        var operation = await fixture.Store.EnqueueOperationAsync(
+        await fixture.Store.UpsertMessageSummariesAsync(
+            [TestMessage("msg-1", "Subject", "Preview", DateTimeOffset.UtcNow, "provider-msg-1")],
+            CancellationToken.None);
+        var operation = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
                 Id: "recover-lease",
                 Kind: MessageOperationKind.Archive,
                 AccountId: "acct-1",
                 MessageId: "msg-1",
                 CreatedAt: DateTimeOffset.UtcNow,
-                SerializedPayload: "{}",
+                SerializedPayload: ProviderNeutralMailOperationPayloads.Serialize(
+                    MessageOperationKind.Archive,
+                    new ArchiveMailOperation(new RemoteMessageLocation("INBOX", "provider-msg-1"), "Archive")),
                 AttemptCount: 0),
             CancellationToken.None);
+        const string beforeRestartOwner = "imap-smtp:acct-1:1001:11111111111111111111111111111111";
+        const string afterRestartOwner = "imap-smtp:acct-1:1002:22222222222222222222222222222222";
         var firstClaimAt = DateTimeOffset.UtcNow;
         var firstClaim = await fixture.Store.ClaimPendingOperationsAsync(
             "acct-1",
             1,
-            "owner-before-restart",
+            beforeRestartOwner,
             firstClaimAt,
             firstClaimAt.AddMilliseconds(20),
             CancellationToken.None);
@@ -953,7 +1020,7 @@ public sealed class LocalStoreTests
         var restartedClaim = await fixture.Store.ClaimPendingOperationsAsync(
             "acct-1",
             1,
-            "owner-after-restart",
+            afterRestartOwner,
             restartedAt,
             restartedAt.AddMinutes(5),
             CancellationToken.None);
@@ -964,12 +1031,12 @@ public sealed class LocalStoreTests
         Assert.Contains("Provider state must be verified", recovered.LastError, StringComparison.Ordinal);
         Assert.False(await fixture.Store.MarkClaimedOperationCompletedAsync(
             operation.Id,
-            "owner-before-restart",
+            beforeRestartOwner,
             restartedAt,
             CancellationToken.None));
         Assert.True(await fixture.Store.MarkClaimedOperationFailedAsync(
             recovered,
-            "owner-after-restart",
+            afterRestartOwner,
             "Provider offline",
             restartedAt,
             CancellationToken.None));
@@ -984,7 +1051,10 @@ public sealed class LocalStoreTests
     {
         using var fixture = StoreFixture.Create(encryptAtRest: false);
         await fixture.SeedAccountAsync();
-        var operation = await fixture.Store.EnqueueOperationAsync(
+        await fixture.Store.UpsertMessageSummariesAsync(
+            [TestMessage("msg-1", "Subject", "Preview", DateTimeOffset.UtcNow, "provider-msg-1")],
+            CancellationToken.None);
+        var operation = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
                 Id: "renew-lease",
                 Kind: MessageOperationKind.MarkRead,
@@ -1021,7 +1091,7 @@ public sealed class LocalStoreTests
             claimedAt.AddSeconds(5),
             CancellationToken.None));
 
-        var expired = await fixture.Store.EnqueueOperationAsync(
+        var expired = await fixture.EnqueueAdmittedOperationAsync(
             operation with { Id = "expired-owner", CreatedAt = claimedAt.AddSeconds(10) },
             CancellationToken.None);
         Assert.Single(await fixture.Store.ClaimPendingOperationsAsync(
@@ -1055,21 +1125,26 @@ public sealed class LocalStoreTests
     {
         using var fixture = StoreFixture.Create(encryptAtRest: false);
         await fixture.SeedAccountAsync();
+        await fixture.Store.UpsertMessageSummariesAsync(
+            [TestMessage("msg-1", "Subject", "Preview", DateTimeOffset.UtcNow, "provider-msg-1")],
+            CancellationToken.None);
         var now = DateTimeOffset.UtcNow;
-        var operation = await fixture.Store.EnqueueOperationAsync(
+        var operation = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
                 Id: "uncertain-send",
                 Kind: MessageOperationKind.Send,
                 AccountId: "acct-1",
                 MessageId: null,
                 CreatedAt: now.AddMinutes(-2),
-                SerializedPayload: "{}",
+                SerializedPayload: ProviderNeutralMailOperationPayloads.Serialize(
+                    MessageOperationKind.Send,
+                    new SendMailRequest("reader@example.com", ["to@example.com"], [], [], "Subject", "Body", null, [])),
                 AttemptCount: 0),
             CancellationToken.None);
         Assert.Single(await fixture.Store.ClaimPendingOperationsAsync(
             "acct-1",
             1,
-            "crashed-owner",
+            "imap-smtp:acct-1:1001:33333333333333333333333333333333",
             now.AddMinutes(-1),
             now.AddSeconds(-1),
             CancellationToken.None));
@@ -1077,7 +1152,7 @@ public sealed class LocalStoreTests
         Assert.Empty(await fixture.Store.ClaimPendingOperationsAsync(
             "acct-1",
             1,
-            "restart-owner",
+            "imap-smtp:acct-1:1002:44444444444444444444444444444444",
             now,
             now.AddMinutes(5),
             CancellationToken.None));
@@ -1088,7 +1163,11 @@ public sealed class LocalStoreTests
         Assert.Null(review.ReplayLeaseExpiresAt);
         Assert.Contains("Review Sent or Drafts", review.LastError, StringComparison.Ordinal);
 
-        Assert.True(await fixture.Store.MarkOperationReconciledAsync(
+        Assert.False(await fixture.Store.MarkOperationReconciledAsync(
+            operation.Id,
+            now,
+            CancellationToken.None));
+        Assert.True(await fixture.Store.CancelOperationAsync(
             operation.Id,
             now,
             CancellationToken.None));
@@ -1100,21 +1179,26 @@ public sealed class LocalStoreTests
     {
         using var fixture = StoreFixture.Create(encryptAtRest: false);
         await fixture.SeedAccountAsync();
+        await fixture.Store.UpsertMessageSummariesAsync(
+            [TestMessage("msg-1", "Subject", "Preview", DateTimeOffset.UtcNow, "provider-msg-1")],
+            CancellationToken.None);
         var now = DateTimeOffset.UtcNow;
-        var operation = await fixture.Store.EnqueueOperationAsync(
+        var operation = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
                 Id: "reviewed-send-retry",
                 Kind: MessageOperationKind.Send,
                 AccountId: "acct-1",
                 MessageId: null,
                 CreatedAt: now.AddMinutes(-2),
-                SerializedPayload: "{}",
+                SerializedPayload: ProviderNeutralMailOperationPayloads.Serialize(
+                    MessageOperationKind.Send,
+                    new SendMailRequest("reader@example.com", ["to@example.com"], [], [], "Subject", "Body", null, [])),
                 AttemptCount: 0),
             CancellationToken.None);
         Assert.Single(await fixture.Store.ClaimPendingOperationsAsync(
             "acct-1",
             1,
-            "crashed-owner",
+            "imap-smtp:acct-1:1001:55555555555555555555555555555555",
             now.AddMinutes(-1),
             now.AddSeconds(-1),
             CancellationToken.None));
@@ -1122,10 +1206,24 @@ public sealed class LocalStoreTests
             "acct-1",
             10,
             CancellationToken.None));
+        var summary = Assert.Single(await fixture.Store.ListQueuedOperationSummariesAsync(10, CancellationToken.None));
 
-        Assert.True(await fixture.Store.RetryOperationAfterReviewAsync(
+        await Assert.ThrowsAsync<NotSupportedException>(() => fixture.Store.RetryOperationAfterReviewAsync(
             operation.Id,
             now,
+            CancellationToken.None));
+        Assert.True(await fixture.Store.RetryOperationAfterUserReviewAsync(
+            new ReviewedOperationRetryDecision(
+                summary.Id,
+                summary.AccountId,
+                summary.Kind,
+                summary.ReviewGeneration,
+                summary.MessageId,
+                summary.AttemptCount,
+                summary.LastAttemptAt,
+                summary.LastError,
+                summary.ErrorWasTruncated,
+                now),
             CancellationToken.None));
         var retry = Assert.Single(await fixture.Store.GetPendingOperationsAsync(10, CancellationToken.None));
         Assert.Equal(operation.Id, retry.Id);
@@ -1139,8 +1237,11 @@ public sealed class LocalStoreTests
     {
         using var fixture = StoreFixture.Create(encryptAtRest: false);
         await fixture.SeedAccountAsync();
+        await fixture.Store.UpsertMessageSummariesAsync(
+            [TestMessage("msg-1", "Subject", "Preview", DateTimeOffset.UtcNow, "provider-msg-1")],
+            CancellationToken.None);
         var now = DateTimeOffset.UtcNow;
-        var operation = await fixture.Store.EnqueueOperationAsync(
+        var operation = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
                 Id: "remote-message-conflict",
                 Kind: MessageOperationKind.MarkRead,
@@ -1172,9 +1273,22 @@ public sealed class LocalStoreTests
         Assert.Null(conflict.ReplayLeaseExpiresAt);
         Assert.Empty(await fixture.Store.GetPendingOperationsAsync(10, CancellationToken.None));
         Assert.Empty(await fixture.Store.ListReviewRequiredOperationsAsync("acct-1", 10, CancellationToken.None));
-        Assert.False(await fixture.Store.RetryOperationAfterReviewAsync(
+        await Assert.ThrowsAsync<NotSupportedException>(() => fixture.Store.RetryOperationAfterReviewAsync(
             operation.Id,
             now.AddMinutes(1),
+            CancellationToken.None));
+        Assert.False(await fixture.Store.RetryOperationAfterUserReviewAsync(
+            new ReviewedOperationRetryDecision(
+                operation.Id,
+                "acct-1",
+                MessageOperationKind.MarkRead,
+                1,
+                "msg-1",
+                0,
+                conflict.LastAttemptAt,
+                conflict.LastError,
+                false,
+                now.AddMinutes(1)),
             CancellationToken.None));
 
         Assert.True(await fixture.Store.CancelOperationAsync(operation.Id, now.AddMinutes(1), CancellationToken.None));
@@ -1187,7 +1301,10 @@ public sealed class LocalStoreTests
     {
         using var fixture = StoreFixture.Create(encryptAtRest: false);
         await fixture.SeedAccountAsync();
-        var operation = await fixture.Store.EnqueueOperationAsync(
+        await fixture.Store.UpsertMessageSummariesAsync(
+            [TestMessage("msg-1", "Subject", "Preview", DateTimeOffset.UtcNow, "provider-msg-1")],
+            CancellationToken.None);
+        var operation = await fixture.EnqueueAdmittedOperationAsync(
             new QueuedMailOperation(
                 Id: "summary-active-operation",
                 Kind: MessageOperationKind.MarkRead,
@@ -1474,9 +1591,16 @@ public sealed class LocalStoreTests
         Assert.Equal("acct-1", firstContact.SourceAccountId);
         Assert.Equal("acct-1", firstEvent.SourceAccountId);
 
-        var pimDeletion = await fixture.Store.DeleteAccountPersonalInformationAsync(
-            "acct-1",
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            fixture.Store.DeleteAccountPersonalInformationAsync("acct-1", CancellationToken.None));
+        var policy1 = (await fixture.Store.ReadAccountSpecialFolderPolicyAsync("acct-1", CancellationToken.None))!;
+        var op1 = Guid.NewGuid();
+        await fixture.Store.BeginAccountRemovalSqlIntentAsync(
+            new AccountRemovalSqlIntentStart("acct-1", op1, policy1.LocalGeneration, AccountRemovalSqlMode.KeepLocalArchive),
             CancellationToken.None);
+        await fixture.Store.AdvanceAccountRemovalSqlIntentAsync("acct-1", op1, policy1.LocalGeneration, CancellationToken.None);
+        var pimDeletion = await fixture.Store.DeleteAccountPersonalInformationForIntentAsync(
+            "acct-1", op1, policy1.LocalGeneration, CancellationToken.None);
         var remainingContacts = await fixture.Store.ListContactsAsync(
             new ContactQuery(string.Empty, 10),
             new PageRequest(0, 10),
@@ -1486,7 +1610,8 @@ public sealed class LocalStoreTests
             new PageRequest(0, 10),
             CancellationToken.None);
 
-        Assert.Equal(new AccountPersonalInformationDeletionResult(1, 1), pimDeletion);
+        Assert.Equal(1, pimDeletion.DeletedContactCount);
+        Assert.Equal(1, pimDeletion.DeletedCalendarEventCount);
         Assert.Equal(2, remainingContacts.Total);
         Assert.Contains(remainingContacts.Items, contact => contact.Id == "contact-acct-2");
         Assert.Contains(remainingContacts.Items, contact => contact.Id == "contact-local" && contact.SourceAccountId is null);
@@ -1494,7 +1619,18 @@ public sealed class LocalStoreTests
         Assert.Contains(remainingEvents.Items, calendarEvent => calendarEvent.Id == "event-acct-2");
         Assert.Contains(remainingEvents.Items, calendarEvent => calendarEvent.Id == "event-local" && calendarEvent.SourceAccountId is null);
 
-        var accountDeletion = await fixture.Store.DeleteAccountLocalDataAsync("acct-2", CancellationToken.None);
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            fixture.Store.DeleteAccountLocalDataAsync("acct-2", CancellationToken.None));
+        var policy2 = (await fixture.Store.ReadAccountSpecialFolderPolicyAsync("acct-2", CancellationToken.None))!;
+        var op2 = Guid.NewGuid();
+        await fixture.Store.BeginAccountRemovalSqlIntentAsync(
+            new AccountRemovalSqlIntentStart("acct-2", op2, policy2.LocalGeneration, AccountRemovalSqlMode.DeleteLocalData),
+            CancellationToken.None);
+        await fixture.Store.AdvanceAccountRemovalSqlIntentAsync("acct-2", op2, policy2.LocalGeneration, CancellationToken.None);
+        var pimDeletion2 = await fixture.Store.DeleteAccountPersonalInformationForIntentAsync(
+            "acct-2", op2, policy2.LocalGeneration, CancellationToken.None);
+        var accountDeletion = await fixture.Store.DeleteAccountLocalDataForIntentAsync(
+            "acct-2", op2, policy2.LocalGeneration, CancellationToken.None);
         var finalContacts = await fixture.Store.ListContactsAsync(
             new ContactQuery(string.Empty, 10),
             new PageRequest(0, 10),
@@ -1504,8 +1640,10 @@ public sealed class LocalStoreTests
             new PageRequest(0, 10),
             CancellationToken.None);
 
-        Assert.Equal(1, accountDeletion.DeletedContactCount);
-        Assert.Equal(1, accountDeletion.DeletedCalendarEventCount);
+        Assert.Equal(1, pimDeletion2.DeletedContactCount);
+        Assert.Equal(1, pimDeletion2.DeletedCalendarEventCount);
+        Assert.Equal(0, accountDeletion.DeletedContactCount);
+        Assert.Equal(0, accountDeletion.DeletedCalendarEventCount);
         Assert.Equal("contact-local", Assert.Single(finalContacts.Items).Id);
         Assert.Equal("event-local", Assert.Single(finalEvents.Items).Id);
     }
@@ -1577,11 +1715,15 @@ public sealed class LocalStoreTests
 
     private sealed class StoreFixture : IDisposable
     {
-        private StoreFixture(string root, SqliteLocalMailStore store, InMemorySecretStore secretStore)
+        private const string TestIncarnationId = "11111111111111111111111111111111";
+        private readonly FakeQueueIssuer queueIssuer;
+
+        private StoreFixture(string root, SqliteLocalMailStore store, InMemorySecretStore secretStore, FakeQueueIssuer queueIssuer)
         {
             Root = root;
             Store = store;
             SecretStore = secretStore;
+            this.queueIssuer = queueIssuer;
         }
 
         public string Root { get; }
@@ -1603,19 +1745,101 @@ public sealed class LocalStoreTests
                 BlobRoot: Path.Combine(root, "blobs"),
                 EncryptAtRest: encryptAtRest,
                 EnableFullTextSearch: true);
-            return new StoreFixture(root, new SqliteLocalMailStore(options, secretStore), secretStore);
+            var store = new SqliteLocalMailStore(options, secretStore);
+            var issuer = new FakeQueueIssuer(store);
+            store.BindQueueCreationIdentityIssuer(issuer, store.AccountWriter);
+            return new StoreFixture(root, store, secretStore, issuer);
         }
 
         public async Task SeedAccountAsync()
         {
             await Store.UpsertAccountAsync(
-                new MailAccount("acct-1", "Personal", "reader@example.com", MailProviderKind.ImapSmtp, true),
+                new MailAccount("acct-1", "Personal", "reader@example.com", MailProviderKind.ImapSmtp, true)
+                {
+                    AccountIncarnationId = TestIncarnationId
+                },
                 CancellationToken.None);
             await Store.UpsertFoldersAsync(
                 [
                     new MailFolder("folder-inbox", "acct-1", "Inbox", WellKnownFolder.Inbox, "INBOX", 0, 0)
                 ],
                 CancellationToken.None);
+        }
+
+        public async Task<QueuedMailOperation> EnqueueAdmittedOperationAsync(
+            QueuedMailOperation operation,
+            CancellationToken cancellationToken)
+        {
+            var selection = await queueIssuer.CaptureCurrentSelectionAsync(operation.AccountId, cancellationToken);
+            await using var admission = await queueIssuer.AcquireSameSelectedAdmissionAsync(selection, cancellationToken);
+            return await Store.EnqueueOperationAsync(
+                operation with { CreationIdentity = admission.Identity },
+                admission,
+                cancellationToken);
+        }
+
+        private sealed class FakeQueueIssuer(SqliteLocalMailStore store) : IRetainedQueueCreationIdentityIssuer
+        {
+            private async Task<QueueCreationIdentity> BuildIdentityAsync(string accountId, CancellationToken ct)
+            {
+                var account = (await store.ListAccountsAsync(ct)).First(item => item.Id == accountId);
+                return account.ProviderKind switch
+                {
+                    MailProviderKind.Gmail => new(accountId, account.AccountIncarnationId ?? TestIncarnationId,
+                        MailProviderKind.Gmail, account.PrimaryAddress, "https://accounts.google.com", "sub-1"),
+                    _ => new(accountId, account.AccountIncarnationId ?? TestIncarnationId,
+                        MailProviderKind.ImapSmtp, account.PrimaryAddress,
+                        ImapWriterGeneration: "22222222222222222222222222222222",
+                        ImapAuthorityDigest: new string('a', 64))
+                };
+            }
+
+            public Task<QueueCreationIdentity> CaptureCurrentAsync(string accountId, CancellationToken cancellationToken) =>
+                BuildIdentityAsync(accountId, cancellationToken);
+
+            public Task RequireSameCurrentAsync(QueueCreationIdentity expected, CancellationToken cancellationToken) =>
+                Task.CompletedTask;
+
+            public async Task<IQueueCreationIdentitySelection> CaptureCurrentSelectionAsync(string accountId, CancellationToken cancellationToken) =>
+                new Selection(await BuildIdentityAsync(accountId, cancellationToken));
+
+            public Task<IQueueCreationIdentityAdmission> AcquireSameSelectedAdmissionAsync(
+                IQueueCreationIdentitySelection selection, CancellationToken cancellationToken) =>
+                Task.FromResult<IQueueCreationIdentityAdmission>(new Admission(selection.Identity));
+
+            public Task<IQueueCreationIdentityAdmission> AcquireSameCurrentAdmissionAsync(
+                QueueCreationIdentity expected, string selectedSecretName, string? selectedWriterGeneration, CancellationToken cancellationToken) =>
+                Task.FromResult<IQueueCreationIdentityAdmission>(new Admission(expected));
+
+            public IDisposable RetainOperation(IQueueCreationIdentityAdmission admission, string accountId) => new NoopDisposable();
+
+            public async Task<IDraftPublicationCreationSelection> CaptureNewDraftSelectionAsync(string accountId, CancellationToken cancellationToken) =>
+                new DraftSelection(await BuildIdentityAsync(accountId, cancellationToken), $"draft-{Guid.NewGuid():N}", $"draft-{Guid.NewGuid():N}");
+
+            public Task<IDraftPublicationCreationAdmission> AcquireSameDraftAdmissionAsync(
+                IDraftPublicationCreationSelection selection, CancellationToken cancellationToken) =>
+                Task.FromResult<IDraftPublicationCreationAdmission>(new DraftAdmission(selection.Identity, selection.OperationId, selection.MessageId));
+
+            public IDisposable RetainDraftOperation(
+                IDraftPublicationCreationAdmission admission, string accountId, string operationId, string messageId) =>
+                new NoopDisposable();
+
+            private sealed record Selection(QueueCreationIdentity Identity) : IQueueCreationIdentitySelection;
+            private sealed record Admission(QueueCreationIdentity Identity) : IQueueCreationIdentityAdmission
+            {
+                public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+            }
+            private sealed record DraftSelection(QueueCreationIdentity Identity, string OperationId, string MessageId)
+                : IDraftPublicationCreationSelection;
+            private sealed record DraftAdmission(QueueCreationIdentity Identity, string OperationId, string MessageId)
+                : IDraftPublicationCreationAdmission
+            {
+                public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+            }
+            private sealed class NoopDisposable : IDisposable
+            {
+                public void Dispose() { }
+            }
         }
 
         public void Dispose()

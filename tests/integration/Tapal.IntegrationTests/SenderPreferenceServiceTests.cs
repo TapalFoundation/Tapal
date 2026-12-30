@@ -109,6 +109,123 @@ public sealed class SenderPreferenceServiceTests
         }
     }
 
+    [Fact]
+    public async Task Reset_vacation_reply_preserves_sender_trust_interruptions_and_remote_content_choices()
+    {
+        var root = Directory.CreateTempSubdirectory("tapal-vacation-reset-").FullName;
+        try
+        {
+            var service = new SenderPreferenceService(new LocalDevelopmentPlatformServices(root));
+            await service.SavePreferenceAsync(
+                "safe@example.com",
+                "Safe Sender",
+                SenderPreferenceKind.Safe,
+                "Trusted",
+                CancellationToken.None);
+            await service.SaveNotificationPreferenceAsync(
+                "alert@example.com",
+                "Alert Sender",
+                NotificationSenderPolicy.AlwaysAlert,
+                "Priority",
+                CancellationToken.None);
+            await service.TrustRemoteContentSenderAsync("images@example.com", CancellationToken.None);
+            await service.SaveVacationReplyAsync(
+                new VacationReplySettings(
+                    true,
+                    "Away",
+                    "Back soon",
+                    DateTimeOffset.Parse("2026-08-03T00:00:00Z"),
+                    DateTimeOffset.Parse("2026-08-07T00:00:00Z"),
+                    DraftOnly: true),
+                CancellationToken.None);
+
+            var reset = await service.ResetVacationReplyAsync(CancellationToken.None);
+            var document = await service.LoadAsync(CancellationToken.None);
+
+            Assert.False(reset.IsEnabled);
+            Assert.Equal("Out of office", reset.Subject);
+            Assert.True(reset.DraftOnly);
+            Assert.Null(reset.StartsAtUtc);
+            Assert.Null(reset.EndsAtUtc);
+            Assert.Equal(reset, document.VacationReply);
+            Assert.Single(document.Preferences);
+            Assert.Single(document.NotificationPreferences ?? []);
+            Assert.Equal(["images@example.com"], document.RemoteContentTrustedSenders ?? []);
+        }
+        finally
+        {
+            DeleteTemporaryRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task Each_sender_reset_preserves_the_other_sender_preference_domains()
+    {
+        var root = Directory.CreateTempSubdirectory("tapal-sender-domain-resets-").FullName;
+        try
+        {
+            var service = new SenderPreferenceService(new LocalDevelopmentPlatformServices(root));
+            var vacation = new VacationReplySettings(
+                true,
+                "Away",
+                "Back soon",
+                null,
+                null,
+                DraftOnly: true);
+            await service.SavePreferenceAsync(
+                "safe@example.com",
+                "Safe",
+                SenderPreferenceKind.Safe,
+                string.Empty,
+                CancellationToken.None);
+            await service.SaveNotificationPreferenceAsync(
+                "alert@example.com",
+                "Alert",
+                NotificationSenderPolicy.AlwaysAlert,
+                string.Empty,
+                CancellationToken.None);
+            await service.TrustRemoteContentSenderAsync("images@example.com", CancellationToken.None);
+            await service.SaveVacationReplyAsync(vacation, CancellationToken.None);
+
+            await service.ClearPreferencesAsync(CancellationToken.None);
+            var afterTrustReset = await service.LoadAsync(CancellationToken.None);
+            Assert.Empty(afterTrustReset.Preferences);
+            Assert.Single(afterTrustReset.NotificationPreferences ?? []);
+            Assert.Equal(["images@example.com"], afterTrustReset.RemoteContentTrustedSenders ?? []);
+            Assert.Equal(vacation, afterTrustReset.VacationReply);
+
+            await service.SavePreferenceAsync(
+                "safe@example.com",
+                "Safe",
+                SenderPreferenceKind.Safe,
+                string.Empty,
+                CancellationToken.None);
+            await service.ClearNotificationPreferencesAsync(CancellationToken.None);
+            var afterNotificationReset = await service.LoadAsync(CancellationToken.None);
+            Assert.Single(afterNotificationReset.Preferences);
+            Assert.Empty(afterNotificationReset.NotificationPreferences ?? []);
+            Assert.Equal(["images@example.com"], afterNotificationReset.RemoteContentTrustedSenders ?? []);
+            Assert.Equal(vacation, afterNotificationReset.VacationReply);
+
+            await service.SaveNotificationPreferenceAsync(
+                "alert@example.com",
+                "Alert",
+                NotificationSenderPolicy.AlwaysAlert,
+                string.Empty,
+                CancellationToken.None);
+            await service.ClearRemoteContentSenderTrustAsync(CancellationToken.None);
+            var afterRemoteTrustReset = await service.LoadAsync(CancellationToken.None);
+            Assert.Single(afterRemoteTrustReset.Preferences);
+            Assert.Single(afterRemoteTrustReset.NotificationPreferences ?? []);
+            Assert.Empty(afterRemoteTrustReset.RemoteContentTrustedSenders ?? []);
+            Assert.Equal(vacation, afterRemoteTrustReset.VacationReply);
+        }
+        finally
+        {
+            DeleteTemporaryRoot(root);
+        }
+    }
+
     [Theory]
     [InlineData(NotificationSenderPolicy.UseGlobal)]
     [InlineData("unknown")]
@@ -118,7 +235,7 @@ public sealed class SenderPreferenceServiceTests
         try
         {
             var service = new SenderPreferenceService(new LocalDevelopmentPlatformServices(root));
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            var exception = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
                 service.SaveNotificationPreferenceAsync(
                     "person@example.com",
                     "Person",

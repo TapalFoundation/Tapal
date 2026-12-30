@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Tapal contributors. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Tapal.SqliteRecoveryBridge</AssemblyName>
+    <RootNamespace>Tapal.SqliteRecoveryBridge</RootNamespace>
+    <!-- Exact Core friend identity; this is a public key, not a release signing credential. -->
+    <SignAssembly>true</SignAssembly>
+    <PublicSign>true</PublicSign>
+    <AssemblyOriginatorKeyFile>$(_TapalInnvtFrameworkRoot)/third_party/SQLitePCLRaw.Core/SQLitePCLRaw.core.PublicKey.snk</AssemblyOriginatorKeyFile>
+    <!-- Modern .NET permits the unsigned Platform reference; preserve its existing identity.
+         Microsoft library guidance allows this warning exclusion only for .NET Core/5+ targets. -->
+    <NoWarn>$(NoWarn);CS8002</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Tapal.Platform/Tapal.Platform.csproj" />
+    <PackageReference Include="SQLitePCLRaw.core" VersionOverride="[$(InnvtSqliteCorePackageVersion)]" />
+  </ItemGroup>
+</Project>

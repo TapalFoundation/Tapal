@@ -9,6 +9,103 @@ namespace Tapal.UnitTests;
 
 public sealed class AiMailboxIntelligenceTests
 {
+    // Other opt-ins must not override the Assistant's service-boundary off switch.
+    private static AiAnalysisOptions DisabledOptions =>
+        AiAnalysisOptions.LocalOnly with
+        {
+            IsEnabled = false,
+            UseLocalEmbeddings = true,
+            AllowCloudConnectors = true,
+            Limit = 200
+        };
+
+    [Fact]
+    public async Task Disabled_overview_returns_empty_disabled_state_without_accessing_dependencies()
+    {
+        var dependencies = new DisabledBoundaryDependencies();
+
+        var result = await dependencies.CreateService().GetOverviewAsync(
+            DisabledOptions, CancellationToken.None);
+
+        Assert.False(result.Options.IsEnabled);
+        Assert.False(result.Connector.IsEnabled);
+        Assert.False(result.EmbeddingIndex.IsEnabled);
+        Assert.Equal(0, result.EmbeddingIndex.IndexedMessageCount);
+        Assert.Equal(0, result.EmbeddingIndex.Dimensions);
+        Assert.Equal(0, result.Digest.MessageCount);
+        Assert.Equal(0, result.Digest.UnreadCount);
+        Assert.Equal(0, result.Digest.FlaggedCount);
+        Assert.Equal(0, result.Digest.NeedsReplyCount);
+        Assert.Equal(0, result.Digest.NewsletterCount);
+        Assert.Equal(0, result.Digest.MeetingCount);
+        Assert.Contains("Assistant suggestions are off", result.Digest.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(result.FeaturedThread);
+        Assert.Empty(result.PriorityInbox);
+        Assert.Empty(result.FollowUps);
+        Assert.Empty(result.UnsubscribeSuggestions);
+        Assert.Empty(result.MeetingExtractions);
+        dependencies.AssertUntouched();
+    }
+
+    [Fact]
+    public async Task Disabled_thread_summary_returns_null_without_accessing_dependencies()
+    {
+        var dependencies = new DisabledBoundaryDependencies();
+
+        // A real-looking identifier must reach the disabled guard, not the empty-input guard.
+        var result = await dependencies.CreateService().SummarizeThreadAsync(
+            "thread-launch", DisabledOptions, CancellationToken.None);
+
+        Assert.Null(result);
+        dependencies.AssertUntouched();
+    }
+
+    [Theory]
+    [InlineData(AiWorkflowKind.SummarizeInbox)]
+    [InlineData(AiWorkflowKind.PrepareReply)]
+    [InlineData(AiWorkflowKind.DraftReply)]
+    [InlineData(AiWorkflowKind.TriageInbox)]
+    [InlineData(AiWorkflowKind.CleanNewsletters)]
+    [InlineData(AiWorkflowKind.ExtractTasks)]
+    [InlineData(AiWorkflowKind.MeetingPrep)]
+    [InlineData(AiWorkflowKind.FollowUpReminders)]
+    [InlineData(AiWorkflowKind.DetectVip)]
+    [InlineData(AiWorkflowKind.InboxZeroCoach)]
+    public async Task Disabled_workflows_preserve_kind_but_do_no_analysis(AiWorkflowKind kind)
+    {
+        var dependencies = new DisabledBoundaryDependencies();
+
+        var result = await dependencies.CreateService().RunWorkflowAsync(
+            new AiWorkflowRequest(kind, "msg-action", Limit: 200),
+            DisabledOptions, CancellationToken.None);
+
+        Assert.Equal(kind, result.Kind);
+        Assert.Equal(AiActionDisposition.SuggestOnly, result.Disposition);
+        Assert.Equal(0, result.ConfidencePercent);
+        Assert.Contains("disabled", result.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("disabled", result.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Enable local Assistant suggestions", result.Summary, StringComparison.Ordinal);
+        Assert.Empty(result.Suggestions);
+        Assert.Empty(result.SourceMessageIds);
+        Assert.Empty(result.SourceMessages);
+        dependencies.AssertUntouched();
+    }
+
+    [Fact]
+    public async Task Disabled_semantic_search_does_not_query_mail_or_generate_vectors_despite_embedding_opt_in()
+    {
+        var dependencies = new DisabledBoundaryDependencies();
+
+        var result = await dependencies.CreateService().SearchSemanticAsync(
+            new AiSemanticSearchRequest("launch approval", RebuildIndex: true),
+            DisabledOptions, CancellationToken.None);
+
+        Assert.Equal("launch approval", result.Query);
+        Assert.Empty(result.Hits);
+        Assert.Contains("Enable local Assistant suggestions", result.IndexStatus, StringComparison.Ordinal);
+        dependencies.AssertUntouched();
+    }
+
     [Fact]
     public async Task Ai_overview_builds_local_priority_digest_and_opt_in_embedding_index()
     {
@@ -134,6 +231,102 @@ public sealed class AiMailboxIntelligenceTests
         Assert.Contains(enabled.Hits, hit => hit.Reason.Contains("vector similarity", StringComparison.OrdinalIgnoreCase));
     }
 
+    private sealed class DisabledBoundaryDependencies :
+        IMailQueryService, IPersonalInformationService, IAiTextConnector, IAiEmbeddingGenerator
+    {
+        private int mailQueries;
+        private int personalInformationCalls;
+        private int textGenerations;
+        private int embeddingGenerations;
+
+        // Metadata access is not generation. An enabled cloud descriptor also makes
+        // returning an unmodified connector state detectable in the overview test.
+        public AiConnectorDescriptor Descriptor { get; } =
+            new(AiConnectorKind.CloudLlm, "Forbidden analysis connector", SendsMailContentOffDevice: true, IsEnabled: true);
+
+        public int Dimensions => 16;
+
+        public AiMailboxIntelligenceService CreateService() => new(this, this, this, this);
+
+        public void AssertUntouched()
+        {
+            // These counters also catch calls whose exceptions were swallowed.
+            Assert.Equal(0, mailQueries);
+            Assert.Equal(0, personalInformationCalls);
+            Assert.Equal(0, textGenerations);
+            Assert.Equal(0, embeddingGenerations);
+        }
+
+        private Exception MailQueryWasCalled()
+        {
+            mailQueries++;
+            return new InvalidOperationException("Disabled Assistant accessed a mail query.");
+        }
+
+        private Exception PersonalInformationWasCalled()
+        {
+            personalInformationCalls++;
+            return new InvalidOperationException("Disabled Assistant accessed personal information.");
+        }
+
+        public Task<IReadOnlyList<MailAccount>> ListAccountsAsync(CancellationToken cancellationToken) =>
+            throw MailQueryWasCalled();
+
+        public Task<IReadOnlyList<MailFolder>> ListFoldersAsync(string? accountId, CancellationToken cancellationToken) =>
+            throw MailQueryWasCalled();
+
+        public Task<IReadOnlyList<MailLabel>> ListLabelsAsync(string? accountId, CancellationToken cancellationToken) =>
+            throw MailQueryWasCalled();
+
+        public Task<IReadOnlyList<MailLabel>> ListMessageLabelsAsync(string messageId, CancellationToken cancellationToken) =>
+            throw MailQueryWasCalled();
+
+        public Task<PageResult<MailMessageSummary>> ListUnifiedInboxAsync(PageRequest page, CancellationToken cancellationToken) =>
+            throw MailQueryWasCalled();
+
+        public Task<PageResult<MailMessageSummary>> ListMessagesAsync(string accountId, string folderId, PageRequest page, CancellationToken cancellationToken) =>
+            throw MailQueryWasCalled();
+
+        public Task<MailMessage?> ReadMessageAsync(string messageId, CancellationToken cancellationToken) =>
+            throw MailQueryWasCalled();
+
+        public Task<PageResult<MailMessageSummary>> SearchAsync(MailSearchQuery query, PageRequest page, CancellationToken cancellationToken) =>
+            throw MailQueryWasCalled();
+
+        public Task UpsertContactsAsync(IReadOnlyList<Contact> contacts, CancellationToken cancellationToken) =>
+            throw PersonalInformationWasCalled();
+
+        public Task DeleteContactsAsync(IReadOnlyList<string> contactIds, CancellationToken cancellationToken) =>
+            throw PersonalInformationWasCalled();
+
+        public Task<PageResult<Contact>> ListContactsAsync(ContactQuery query, PageRequest page, CancellationToken cancellationToken) =>
+            throw PersonalInformationWasCalled();
+
+        public Task<ContactCard?> GetContactCardAsync(string emailAddress, CancellationToken cancellationToken) =>
+            throw PersonalInformationWasCalled();
+
+        public Task UpsertCalendarEventsAsync(IReadOnlyList<CalendarEvent> events, CancellationToken cancellationToken) =>
+            throw PersonalInformationWasCalled();
+
+        public Task<PageResult<CalendarEvent>> ListCalendarEventsAsync(CalendarEventQuery query, PageRequest page, CancellationToken cancellationToken) =>
+            throw PersonalInformationWasCalled();
+
+        public Task DeleteCalendarEventAsync(string eventId, CancellationToken cancellationToken) =>
+            throw PersonalInformationWasCalled();
+
+        public Task<AiTextGenerationResult> GenerateAsync(AiTextGenerationRequest request, CancellationToken cancellationToken)
+        {
+            textGenerations++;
+            throw new InvalidOperationException("Disabled Assistant invoked text generation.");
+        }
+
+        public Task<IReadOnlyList<float>> GenerateAsync(string text, CancellationToken cancellationToken)
+        {
+            embeddingGenerations++;
+            throw new InvalidOperationException("Disabled Assistant invoked embedding generation.");
+        }
+    }
+
     private sealed class AiStoreFixture : IDisposable
     {
         private AiStoreFixture(string root, SqliteLocalMailStore store)
@@ -173,17 +366,18 @@ public sealed class AiMailboxIntelligenceTests
             await Store.UpsertFoldersAsync(
                 [new MailFolder("folder-inbox", "acct-1", "Inbox", WellKnownFolder.Inbox, "INBOX", 3, 2)],
                 CancellationToken.None);
+            var actionMessage = Message(
+                "msg-action",
+                "maya@example.com",
+                "Please review launch plan",
+                "Please review the launch plan before Friday and reply with approval.",
+                unread: true,
+                flagged: true,
+                thread: "thread-launch",
+                minutesAgo: 10);
             await Store.UpsertMessageSummariesAsync(
                 [
-                    Message(
-                        "msg-action",
-                        "maya@example.com",
-                        "Please review launch plan",
-                        "Please review the launch plan before Friday and reply with approval.",
-                        unread: true,
-                        flagged: true,
-                        thread: "thread-launch",
-                        minutesAgo: 10),
+                    actionMessage,
                     Message(
                         "msg-newsletter",
                         "newsletter@example.com",
@@ -203,6 +397,16 @@ public sealed class AiMailboxIntelligenceTests
                         thread: "thread-meeting",
                         minutesAgo: 75)
                 ],
+                CancellationToken.None);
+            await Store.UpsertMessageAsync(
+                new MailMessage(
+                    actionMessage,
+                    actionMessage.BodyPreview,
+                    null,
+                    [],
+                    [],
+                    IsBodyTruncated: false),
+                string.Empty,
                 CancellationToken.None);
             await Store.UpsertCalendarEventsAsync(
                 [

@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" />
+    <PackageReference Include="SQLitePCLRaw.provider.e_sqlcipher" />
   </ItemGroup>
 
   <ItemGroup>

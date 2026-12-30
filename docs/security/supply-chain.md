@@ -3,18 +3,24 @@
 Tapal's public App repository uses layered source and release controls:
 
 - all third-party GitHub Actions are pinned to immutable commit hashes;
-- REUSE 3.3-compatible metadata associates tracked content with SPDX license
-  and copyright information;
+- REUSE metadata declares a default Apache-2.0 annotation and named
+  third-party notice overrides. The mixed Skia upstream notices remain
+  unclassified, so final license attribution is still open;
 - pull requests receive dependency vulnerability and denied-license review;
-- every push audits all existing direct and transitive NuGet packages against
-  current vulnerability metadata;
-- CodeQL analyzes the desktop/shared C# graph on pushes, pull requests, and a
-  weekly schedule;
+- pushes to `main` and pull requests audit direct and transitive NuGet packages in
+  `Tapal.Desktop.slnx`; mobile-only host packages and native dependencies
+  still need separate final review;
+- CodeQL analyzes the desktop/shared C# graph on pushes to `main`, pull
+  requests targeting `main`, and a weekly schedule;
 - Gitleaks scans complete Git history for accidental secret disclosure;
-- release tags publish a reference self-contained artifact, SPDX JSON SBOM,
-  and SHA-256 manifest;
-- GitHub artifact attestations bind the package, SBOM, and checksum manifest to
-  the workflow identity through signed provenance.
+- the manually dispatched `supply-chain-release.yml` workflow prepares a
+  Linux development reference artifact, SPDX JSON SBOM, and SHA-256 manifest
+  on a non-tag ref. Its source does not currently publish release-tag
+  packages or GitHub artifact attestations.
+
+Release-package SBOMs, attestations, exact artifact binding, and published
+workflow proof remain open gates. The development reference is not a
+cross-platform release provenance claim.
 
 Repository scanning supplements, but does not replace, GitHub secret scanning,
 push protection, protected branches, required reviews, and protected release

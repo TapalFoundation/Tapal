@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Tapal.Core.Contracts;
 using System.Text.Json.Serialization;
 using Tapal.App.Services;
 using Tapal.Core.Domain;
@@ -82,9 +83,20 @@ public sealed class EncryptedPrivateJsonFileStoreTests
                         ]),
                     JsonOptions));
 
+            var legacyTemplateBytes = await File.ReadAllBytesAsync(templatePath);
+            var templateService = new ComposerTemplateService(platform);
             var template = Assert.Single(
-                await new ComposerTemplateService(platform).ListAsync(CancellationToken.None),
+                await templateService.ListAsync(CancellationToken.None),
                 item => item.Id == "template-private");
+            Assert.Equal(legacyTemplateBytes, await File.ReadAllBytesAsync(templatePath));
+
+            await templateService.SaveAsync(
+                template.Id,
+                template.Name,
+                template.Subject,
+                template.Body,
+                CancellationToken.None);
+
             var identity = Assert.Single(await new LocalIdentityStore(platform).ListAsync(CancellationToken.None));
             var search = Assert.Single(await new SavedSearchStore(platform).LoadAsync(CancellationToken.None));
 
@@ -136,7 +148,8 @@ public sealed class EncryptedPrivateJsonFileStoreTests
                 null,
                 null,
                 now,
-                "Keep this private sender");
+                "Keep this private sender",
+                AccountId: "account-private");
             var unsubscribe = new CleaningUnsubscribeHistoryItem(
                 "unsubscribe-private",
                 now,
@@ -199,7 +212,7 @@ public sealed class EncryptedPrivateJsonFileStoreTests
             await File.WriteAllTextAsync(
                 preferencePath,
                 JsonSerializer.Serialize(
-                    new CleaningPreferenceDocument(CleaningPreferenceService.CurrentSchemaVersion, [preference]),
+                    new CleaningPreferenceDocument(CleaningPreferenceService.CurrentSchemaVersion, [preference], []),
                     JsonOptions));
             await File.WriteAllTextAsync(
                 unsubscribePath,
@@ -219,11 +232,62 @@ public sealed class EncryptedPrivateJsonFileStoreTests
                     new CleaningAssistantRunDocument(CleaningAssistantRunStore.CurrentSchemaVersion, [run]),
                     JsonOptions));
 
+            var legacyUnsubscribeBytes = await File.ReadAllBytesAsync(unsubscribePath);
+            var legacyRunBytes = await File.ReadAllBytesAsync(runPath);
+
             var loadedPreferences = await new CleaningPreferenceService(platform).LoadAsync(CancellationToken.None);
             Assert.Single(loadedPreferences.Preferences);
-            Assert.Single(await new CleaningUnsubscribeHistoryStore(platform).ListRecentAsync(CancellationToken.None));
+            var unsubscribeStore = new CleaningUnsubscribeHistoryStore(platform);
+            Assert.Single(await unsubscribeStore.ListRecentAsync(CancellationToken.None));
+            Assert.Equal(legacyUnsubscribeBytes, await File.ReadAllBytesAsync(unsubscribePath));
             Assert.Single(await new CleaningOperationBatchStore(platform).ListRecentAsync(CancellationToken.None));
-            Assert.Single(await new CleaningAssistantRunStore(platform).ListRecentAsync(CancellationToken.None));
+            var runStore = new CleaningAssistantRunStore(platform);
+            Assert.Single(await runStore.ListRecentAsync(CancellationToken.None));
+            Assert.Equal(legacyRunBytes, await File.ReadAllBytesAsync(runPath));
+
+            await unsubscribeStore.AppendAsync(
+                preference.GroupId,
+                preference.GroupTitle,
+                "One-click",
+                CleaningUnsubscribeState.Requested,
+                unsubscribe.Target,
+                "Private unsubscribe receipt",
+                200,
+                CancellationToken.None);
+            await runStore.SaveAsync(
+                new CleaningAssistantScanResult(
+                    1,
+                    1,
+                    0,
+                    now.AddMinutes(1),
+                    [
+                        new CleaningGroupCandidate(
+                            preference.GroupId,
+                            CleaningGroupKind.Sender,
+                            preference.GroupTitle,
+                            "Private detail",
+                            "Private evidence",
+                            1,
+                            1,
+                            0,
+                            1,
+                            1,
+                            1,
+                            ["account-private"],
+                            now,
+                            now,
+                            CleaningRiskLevel.Low,
+                            90,
+                            "Archive",
+                            "One-click ready",
+                            ["private signal"],
+                            ["message-private"],
+                            ["message-private"],
+                            [],
+                            [new CleaningUnsubscribeOption("One-click", unsubscribe.Target, "POST", "Private option")],
+                            [])
+                    ]),
+                CancellationToken.None);
 
             await AssertEncryptedWithoutAsync(
                 preferencePath,

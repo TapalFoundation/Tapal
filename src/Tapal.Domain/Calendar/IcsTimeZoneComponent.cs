@@ -4,15 +4,22 @@ namespace Tapal.Core.Calendar;
 
 public static class IcsTimeZoneComponent
 {
+    private const int MaximumZoneTextCharacters = 64 * 1024;
+
     public static IReadOnlyList<string> BuildLines(
         string? timeZoneId,
         DateTimeOffset referenceTime)
     {
+        if (timeZoneId?.Length > MaximumZoneTextCharacters) throw ZoneTextLimit();
         if (string.IsNullOrWhiteSpace(timeZoneId) ||
-            !CalendarTimeZoneIds.TryFind(timeZoneId, out var timeZone, out var normalizedId))
+            !CalendarTimeZoneIds.TryFindForIcsGeneration(timeZoneId, out var timeZone, out var normalizedId))
         {
             return [];
         }
+        if (normalizedId.Length > MaximumZoneTextCharacters ||
+            timeZone.StandardName.Length > MaximumZoneTextCharacters ||
+            timeZone.DaylightName.Length > MaximumZoneTextCharacters)
+            throw ZoneTextLimit();
 
         var lines = new List<string>
         {
@@ -49,6 +56,9 @@ public static class IcsTimeZoneComponent
         lines.Add("END:VTIMEZONE");
         return lines;
     }
+
+    private static IcsGenerationException ZoneTextLimit() =>
+        new(IcsGenerationFailureReason.OutputLimitExceeded, "Time-zone text exceeds the bounded export limit.");
 
     private static void AddFixedOffsetComponent(
         ICollection<string> lines,
@@ -89,10 +99,15 @@ public static class IcsTimeZoneComponent
         DateTimeOffset referenceTime)
     {
         var localDate = TimeZoneInfo.ConvertTime(referenceTime, timeZone).Date;
-        return timeZone.GetAdjustmentRules()
-            .Where(rule => rule.DateStart <= localDate && rule.DateEnd >= localDate)
-            .OrderByDescending(rule => rule.DateStart)
-            .FirstOrDefault();
+        var rules = timeZone.GetAdjustmentRules();
+        if (rules.Length > 4096)
+            throw new IcsGenerationException(IcsGenerationFailureReason.TimeZoneCoverageLimit,
+                "Time-zone export exceeds the bounded rule budget.");
+        TimeZoneInfo.AdjustmentRule? selected = null;
+        foreach (var rule in rules)
+            if (rule.DateStart <= localDate && rule.DateEnd >= localDate &&
+                (selected is null || rule.DateStart > selected.DateStart)) selected = rule;
+        return selected;
     }
 
     private static DateTime TransitionDateTime(

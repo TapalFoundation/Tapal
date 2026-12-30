@@ -17,6 +17,11 @@ public sealed record LocalImportRollbackPreview(
     DateTimeOffset UpdatedAtUtc)
 {
     public int TotalCount => MessageCount + ContactCount + RuleCount + IdentityCount;
+    // Receipt hints only. The store must verify current creation ownership and
+    // content atomically before any message is actually removed.
+    public int EligibleMessageCount { get; init; }
+    public int UnverifiedMessageCount => MessageCount - EligibleMessageCount;
+    public bool IsClosureOnly { get; init; }
 }
 
 public sealed record LocalImportRollbackResult(
@@ -26,7 +31,14 @@ public sealed record LocalImportRollbackResult(
     int MessageCount,
     int ContactCount,
     int RuleCount,
-    int IdentityCount);
+    int IdentityCount)
+{
+    public int PreservedUnverifiedMessageCount { get; init; }
+    public int PreservedUnverifiedContactCount { get; init; }
+    public int PreservedUnverifiedIdentityCount { get; init; }
+    public int PreservedCount => PreservedChangedCount + PreservedUnverifiedMessageCount +
+        PreservedUnverifiedContactCount + PreservedUnverifiedIdentityCount;
+}
 
 public sealed class LocalImportRollbackService
 {
@@ -34,18 +46,21 @@ public sealed class LocalImportRollbackService
     private readonly LocalIdentityStore localIdentityStore;
     private readonly MailRuleService mailRuleService;
     private readonly ImportRunOutcomeStore outcomeStore;
+    private readonly LocalImportMessageRollbackLimits messageRollbackLimits;
     private readonly SemaphoreSlim rollbackGate = new(1, 1);
 
     public LocalImportRollbackService(
         ILocalMailStore localStore,
         LocalIdentityStore localIdentityStore,
         MailRuleService mailRuleService,
-        ImportRunOutcomeStore outcomeStore)
+        ImportRunOutcomeStore outcomeStore,
+        LocalImportMessageRollbackLimits? messageRollbackLimits = null)
     {
         this.localStore = localStore;
         this.localIdentityStore = localIdentityStore;
         this.mailRuleService = mailRuleService;
         this.outcomeStore = outcomeStore;
+        this.messageRollbackLimits = messageRollbackLimits ?? LocalImportMessageRollbackLimits.Default;
     }
 
     public async Task<LocalImportRollbackPreview?> GetLatestPreviewAsync(
@@ -60,7 +75,7 @@ public sealed class LocalImportRollbackService
         var outcomes = (await outcomeStore.ListAsync(cancellationToken))
             .Where(state => state.Outcome != ImportRunOutcome.Running && state.RolledBackAtUtc is null)
             .ToDictionary(state => state.RunFingerprint, StringComparer.Ordinal);
-        foreach (var summary in ownership.Where(summary => summary.ActiveCount > 0))
+        foreach (var summary in ownership)
         {
             if (!outcomes.TryGetValue(summary.RunFingerprint, out var outcome))
             {
@@ -69,7 +84,9 @@ public sealed class LocalImportRollbackService
 
             var items = await localStore.ListLocalImportOwnedItemsAsync(summary.RunFingerprint, cancellationToken);
             var active = items.Where(IsActive).ToArray();
-            if (active.Length == 0)
+            var closureOnly = active.Length == 0 && items.Count > 0 &&
+                items.All(item => item.State is LocalImportOwnedItemState.RolledBack or LocalImportOwnedItemState.Preserved);
+            if (active.Length == 0 && !closureOnly)
             {
                 continue;
             }
@@ -84,7 +101,11 @@ public sealed class LocalImportRollbackService
                 active.Count(item => item.Kind == LocalImportOwnedItemKind.Identity),
                 summary.PlannedCount,
                 summary.CommittedCount,
-                summary.UpdatedAtUtc);
+                summary.UpdatedAtUtc)
+            {
+                EligibleMessageCount = active.Count(IsMessageVerificationCandidate),
+                IsClosureOnly = closureOnly
+            };
         }
 
         return null;
@@ -92,7 +113,8 @@ public sealed class LocalImportRollbackService
 
     public async Task<LocalImportRollbackResult> RollbackAsync(
         string runFingerprint,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool closureOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runFingerprint);
         await rollbackGate.WaitAsync(cancellationToken);
@@ -108,20 +130,147 @@ public sealed class LocalImportRollbackService
             var items = (await localStore.ListLocalImportOwnedItemsAsync(runFingerprint, cancellationToken))
                 .Where(IsActive)
                 .ToArray();
-            var currentRules = (await mailRuleService.LoadAsync(cancellationToken)).ToList();
-            var currentProfiles = (await localIdentityStore.ListAsync(cancellationToken)).ToList();
+            if (closureOnly && items.Length > 0)
+                throw new InvalidOperationException("This import has active items again. Refresh its review before deciding whether to remove them.");
+            // Hold this generation before any rollback mutation, including
+            // partial/uncertain outcomes. A different run has distinct rule IDs.
+            if (outcome.Kind == ImportRunKind.Thunderbird)
+                await localStore.InvalidateThunderbirdImportRunAsync(runFingerprint, cancellationToken);
+            var rulesSnapshot = items.Any(item => item.Kind == LocalImportOwnedItemKind.Rule)
+                ? await mailRuleService.ReadMutationSnapshotAsync(cancellationToken) : null;
+            var currentRules = rulesSnapshot?.Rules.ToList() ?? new List<MailRuleDefinition>();
             var removable = new List<LocalImportOwnedItem>();
             var alreadyMissing = new List<LocalImportOwnedItem>();
             var preserved = new List<LocalImportOwnedItem>();
+            var unsupportedMessageReceipts = new List<LocalImportOwnedItem>();
+            var removedMessages = 0;
+            var missingMessages = 0;
+            var changedMessages = 0;
+            var unverifiedMessages = 0;
+            var removedContacts = 0;
+            var missingContacts = 0;
+            var changedContacts = 0;
+            var unverifiedContacts = 0;
+            var removedIdentities = 0;
+            var missingIdentities = 0;
+            var changedIdentities = 0;
+            var unverifiedIdentities = 0;
 
             foreach (var item in items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var currentFingerprint = await CurrentFingerprintAsync(
-                    item,
-                    currentRules,
-                    currentProfiles,
-                    cancellationToken);
+                if (item.Kind == LocalImportOwnedItemKind.Message)
+                {
+                    LocalImportMessageRollbackDisposition disposition;
+                    try
+                    {
+                        disposition = await localStore.RollbackOwnedImportMessageAsync(
+                            item, messageRollbackLimits, DateTimeOffset.UtcNow, cancellationToken);
+                    }
+                    catch (NotSupportedException)
+                    {
+                        // A store without the atomic command can only preserve
+                        // the receipt. Never fall back to generic message delete.
+                        cancellationToken.ThrowIfCancellationRequested();
+                        unsupportedMessageReceipts.Add(item);
+                        continue;
+                    }
+
+                    // The store already transitioned each successful receipt in
+                    // the same transaction as its message decision. Do not CAS it
+                    // again through the legacy generic receipt API.
+                    switch (disposition)
+                    {
+                        case LocalImportMessageRollbackDisposition.Removed:
+                            removedMessages++;
+                            break;
+                        case LocalImportMessageRollbackDisposition.AlreadyMissing:
+                            missingMessages++;
+                            break;
+                        case LocalImportMessageRollbackDisposition.PreservedChanged:
+                            changedMessages++;
+                            break;
+                        case LocalImportMessageRollbackDisposition.PreservedUnverified:
+                            unverifiedMessages++;
+                            break;
+                        case LocalImportMessageRollbackDisposition.ReceiptChanged:
+                            throw new InvalidOperationException("A message import receipt changed while rollback was running. Review the remaining items before retrying.");
+                        default:
+                            throw new InvalidOperationException("The store returned an unsupported message rollback result.");
+                    }
+                    continue;
+                }
+                if (item.Kind == LocalImportOwnedItemKind.Contact)
+                {
+                    LocalImportContactRollbackDisposition disposition;
+                    try
+                    {
+                        disposition = await localStore.RollbackOwnedImportContactAsync(
+                            item, DateTimeOffset.UtcNow, cancellationToken);
+                    }
+                    catch (NotSupportedException)
+                    {
+                        await SetTerminalStateAsync(item, LocalImportOwnedItemState.Preserved, cancellationToken);
+                        unverifiedContacts++;
+                        continue;
+                    }
+
+                    switch (disposition)
+                    {
+                        case LocalImportContactRollbackDisposition.Removed:
+                            removedContacts++;
+                            break;
+                        case LocalImportContactRollbackDisposition.AlreadyMissing:
+                            missingContacts++;
+                            break;
+                        case LocalImportContactRollbackDisposition.PreservedChanged:
+                            changedContacts++;
+                            break;
+                        case LocalImportContactRollbackDisposition.PreservedUnverified:
+                            unverifiedContacts++;
+                            break;
+                        case LocalImportContactRollbackDisposition.ReceiptChanged:
+                            throw new InvalidOperationException("A contact import receipt changed while rollback was running. Review the remaining items before retrying.");
+                        default:
+                            throw new InvalidOperationException("The store returned an unsupported contact rollback result.");
+                    }
+                    continue;
+                }
+                if (item.Kind == LocalImportOwnedItemKind.Identity)
+                {
+                    // Claim the separate SQLite receipt before mutating the file.
+                    // A crash after this point leaves a conservative Preserved
+                    // receipt, never a retryable permission to remove a replacement.
+                    await SetTerminalStateAsync(item, LocalImportOwnedItemState.Preserved, cancellationToken);
+                    var disposition = await localIdentityStore.TryRemoveImportedIdentityAsync(item, cancellationToken);
+                    if (disposition is LocalImportIdentityRollbackDisposition.Removed or
+                        LocalImportIdentityRollbackDisposition.AlreadyMissing)
+                    {
+                        await SetTerminalStateAsync(item, LocalImportOwnedItemState.RolledBack,
+                            cancellationToken, LocalImportOwnedItemState.Preserved);
+                        if (disposition == LocalImportIdentityRollbackDisposition.Removed) removedIdentities++;
+                        else missingIdentities++;
+                    }
+                    else
+                    {
+                        if (disposition == LocalImportIdentityRollbackDisposition.PreservedUnverified)
+                            unverifiedIdentities++;
+                        else
+                            changedIdentities++;
+                    }
+                    continue;
+                }
+                // A planned Thunderbird receipt may follow an uncertain file
+                // publication. Only an acknowledged committed receipt grants
+                // selected rollback authority over a tokenized imported rule.
+                if (item.Kind == LocalImportOwnedItemKind.Rule &&
+                    item.RuleCreation is not null &&
+                    item.State != LocalImportOwnedItemState.Committed)
+                {
+                    preserved.Add(item);
+                    continue;
+                }
+                var currentFingerprint = CurrentRuleFingerprint(item, currentRules);
                 if (currentFingerprint is null)
                 {
                     alreadyMissing.Add(item);
@@ -136,54 +285,16 @@ public sealed class LocalImportRollbackService
                 }
             }
 
-            var messages = removable
-                .Where(item => item.Kind == LocalImportOwnedItemKind.Message)
-                .Select(item => item.LocalId)
-                .ToArray();
-            var contacts = removable
-                .Where(item => item.Kind == LocalImportOwnedItemKind.Contact)
-                .Select(item => item.LocalId)
-                .ToArray();
             var rules = removable
                 .Where(item => item.Kind == LocalImportOwnedItemKind.Rule)
                 .Select(item => item.LocalId)
                 .ToHashSet(StringComparer.Ordinal);
-            var identities = removable
-                .Where(item => item.Kind == LocalImportOwnedItemKind.Identity)
-                .Select(item => item.LocalId)
-                .ToHashSet(StringComparer.Ordinal);
-
-            if (messages.Length > 0)
-            {
-                await localStore.DeleteMessagesAsync(messages, cancellationToken);
-            }
-
-            if (contacts.Length > 0)
-            {
-                await localStore.DeleteContactsAsync(contacts, cancellationToken);
-            }
-
             if (rules.Count > 0)
             {
-                await mailRuleService.SaveAsync(
-                    currentRules.Where(rule => !rules.Contains(rule.Id)).ToArray(),
-                    cancellationToken);
-            }
-
-            if (identities.Count > 0)
-            {
-                foreach (var profile in currentProfiles.Where(profile =>
-                             profile.Identities.Any(identity => identities.Contains(identity.Id))))
-                {
-                    await localIdentityStore.SaveAsync(
-                        profile with
-                        {
-                            Identities = profile.Identities
-                                .Where(identity => !identities.Contains(identity.Id))
-                                .ToArray()
-                        },
-                        cancellationToken);
-                }
+                if (!await mailRuleService.TrySavePreservingUntouchedAsync(rulesSnapshot,
+                        currentRules.Where(rule => !rules.Contains(rule.Id)).ToArray(), cancellationToken))
+                    throw new InvalidOperationException(
+                        "The rules document changed during rollback. No rule removal was published; review the remaining items before retrying.");
             }
 
             foreach (var item in removable.Concat(alreadyMissing))
@@ -191,7 +302,7 @@ public sealed class LocalImportRollbackService
                 await SetTerminalStateAsync(item, LocalImportOwnedItemState.RolledBack, cancellationToken);
             }
 
-            foreach (var item in preserved)
+            foreach (var item in preserved.Concat(unsupportedMessageReceipts))
             {
                 await SetTerminalStateAsync(item, LocalImportOwnedItemState.Preserved, cancellationToken);
             }
@@ -202,13 +313,18 @@ public sealed class LocalImportRollbackService
             }
 
             return new LocalImportRollbackResult(
-                removable.Count,
-                alreadyMissing.Count,
-                preserved.Count,
-                messages.Length,
-                contacts.Length,
+                removable.Count + removedMessages + removedContacts + removedIdentities,
+                alreadyMissing.Count + missingMessages + missingContacts + missingIdentities,
+                preserved.Count + changedMessages + changedContacts + changedIdentities,
+                MessageCount: removedMessages,
+                removedContacts,
                 rules.Count,
-                identities.Count);
+                removedIdentities)
+            {
+                PreservedUnverifiedMessageCount = unverifiedMessages + unsupportedMessageReceipts.Count,
+                PreservedUnverifiedContactCount = unverifiedContacts,
+                PreservedUnverifiedIdentityCount = unverifiedIdentities
+            };
         }
         finally
         {
@@ -216,38 +332,34 @@ public sealed class LocalImportRollbackService
         }
     }
 
-    private async Task<string?> CurrentFingerprintAsync(
+    private static string? CurrentRuleFingerprint(
         LocalImportOwnedItem item,
-        IReadOnlyList<MailRuleDefinition> rules,
-        IReadOnlyList<LocalIdentityProfile> profiles,
-        CancellationToken cancellationToken)
+        IReadOnlyList<MailRuleDefinition> rules)
     {
         switch (item.Kind)
         {
             case LocalImportOwnedItemKind.Message:
-                var message = await localStore.ReadMessageAsync(item.LocalId, cancellationToken);
-                if (message is null)
-                {
-                    return null;
-                }
-
-                var raw = await localStore.ReadRawMimeAsync(item.LocalId, cancellationToken);
-                return raw is null ? string.Empty : LocalImportFingerprint.ForMessageRaw(raw);
-
-            case LocalImportOwnedItemKind.Contact:
-                var contact = await localStore.ReadContactAsync(item.LocalId, cancellationToken);
-                return contact is null ? null : LocalImportFingerprint.ForContact(contact);
+                throw new InvalidOperationException("Message rollback requires atomic creation-bound ownership verification.");
 
             case LocalImportOwnedItemKind.Rule:
-                var rule = rules.FirstOrDefault(candidate =>
-                    string.Equals(candidate.Id, item.LocalId, StringComparison.Ordinal));
-                return rule is null ? null : FingerprintRule(rule);
-
-            case LocalImportOwnedItemKind.Identity:
-                var identity = profiles
-                    .SelectMany(profile => profile.Identities)
-                    .FirstOrDefault(candidate => string.Equals(candidate.Id, item.LocalId, StringComparison.Ordinal));
-                return identity is null ? null : LocalImportFingerprint.ForIdentity(identity);
+                var matches = rules.Where(candidate =>
+                    string.Equals(candidate.Id, item.LocalId, StringComparison.Ordinal)).Take(2).ToArray();
+                return matches.Length switch
+                {
+                    0 => null,
+                    1 when (item.RuleCreation is not null ||
+                            item.LocalId.StartsWith("thunderbird-rule-", StringComparison.Ordinal)) &&
+                           (!item.LocalId.StartsWith("thunderbird-rule-", StringComparison.Ordinal) ||
+                            item.RuleCreation is null || !matches[0].ThunderbirdImportCustody ||
+                            !string.Equals(matches[0].ThunderbirdImportCreationToken,
+                                item.RuleCreation.CreationToken, StringComparison.Ordinal) ||
+                            !string.Equals(matches[0].MatchAccountId,
+                                item.RuleCreation.AccountId, StringComparison.Ordinal) ||
+                            !string.Equals(matches[0].ThunderbirdImportRunFingerprint,
+                                item.RunFingerprint, StringComparison.Ordinal)) => string.Empty,
+                    1 => FingerprintRule(matches[0]),
+                    _ => string.Empty // Ambiguous ID: never remove either row.
+                };
 
             default:
                 return string.Empty;
@@ -257,14 +369,15 @@ public sealed class LocalImportRollbackService
     private async Task SetTerminalStateAsync(
         LocalImportOwnedItem item,
         LocalImportOwnedItemState newState,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        LocalImportOwnedItemState? expectedState = null)
     {
         if (!await localStore.SetLocalImportOwnedItemStateAsync(
                 item.RunFingerprint,
                 item.Kind,
                 item.LocalId,
                 item.ContentFingerprint,
-                item.State,
+                expectedState ?? item.State,
                 newState,
                 DateTimeOffset.UtcNow,
                 cancellationToken))
@@ -274,21 +387,14 @@ public sealed class LocalImportRollbackService
     }
 
     internal static string FingerprintRule(MailRuleDefinition rule) =>
-        LocalImportFingerprint.ForCanonicalText(string.Join(
-            '\u001f',
-            rule.Id,
-            rule.Name,
-            rule.Order.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            rule.IsEnabled ? "1" : "0",
-            rule.MatchField.ToString(),
-            rule.Pattern,
-            rule.ActionKind.ToString(),
-            rule.TargetId ?? string.Empty,
-            rule.TargetName ?? string.Empty,
-            rule.TargetProviderPath ?? string.Empty,
-            rule.TargetAccountId ?? string.Empty,
-            rule.StopProcessing ? "1" : "0"));
+        MailRuleService.FingerprintForImport(rule);
 
     private static bool IsActive(LocalImportOwnedItem item) =>
         item.State is LocalImportOwnedItemState.Planned or LocalImportOwnedItemState.Committed;
+
+    private static bool IsMessageVerificationCandidate(LocalImportOwnedItem item) =>
+        item.Kind == LocalImportOwnedItemKind.Message &&
+        item.State == LocalImportOwnedItemState.Committed &&
+        item.MessageCreation is not null &&
+        LocalImportFingerprint.ClassifyMessage(item.ContentFingerprint) == LocalImportMessageFingerprintKind.RawMimeBytesV2;
 }

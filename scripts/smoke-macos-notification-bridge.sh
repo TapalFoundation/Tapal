@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 library_path="${1:-$root/artifacts/native/notifications/osx-arm64/libTapalNotifications.dylib}"
-probe_source="$root/tests/native/macos-notification-bridge-probe.c"
+probe_source="$root/tests/integration/Tapal.IntegrationTests/Native/macos-notification-bridge-probe.c"
 probe_app="${TMPDIR:-/tmp}/TapalNotificationProbe-$$.app"
 probe_binary="$probe_app/Contents/MacOS/TapalNotificationProbe"
 
@@ -31,7 +31,7 @@ cat > "$probe_app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key>
   <string>TapalNotificationProbe</string>
   <key>CFBundleIdentifier</key>
-  <string>com.cyberion.tapal.notification-probe</string>
+  <string>local.tapal.notification-probe</string>
   <key>CFBundleName</key>
   <string>Tapal Notification Probe</string>
   <key>CFBundlePackageType</key>

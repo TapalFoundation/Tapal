@@ -33,7 +33,37 @@ public sealed record LocalImportOwnedItem(
     string ContentFingerprint,
     LocalImportOwnedItemState State,
     DateTimeOffset RecordedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc)
+{
+    /// <summary>
+    /// Captured immutable message creation evidence from this receipt. Null means
+    /// legacy, incomplete or invalid evidence; never infer it from today's message.
+    /// The tuple is necessary evidence, not independent authorization to delete.
+    /// </summary>
+    public LocalImportMessageCreationIdentity? MessageCreation { get; init; }
+    /// <summary>Only contacts inserted with a durable creation receipt can be removed by rollback.</summary>
+    public string? ContactCreationToken { get; init; }
+    /// <summary>Only future Thunderbird rule receipts carry this immutable creation evidence.</summary>
+    public LocalImportRuleCreationIdentity? RuleCreation { get; init; }
+}
+
+public sealed record LocalImportMessageCreationIdentity(
+    string CreationToken,
+    string AccountId,
+    string FolderId);
+
+public sealed record LocalImportRuleCreationIdentity(
+    string CreationToken,
+    string AccountId);
+
+public enum LocalImportContactRollbackDisposition
+{
+    Removed,
+    AlreadyMissing,
+    PreservedChanged,
+    PreservedUnverified,
+    ReceiptChanged
+}
 
 public sealed record LocalImportOwnershipSummary(
     string RunFingerprint,
@@ -46,13 +76,51 @@ public sealed record LocalImportOwnershipSummary(
     public int ActiveCount => PlannedCount + CommittedCount;
 }
 
+public enum LocalImportMessageFingerprintKind
+{
+    Unsupported,
+    LegacyNormalizedText,
+    RawMimeBytesV2
+}
+
 public static class LocalImportFingerprint
 {
+    private const string RawMimeBytesV2Prefix = "mime-bytes-v2:sha256:";
+
+    /// <summary>Legacy lookup fingerprint. It does not prove original byte equality or ownership.</summary>
     public static string ForMessageRaw(string raw) =>
         ForCanonicalText(raw
             .Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace('\r', '\n')
             .TrimEnd('\n'));
+
+    /// <summary>
+    /// Hash exactly the supplied MIME octets without decoding or normalization.
+    /// Content equality alone does not prove creation ownership or authorize deletion.
+    /// </summary>
+    public static string ForMessageRawBytes(ReadOnlySpan<byte> raw) =>
+        RawMimeBytesV2Prefix + Convert.ToHexStringLower(SHA256.HashData(raw));
+
+    public static LocalImportMessageFingerprintKind ClassifyMessage(string? fingerprint)
+    {
+        if (fingerprint is null) return LocalImportMessageFingerprintKind.Unsupported;
+        if (fingerprint.StartsWith(RawMimeBytesV2Prefix, StringComparison.Ordinal))
+            return IsSha256Hex(fingerprint.AsSpan(RawMimeBytesV2Prefix.Length), allowUppercase: false)
+                ? LocalImportMessageFingerprintKind.RawMimeBytesV2
+                : LocalImportMessageFingerprintKind.Unsupported;
+        return IsSha256Hex(fingerprint.AsSpan(), allowUppercase: true)
+            ? LocalImportMessageFingerprintKind.LegacyNormalizedText
+            : LocalImportMessageFingerprintKind.Unsupported;
+    }
+
+    private static bool IsSha256Hex(ReadOnlySpan<char> value, bool allowUppercase)
+    {
+        if (value.Length != 64) return false;
+        foreach (var character in value)
+            if (!(character is >= '0' and <= '9' or >= 'a' and <= 'f') &&
+                !(allowUppercase && character is >= 'A' and <= 'F')) return false;
+        return true;
+    }
 
     public static string ForContact(Contact contact) =>
         ForCanonicalText(string.Join(

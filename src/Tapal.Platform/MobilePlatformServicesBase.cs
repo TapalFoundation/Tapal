@@ -1,8 +1,9 @@
 using System.Net.NetworkInformation;
+using Innvt.Framework.Abstractions.Presentation;
 
 namespace Tapal.Platform;
 
-public abstract class MobilePlatformServicesBase : IPlatformServices, IDisposable
+public abstract class MobilePlatformServicesBase : IPlatformServices, IPlatformPresentationPreferences, IDisposable
 {
     private readonly object stateLock = new();
     private readonly object notificationActivationLock = new();
@@ -11,24 +12,54 @@ public abstract class MobilePlatformServicesBase : IPlatformServices, IDisposabl
     private bool isNetworkAvailable;
     private NotificationActivationTarget? pendingNotificationActivation;
     private bool disposed;
+    private readonly OwnedPlatformPresentationPreferences? presentationPreferences;
+
+    protected MobilePlatformServicesBase(AppDataPaths paths, ISecretStore secretStore,
+        bool prefersReducedMotion, bool prefersDarkTheme)
+        : this(paths, secretStore, prefersReducedMotion, prefersDarkTheme, null) { }
 
     protected MobilePlatformServicesBase(
         AppDataPaths paths,
         ISecretStore secretStore,
         bool prefersReducedMotion,
-        bool prefersDarkTheme)
+        bool prefersDarkTheme,
+        ISystemPresentationPreferencesSource? presentationPreferencesSource)
     {
         Paths = paths;
         SecretStore = secretStore;
         this.prefersReducedMotion = prefersReducedMotion;
         this.prefersDarkTheme = prefersDarkTheme;
-        isNetworkAvailable = NetworkInterface.GetIsNetworkAvailable();
-        NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+        if (presentationPreferencesSource is not null)
+            presentationPreferences = new(presentationPreferencesSource, PublishReducedMotionPreference);
+        bool networkAttempted = false;
+        try
+        {
+            isNetworkAvailable = NetworkInterface.GetIsNetworkAvailable();
+            networkAttempted = true;
+            NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+            presentationPreferences?.Start();
+        }
+        catch (Exception original) when (presentationPreferences is not null)
+        {
+            lock (stateLock) disposed = true;
+            presentationPreferences.DisposeAfter(original,
+            [
+                () => { if (networkAttempted) NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged; },
+                () => { if (SecretStore is IDisposable actual) actual.Dispose(); }
+            ]);
+            throw;
+        }
     }
 
     public AppDataPaths Paths { get; }
 
     public ISecretStore SecretStore { get; }
+
+    public ISystemPresentationPreferencesSource? PresentationPreferencesSource => presentationPreferences?.Source;
+    public event EventHandler? PresentationPreferencesRefreshRequested
+    { add { } remove { } } // Mobile hosts refresh on their existing native lifecycle thread.
+
+    protected void RefreshSystemPresentationPreferences() => presentationPreferences?.Refresh();
 
     public bool PrefersReducedMotion
     {
@@ -114,6 +145,44 @@ public abstract class MobilePlatformServicesBase : IPlatformServices, IDisposabl
         CancellationToken cancellationToken) =>
         NativeNotificationsUnavailable(cancellationToken);
 
+    public virtual Task<NotificationScheduleStatus> ProbeScheduledNotificationAsync(
+        string identifier,
+        string? generation,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(new NotificationScheduleStatus(
+            NotificationScheduleOutcome.Indeterminate, identifier, generation));
+    }
+
+    // Declare concrete virtual slots on this base so the inherited
+    // IPlatformServices map dispatches to the Android/iOS overrides.
+    public virtual Task<NotificationSoundStatus> GetNotificationSoundStatusAsync(
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(new NotificationSoundStatus(
+            NotificationSoundControl.Unavailable,
+            "Native notification sounds are unavailable on this platform."));
+    }
+
+    public virtual Task<bool> OpenNotificationSoundSettingsAsync(
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(false);
+    }
+
+    public virtual Task<NotificationSoundImportResult> ImportNotificationSoundAsync(
+        Stream source,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(new NotificationSoundImportResult(
+            false, null, "Imported notification sounds are unavailable on this platform."));
+    }
+
     public virtual Task<NotificationDeliveryResult> SetBadgeCountAsync(
         int count,
         CancellationToken cancellationToken) =>
@@ -140,7 +209,7 @@ public abstract class MobilePlatformServicesBase : IPlatformServices, IDisposabl
         EventHandler<ReducedMotionPreferenceChangedEventArgs>? handler;
         lock (stateLock)
         {
-            if (current == prefersReducedMotion)
+            if (disposed || current == prefersReducedMotion)
             {
                 return;
             }
@@ -186,17 +255,20 @@ public abstract class MobilePlatformServicesBase : IPlatformServices, IDisposabl
 
     public virtual void Dispose()
     {
-        if (disposed)
+        bool alreadyDisposed;
+        lock (stateLock) { alreadyDisposed = disposed; disposed = true; }
+        if (alreadyDisposed) { presentationPreferences?.Dispose(); return; }
+        Exception? original = null;
+        try
         {
-            return;
+            NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+            if (SecretStore is IDisposable disposableSecretStore)
+                disposableSecretStore.Dispose();
         }
-
-        disposed = true;
-        NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
-        if (SecretStore is IDisposable disposableSecretStore)
-        {
-            disposableSecretStore.Dispose();
-        }
+        catch (Exception error) { original = error; }
+        if (presentationPreferences is not null) presentationPreferences.DisposeAfter(original);
+        else if (original is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(original).Throw();
     }
 
     private static Task<NotificationDeliveryResult> NativeNotificationsUnavailable(

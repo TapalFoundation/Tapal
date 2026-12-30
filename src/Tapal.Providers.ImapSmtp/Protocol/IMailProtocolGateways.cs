@@ -39,7 +39,7 @@ public interface IImapGateway
         string draftsFolderProviderPath,
         CancellationToken cancellationToken);
 
-    Task MoveMessageAsync(
+    Task<RemoteMessageMoveResult> MoveMessageAsync(
         ImapSmtpAccountSettings settings,
         string secret,
         RemoteMessageLocation message,

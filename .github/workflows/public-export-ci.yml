@@ -11,20 +11,37 @@ permissions:
 
 jobs:
   public-export:
-    name: Public export release gate
-    runs-on: ubuntu-latest
+    name: Public OSS boundary and hermetic gate
+    runs-on: ubuntu-24.04
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      InnvtFrameworkMode: OpenSource
+      TAPAL_CHECK_CONFIGURATION: Release
     steps:
-      - name: Check out source
+      - name: Check out public source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
-      - name: Set up .NET
+      - name: Set up pinned .NET SDK
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
 
-      - name: Create sanitized public export
-        run: bash scripts/export-public-tree.sh "$RUNNER_TEMP/tapal-public-source"
+      - name: Run public-tree, format, security, and theme static gates
+        run: |
+          set -euo pipefail
+          bash scripts/check-public-tree.sh .
+          bash scripts/check-sensitive-content.sh .
+          bash scripts/check-format.sh
+          bash scripts/check-canonical-product-status.sh
+          bash scripts/check-production-readiness-plan.sh
+          bash scripts/check-theme-contract.sh
 
-      - name: Run core readiness from public export
-        working-directory: ${{ runner.temp }}/tapal-public-source
-        run: bash scripts/check-core.sh
+      - name: Run hermetic OpenSource architecture tests
+        env:
+          MSBuildEnableWorkloadResolver: "false"
+        run: >-
+          dotnet test tests/architecture/Tapal.ArchitectureTests/Tapal.ArchitectureTests.csproj
+          --configuration Release
+          -p:InnvtFrameworkMode=OpenSource
+          -p:MSBuildEnableWorkloadResolver=false

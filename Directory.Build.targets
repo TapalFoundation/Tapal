@@ -1,0 +1,13 @@
+<Project>
+  <!-- Native engine packaging belongs only to executable/test hosts, never transitive libraries. -->
+  <Import Project="$(InnvtFrameworkRoot)/eng/SqlCipher.Native.targets"
+          Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And '$(IsCrossTargetingBuild)' != 'true' And ('$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe' Or '$(AndroidApplication)' == 'true' Or '$(IsTestProject)' == 'true') And Exists('$(InnvtFrameworkRoot)/eng/SqlCipher.Native.targets')" />
+  <Import Project="$(InnvtFrameworkRoot)/eng/Profile.Native.targets"
+          Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And '$(IsCrossTargetingBuild)' != 'true' And ('$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe' Or '$(AndroidApplication)' == 'true' Or '$(IsTestProject)' == 'true') And Exists('$(InnvtFrameworkRoot)/eng/Profile.Native.targets')" />
+  <Import Project="$(MSBuildThisFileDirectory)build/Tapal.SourceNative.targets"
+          Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And Exists('$(InnvtFrameworkRoot)/eng/SqlCipher.Native.targets')" />
+  <Import Project="$(MSBuildThisFileDirectory)build/Tapal.SdkBuildArtifacts.targets"
+          Condition="('$(InnvtSdkBuildOutputManifest)' != '' Or '$(InnvtApplicationNoticeInventory)' != '') And ('$(MSBuildProjectName)' == 'Tapal.Platform.Desktop' Or '$(MSBuildProjectName)' == 'Tapal.Platform.Android' Or '$(MSBuildProjectName)' == 'Tapal.Platform.iOS')" />
+  <Import Project="$(InnvtFrameworkRoot)/eng/SdkBuildArtifacts.targets"
+          Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And '$(InnvtSdkBuildOutputManifest)' != '' And ('$(MSBuildProjectName)' == 'Tapal.Platform.Desktop' Or '$(MSBuildProjectName)' == 'Tapal.Platform.Android' Or '$(MSBuildProjectName)' == 'Tapal.Platform.iOS') And Exists('$(InnvtFrameworkRoot)/eng/SdkBuildArtifacts.targets')" />
+</Project>

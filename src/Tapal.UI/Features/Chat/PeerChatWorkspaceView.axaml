@@ -1,0 +1,177 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             xmlns:chat="using:Innvt.Framework.Modules.Chat"
+             xmlns:innvt="using:Innvt.Framework.Avalonia.Controls"
+             xmlns:design="using:Innvt.Framework.Design"
+             x:Class="Tapal.App.Views.PeerChatWorkspaceView"
+             x:DataType="vm:MainWindowViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="PeerConversation" DataType="vm:PeerChatConversationRow">
+      <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+        <innvt:LiveTextBlock Text="{Binding Title}" Classes="InspectorRowTitle" TextTrimming="CharacterEllipsis"/>
+        <innvt:LiveTextBlock Text="{Binding DetailText}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+      </StackPanel>
+    </DataTemplate>
+    <DataTemplate x:Key="PeerMessage" DataType="vm:PeerChatMessageRow">
+      <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+        <innvt:LiveTextBlock Text="{Binding SpeakerLabel}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+        <innvt:LiveTextBlock Text="{Binding Text}" Classes="InspectorBody" TextWrapping="Wrap"/>
+        <innvt:LiveTextBlock Text="{Binding DetailText}" Classes="InspectorRowDetail"/>
+        <Button Content="{ReflectionBinding $parent[UserControl].DataContext.ShellLocalization[journal.link-peer-message].Text}"
+                Command="{ReflectionBinding $parent[UserControl].DataContext.LinkPeerChatMessageToJournalCommand}"
+                CommandParameter="{Binding}" IsVisible="{ReflectionBinding $parent[UserControl].DataContext.IsPeerChatJournalLinkChoiceActive}"/>
+      </StackPanel>
+    </DataTemplate>
+    <DataTemplate x:Key="PeerStatus" DataType="vm:PeerChatWorkspacePresentation">
+      <innvt:LiveTextBlock Text="{Binding StatusText}" TextWrapping="Wrap"/>
+    </DataTemplate>
+    <DataTemplate x:Key="PeerComposer" DataType="vm:PeerChatWorkspacePresentation">
+      <innvt:LiveTextBlock Text="{Binding ReadOnlyNotice}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+    </DataTemplate>
+  </UserControl.Resources>
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="{Binding PeerChatWorkspaceMargin}" RowSpacing="{x:Static design:DesignMetrics.GapMedium}">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{x:Static design:DesignMetrics.GapSmall}">
+      <ComboBox ItemsSource="{Binding PeerChat.Accounts}" SelectedItem="{Binding PeerChatSelectedAccount}"
+                IsEnabled="{Binding CanSelectPeerChatAccount}" PlaceholderText="{Binding ShellLocalization[peer-chat.choose-account].Text}"
+                AutomationProperties.Name="{Binding ShellLocalization[peer-chat.accounts].Text}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate DataType="vm:PeerChatAccountRow">
+            <StackPanel><innvt:LiveTextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+              <innvt:LiveTextBlock Text="{Binding Detail}" Classes="InspectorRowDetail" TextTrimming="CharacterEllipsis"/></StackPanel>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <Button Grid.Column="1" Content="{Binding ShellLocalization[peer-chat.refresh].Text}" Command="{Binding RefreshPeerChatCommand}"/>
+    </Grid>
+    <Expander Grid.Row="1" Header="{Binding ShellLocalization[peer-chat.account-tools].Text}" HorizontalContentAlignment="Stretch">
+      <ScrollViewer MaxHeight="{x:Static design:DesignMetrics.CompactBreakpoint}">
+        <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+          <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.consent-disclosure].Text}" TextWrapping="Wrap"/>
+          <TextBox Text="{Binding PeerChatEndpoint}" IsEnabled="{Binding CanUsePeerChatAccountForm}" MaxLength="1000"
+                   PlaceholderText="{Binding ShellLocalization[peer-chat.endpoint].Text}" AutomationProperties.Name="{Binding ShellLocalization[peer-chat.endpoint].Text}"/>
+          <TextBox Text="{Binding PeerChatUser}" IsEnabled="{Binding CanUsePeerChatAccountForm}" MaxLength="1000"
+                   PlaceholderText="{Binding ShellLocalization[peer-chat.user].Text}" AutomationProperties.Name="{Binding ShellLocalization[peer-chat.user].Text}"/>
+          <TextBox Text="{Binding PeerChatDevice}" IsEnabled="{Binding CanUsePeerChatAccountForm}" MaxLength="1000"
+                   PlaceholderText="{Binding ShellLocalization[peer-chat.device].Text}" AutomationProperties.Name="{Binding ShellLocalization[peer-chat.device].Text}"/>
+          <TextBox Text="{Binding PeerChatDisplayName}" IsEnabled="{Binding CanUsePeerChatAccountForm}" MaxLength="512"
+                   PlaceholderText="{Binding ShellLocalization[peer-chat.display-name].Text}" AutomationProperties.Name="{Binding ShellLocalization[peer-chat.display-name].Text}"/>
+          <TextBox Text="{Binding PeerChatToken}" IsEnabled="{Binding CanUsePeerChatAccountForm}" PasswordChar="●" MaxLength="8192"
+                   PlaceholderText="{Binding ShellLocalization[peer-chat.token].Text}" AutomationProperties.Name="{Binding ShellLocalization[peer-chat.token].Text}"/>
+          <CheckBox Content="{Binding ShellLocalization[peer-chat.consent].Text}" IsChecked="{Binding PeerChatAccountConsent}"
+                    IsEnabled="{Binding CanUsePeerChatAccountForm}"/>
+          <WrapPanel>
+            <Button Content="{Binding ShellLocalization[peer-chat.connect].Text}" Command="{Binding ConnectPeerChatAccountCommand}"/>
+            <Button Content="{Binding ShellLocalization[peer-chat.sync].Text}" Command="{Binding SyncPeerChatAccountCommand}"/>
+            <Button Content="{Binding ShellLocalization[peer-chat.review-local-account-removal].Text}" Command="{Binding ReviewPeerChatAccountRemovalCommand}"/>
+            <Button Content="{Binding ShellLocalization[peer-chat.review-local-conversation-removal].Text}"
+                    Command="{Binding ReviewPeerChatConversationRemovalCommand}"
+                    AutomationProperties.Name="{Binding ShellLocalization[peer-chat.review-local-conversation-removal].Text}"/>
+          </WrapPanel>
+          <StackPanel IsVisible="{Binding IsPeerChatLocalHistoryRemovalReviewOpen}" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+            <StackPanel IsVisible="{Binding IsPeerChatConversationRemovalReviewOpen}" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+              <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-question].Text}"
+                                  Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+              <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-effect].Text}"
+                                  Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+              <innvt:LiveTextBlock Text="{Binding PeerChatConversationRemovalTarget.Title}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+              <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-context].Text}"
+                                  Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto"
+                    ColumnSpacing="{x:Static design:DesignMetrics.GapMedium}" RowSpacing="{x:Static design:DesignMetrics.GapSmall}">
+                <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-account].Text}" Classes="InspectorRowDetail"/>
+                <innvt:LiveTextBlock Grid.Column="1" Text="{Binding PeerChatConversationRemovalAccount.Title}" TextWrapping="Wrap"/>
+                <innvt:LiveTextBlock Grid.Row="1" Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-user].Text}" Classes="InspectorRowDetail"/>
+                <innvt:LiveTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PeerChatConversationRemovalAccount.Original.Provider.UserId}" TextWrapping="Wrap"/>
+                <innvt:LiveTextBlock Grid.Row="2" Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-server].Text}" Classes="InspectorRowDetail"/>
+                <innvt:LiveTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PeerChatConversationRemovalAccount.Original.Provider.Endpoint}" TextWrapping="Wrap"/>
+              </Grid>
+              <Expander Header="{Binding ShellLocalization[peer-chat.local-conversation-removal-identity].Text}"
+                        IsExpanded="False" HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                  <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-provider-id].Text}" Classes="InspectorRowDetail"/>
+                  <innvt:LiveTextBlock Text="{Binding PeerChatConversationRemovalTarget.Original.ProviderConversationId}" TextWrapping="Wrap"/>
+                  <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-sign-in-device].Text}" Classes="InspectorRowDetail"/>
+                  <innvt:LiveTextBlock Text="{Binding PeerChatConversationRemovalAccount.Original.Provider.DeviceId}" TextWrapping="Wrap"/>
+                  <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-sign-in-device-help].Text}"
+                                      Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                </StackPanel>
+              </Expander>
+              <Expander Header="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope].Text}"
+                        IsExpanded="False" HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="{x:Static design:DesignMetrics.GapMedium}">
+                  <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope-local].Text}" Classes="InspectorRowTitle"/>
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope-local-help].Text}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                  <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope-elsewhere].Text}" Classes="InspectorRowTitle"/>
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope-elsewhere-help].Text}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                  <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope-backups].Text}" Classes="InspectorRowTitle"/>
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope-backups-help].Text}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                  <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope-journal].Text}" Classes="InspectorRowTitle"/>
+                    <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-conversation-removal-scope-journal-help].Text}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </StackPanel>
+              </Expander>
+            </StackPanel>
+            <innvt:LiveTextBlock Text="{Binding PeerChatAccountRemovalDetail}" Classes="InspectorRowTitle" TextWrapping="Wrap"
+                                IsVisible="{Binding IsPeerChatAccountRemovalReviewOpen}"/>
+            <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.local-account-removal-help].Text}"
+                                Classes="InspectorRowDetail" TextWrapping="Wrap" IsVisible="{Binding IsPeerChatAccountRemovalReviewOpen}"/>
+            <CheckBox Content="{Binding ShellLocalization[peer-chat.remove-original-credential].Text}"
+                      IsChecked="{Binding PeerChatRemoveOriginalCredential}" IsEnabled="{Binding IsPeerChatAccountRemovalReviewOpen}"
+                      IsVisible="{Binding IsPeerChatAccountRemovalReviewOpen}"
+                      AutomationProperties.HelpText="{Binding ShellLocalization[peer-chat.original-credential-removal-help].Text}"/>
+            <innvt:LiveTextBlock Text="{Binding ShellLocalization[peer-chat.original-credential-removal-help].Text}"
+                                Classes="InspectorRowDetail" TextWrapping="Wrap" IsVisible="{Binding IsPeerChatAccountRemovalReviewOpen}"/>
+            <WrapPanel>
+              <Button Content="{Binding PeerChatLocalHistoryRemovalConfirmLabel}" Command="{Binding PeerChatLocalHistoryRemovalConfirmCommand}"/>
+              <Button Content="{Binding ShellLocalization[peer-chat.cancel].Text}" Command="{Binding CancelPeerChatLocalHistoryRemovalCommand}"/>
+            </WrapPanel>
+          </StackPanel>
+          <Expander x:Name="PeerChatReadinessExpander"
+                    Header="E2EE Device Trust, Key Backup &amp; Calls Readiness"
+                    HorizontalContentAlignment="Stretch"
+                    IsExpanded="False">
+            <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+              <innvt:LiveTextBlock Text="{Binding PeerChatE2eeTrustSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                                  AutomationProperties.Name="E2EE device trust readiness"/>
+              <innvt:LiveTextBlock Text="{Binding PeerChatKeyBackupStatus}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                                  AutomationProperties.Name="Room-key backup readiness"/>
+              <innvt:LiveTextBlock Text="{Binding PeerChatCallsReadinessSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                                  AutomationProperties.Name="Real-time calls readiness"/>
+              <innvt:LiveTextBlock Text="{Binding PeerChatScreenShareGuardSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"
+                                  AutomationProperties.Name="Screen-share privacy boundary"/>
+              <Button Content="Check Prejoin &amp; Key Readiness"
+                      Command="{Binding EvaluatePeerChatPrejoinReadinessCommand}"
+                      AutomationProperties.Name="Check E2EE and calls prejoin readiness"
+                      AutomationProperties.HelpText="Evaluates local E2EE trust, key backup state, and fail-closed call capability without capturing audio, video, or screen."/>
+            </StackPanel>
+          </Expander>
+        </StackPanel>
+      </ScrollViewer>
+    </Expander>
+    <chat:ChatView x:Name="PeerChat" Grid.Row="2" Presentation="{Binding PeerChatPresentation}" Mode="{Binding PeerChatViewMode}" IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"/>
+    <WrapPanel Grid.Row="3">
+      <innvt:LiveTextBlock Text="{Binding PeerChatJournalLinkCaption}" TextWrapping="Wrap"/>
+      <Button Content="{Binding ShellLocalization[journal.link-peer-conversation].Text}" Command="{Binding LinkPeerChatConversationToJournalCommand}"
+              IsVisible="{Binding IsPeerChatJournalLinkChoiceActive}"/>
+      <Button Content="{Binding ShellLocalization[journal.find-peer-chat-notes].Text}" Command="{Binding FindPeerChatJournalNotesCommand}"
+              AutomationProperties.Name="{Binding ShellLocalization[journal.find-peer-chat-notes].Text}"
+              AutomationProperties.HelpText="{Binding ShellLocalization[journal.find-peer-chat-notes-help].Text}"
+              ToolTip.Tip="{Binding ShellLocalization[journal.find-peer-chat-notes-help].Text}"/>
+      <Button Content="{Binding ShellLocalization[peer-chat.history].Text}" Command="{Binding ShowPeerChatHistoryCommand}"/>
+      <Button Content="{Binding ShellLocalization[peer-chat.back-to-messages].Text}" Command="{Binding ClosePeerChatHistoryCommand}"/>
+      <Button Content="{Binding ShellLocalization[peer-chat.previous-conversations].Text}" Command="{Binding PreviousPeerChatConversationsCommand}"/>
+      <Button Content="{Binding ShellLocalization[peer-chat.next-conversations].Text}" Command="{Binding NextPeerChatConversationsCommand}"/>
+      <Button Content="{Binding ShellLocalization[peer-chat.previous-messages].Text}" Command="{Binding PreviousPeerChatMessagesCommand}"/>
+      <Button Content="{Binding ShellLocalization[peer-chat.next-messages].Text}" Command="{Binding NextPeerChatMessagesCommand}"/>
+    </WrapPanel>
+  </Grid>
+</UserControl>

@@ -13,6 +13,10 @@ public sealed class SystemOAuthBrowserLauncher : IOAuthBrowserLauncher
     {
         ArgumentNullException.ThrowIfNull(authorizationUri);
         cancellationToken.ThrowIfCancellationRequested();
+        if (MobileOAuthAdmission.IsUnavailable)
+        {
+            throw new OAuthConfigurationException(MobileOAuthAdmission.UnavailableMessage);
+        }
 
         ProcessStartInfo startInfo;
         if (OperatingSystem.IsMacOS())

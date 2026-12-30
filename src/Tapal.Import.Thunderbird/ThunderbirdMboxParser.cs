@@ -3,11 +3,23 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Tapal.Core.Domain;
 using Tapal.Core.Mime;
+using Tapal.Mime;
+using Tapal.Platform;
 
 namespace Tapal.Import.Thunderbird;
 
 public sealed class ThunderbirdMboxParser
 {
+    // This compatibility API materializes text and attachments in memory. The
+    // production Thunderbird importer uses the separate owned-byte pipeline.
+    private const int MaximumSourceBytes = 32 * 1024 * 1024;
+    private const int MaximumRecordBytes = 8 * 1024 * 1024;
+    private const int MaximumMessages = 4096;
+    private const int MaximumDecodedBytes = 16 * 1024 * 1024;
+    private static readonly MimeImportLimits MimeLimits = new(
+        MaximumRecordBytes, 64, 4096, MaximumRecordBytes,
+        MaximumDecodedBytes, 4 * 1024 * 1024);
+
     public async Task<IReadOnlyList<MailMessage>> ParseMboxAsync(
         string path,
         string accountId,
@@ -55,7 +67,7 @@ public sealed class ThunderbirdMboxParser
     {
         await foreach (var raw in EnumerateRawMboxMessagesAsync(path, maxMessages, cancellationToken))
         {
-            yield return ToParsedMessage(raw, accountId, folderId);
+            yield return await ToParsedMessageAsync(raw, accountId, folderId, cancellationToken);
         }
     }
 
@@ -70,48 +82,59 @@ public sealed class ThunderbirdMboxParser
             yield break;
         }
 
-        await using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            bufferSize: 81920,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
-        var current = new StringBuilder();
-        var yielded = 0;
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        var source = await ReadBoundedSourceAsync(path, MaximumSourceBytes, cancellationToken);
+        try
         {
-            if (line.StartsWith("From ", StringComparison.Ordinal) && current.Length > 0)
+            using var reader = new StreamReader(new MemoryStream(source, writable: false),
+                detectEncodingFromByteOrderMarks: true);
+            var current = new StringBuilder();
+            var yielded = 0;
+            while (await reader.ReadLineAsync(cancellationToken) is { } line)
             {
-                var raw = current.ToString().TrimEnd('\r', '\n');
-                current.Clear();
-                if (!string.IsNullOrWhiteSpace(raw))
+                if (line.StartsWith("From ", StringComparison.Ordinal) && current.Length > 0)
                 {
-                    yield return raw;
-                    yielded++;
-                    if (yielded >= limit)
+                    var raw = current.ToString().TrimEnd('\r', '\n');
+                    current.Clear();
+                    if (!string.IsNullOrWhiteSpace(raw))
                     {
-                        yield break;
+                        if (yielded == MaximumMessages)
+                            throw new InvalidDataException("The legacy Thunderbird parser exceeds its message-count limit.");
+                        EnsureRecordBound(raw);
+                        yield return raw;
+                        yielded++;
+                        if (yielded >= limit)
+                        {
+                            yield break;
+                        }
                     }
+
+                    continue;
                 }
 
-                continue;
+                if (!line.StartsWith("From ", StringComparison.Ordinal))
+                {
+                    var bodyLine = line.StartsWith(">From ", StringComparison.Ordinal) ? line[1..] : line;
+                    if (bodyLine.Length > MaximumRecordBytes - current.Length - Environment.NewLine.Length)
+                        throw new InvalidDataException("A legacy Thunderbird MBOX record exceeds its character limit.");
+                    current.AppendLine(bodyLine);
+                }
             }
 
-            if (!line.StartsWith("From ", StringComparison.Ordinal))
+            if (current.Length > 0 && yielded < limit)
             {
-                current.AppendLine(line.StartsWith(">From ", StringComparison.Ordinal) ? line[1..] : line);
+                var raw = current.ToString().TrimEnd('\r', '\n');
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    if (yielded == MaximumMessages)
+                        throw new InvalidDataException("The legacy Thunderbird parser exceeds its message-count limit.");
+                    EnsureRecordBound(raw);
+                    yield return raw;
+                }
             }
         }
-
-        if (current.Length > 0 && yielded < limit)
+        finally
         {
-            var raw = current.ToString().TrimEnd('\r', '\n');
-            if (!string.IsNullOrWhiteSpace(raw))
-            {
-                yield return raw;
-            }
+            CryptographicOperations.ZeroMemory(source);
         }
     }
 
@@ -131,17 +154,34 @@ public sealed class ThunderbirdMboxParser
         string folderId,
         CancellationToken cancellationToken)
     {
-        var content = await File.ReadAllTextAsync(path, cancellationToken);
-        return ToParsedMessage(content, accountId, folderId);
+        var content = await ReadBoundedTextAsync(path, MaximumRecordBytes, cancellationToken);
+        return await ToParsedMessageAsync(content, accountId, folderId, cancellationToken);
     }
 
-    private static ThunderbirdParsedMessage ToParsedMessage(
+    private static async Task<ThunderbirdParsedMessage> ToParsedMessageAsync(
         string raw,
         string accountId,
-        string folderId)
+        string folderId,
+        CancellationToken cancellationToken)
     {
-        var fallbackId = $"raw-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NormalizeRaw(raw)))).ToLowerInvariant()}";
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureRecordBound(raw);
+        // The legacy string parser has no decoded-byte or entity admission. Run
+        // the bounded byte parser first, then verify its eventual legacy output.
+        var encoded = Encoding.UTF8.GetBytes(raw);
+        try
+        {
+            using var admitted = await ByteMimeParser.ParseAsync(encoded, MimeLimits, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(encoded);
+        }
+        var fallbackId = $"raw-{Convert.ToHexString(HashUtf8(NormalizeRaw(raw))).ToLowerInvariant()}";
         var parsed = SimpleMimeParser.Parse(raw, fallbackId);
+        EnsureDecodedBound(parsed);
+        cancellationToken.ThrowIfCancellationRequested();
         var providerMessageId = string.Equals(parsed.MessageId, fallbackId, StringComparison.Ordinal)
             ? null
             : parsed.MessageId;
@@ -173,10 +213,90 @@ public sealed class ThunderbirdMboxParser
             parsed.Attachments);
     }
 
+    private static void EnsureRecordBound(string raw)
+    {
+        if (raw.Length > MaximumRecordBytes || Encoding.UTF8.GetByteCount(raw) > MaximumRecordBytes)
+            throw new InvalidDataException("A legacy Thunderbird MIME record exceeds its byte limit.");
+    }
+
+    private static void EnsureDecodedBound(ParsedMimeMessage parsed)
+    {
+        long total = Encoding.UTF8.GetByteCount(parsed.MessageId) +
+            Encoding.UTF8.GetByteCount(parsed.From) +
+            Encoding.UTF8.GetByteCount(parsed.Subject) +
+            Encoding.UTF8.GetByteCount(parsed.PlainTextBody);
+        foreach (var address in parsed.To) total += Encoding.UTF8.GetByteCount(address);
+        foreach (var address in parsed.Cc) total += Encoding.UTF8.GetByteCount(address);
+        foreach (var address in parsed.Bcc) total += Encoding.UTF8.GetByteCount(address);
+        if (parsed.HtmlBody is not null) total += Encoding.UTF8.GetByteCount(parsed.HtmlBody);
+        if (total > MaximumDecodedBytes)
+            throw new InvalidDataException("A legacy Thunderbird MIME projection exceeds its decoded-byte limit.");
+        foreach (var attachment in parsed.Attachments)
+        {
+            if (attachment.Content.Length > MaximumRecordBytes)
+                throw new InvalidDataException("A legacy Thunderbird attachment exceeds its decoded-byte limit.");
+            total += attachment.Content.Length;
+            if (total > MaximumDecodedBytes)
+                throw new InvalidDataException("A legacy Thunderbird MIME projection exceeds its decoded-byte limit.");
+        }
+    }
+
+    private static async Task<string> ReadBoundedTextAsync(string path, int maximumBytes,
+        CancellationToken cancellationToken)
+    {
+        var bytes = await ReadBoundedSourceAsync(path, maximumBytes, cancellationToken);
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes, writable: false),
+                detectEncodingFromByteOrderMarks: true);
+            return await reader.ReadToEndAsync(cancellationToken);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    private static async Task<byte[]> ReadBoundedSourceAsync(string path, int maximumBytes,
+        CancellationToken cancellationToken)
+    {
+        await using var source = RegularFileSource.OpenRead(path, maximumBytes, cancellationToken,
+            SourceDirectoryLinkPolicy.Reject);
+        var observedLength = source.Length;
+        if (observedLength < 0 || observedLength > maximumBytes)
+            throw new InvalidDataException("The legacy Thunderbird source changed or exceeds its byte limit.");
+        var length = checked((int)observedLength);
+        var bytes = new byte[length];
+        try
+        {
+            await source.ReadExactlyAsync(bytes, cancellationToken);
+            var probe = new byte[1];
+            try
+            {
+                if (await source.ReadAsync(probe, cancellationToken) != 0)
+                    throw new InvalidDataException("The legacy Thunderbird source changed or exceeds its byte limit.");
+            }
+            finally { CryptographicOperations.ZeroMemory(probe); }
+            return bytes;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            throw;
+        }
+    }
+
     private static string NamespacedMessageId(string accountId, string sourceIdentity)
     {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{accountId}\u001f{sourceIdentity}"));
+        var bytes = HashUtf8($"{accountId}\u001f{sourceIdentity}");
         return $"thunderbird-import-{Convert.ToHexString(bytes)[..24].ToLowerInvariant()}";
+    }
+
+    private static byte[] HashUtf8(string value)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value);
+        try { return SHA256.HashData(bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     private static string NormalizeRaw(string raw) =>
@@ -184,6 +304,12 @@ public sealed class ThunderbirdMboxParser
             .Replace('\r', '\n')
             .TrimEnd('\n');
 
-    private static string FirstLine(string value) =>
-        value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+    private static string FirstLine(string value)
+    {
+        var start = 0;
+        while (start < value.Length && (value[start] == '\r' || value[start] == '\n')) start++;
+        var end = start;
+        while (end < value.Length && value[end] != '\r' && value[end] != '\n') end++;
+        return start == value.Length ? string.Empty : value[start..end];
+    }
 }

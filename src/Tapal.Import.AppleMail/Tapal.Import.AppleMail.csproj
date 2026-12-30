@@ -3,6 +3,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
     <ProjectReference Include="..\Tapal.Data\Tapal.Data.csproj" />
+    <ProjectReference Include="..\Tapal.Mime\Tapal.Mime.csproj" />
+    <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

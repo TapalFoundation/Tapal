@@ -57,7 +57,8 @@ public sealed class NotificationBadgeService
 
     public async Task<NotificationBadgeSnapshot> RefreshAsync(
         string mode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<int, CancellationToken, Task<NotificationDeliveryResult>>? publishBadge = null)
     {
         await refreshGate.WaitAsync(cancellationToken);
         try
@@ -66,7 +67,9 @@ public sealed class NotificationBadgeService
             var now = timeProvider.GetUtcNow();
             if (normalizedMode == NotificationBadgeMode.Off)
             {
-                var cleared = await platformServices.SetBadgeCountAsync(0, cancellationToken);
+                var cleared = await (publishBadge is null
+                    ? platformServices.SetBadgeCountAsync(0, cancellationToken)
+                    : publishBadge(0, cancellationToken));
                 return new NotificationBadgeSnapshot(
                     normalizedMode,
                     0,
@@ -82,9 +85,10 @@ public sealed class NotificationBadgeService
 
             var mailboxState = await badgeStore.GetNotificationBadgeMailboxStateAsync(cancellationToken);
             var enabledAccountIds = (await localStore.ListAccountsAsync(cancellationToken))
-                .Where(account => account.IsEnabled)
+                .Where(account => account.IsEnabled &&
+                    !LegacySampleMailboxIdentity.IsReservedAccountId(account.Id))
                 .Select(account => account.Id)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                .ToHashSet(StringComparer.Ordinal);
             var dueReminders = (await reminderService.ListOpenAsync(cancellationToken))
                 .Where(reminder =>
                     reminder.DueAtUtc <= now &&
@@ -111,7 +115,9 @@ public sealed class NotificationBadgeService
                 _ => needsAttention
             };
             var appliedCount = (int)Math.Clamp(selectedCount, 0, int.MaxValue);
-            var delivery = await platformServices.SetBadgeCountAsync(appliedCount, cancellationToken);
+            var delivery = await (publishBadge is null
+                ? platformServices.SetBadgeCountAsync(appliedCount, cancellationToken)
+                : publishBadge(appliedCount, cancellationToken));
 
             return new NotificationBadgeSnapshot(
                 normalizedMode,

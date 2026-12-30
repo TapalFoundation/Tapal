@@ -48,7 +48,15 @@ public sealed class SecurityAttentionNotificationStateStore
         path = Path.Combine(platformServices.Paths.ConfigDirectory, "security-attention-notifications.json");
     }
 
-    public async Task<SecurityAttentionObservationResult> ObserveAsync(
+    public Task<SecurityAttentionObservationResult> ObserveAsync(
+        IReadOnlyCollection<SecurityAttentionNotificationCandidate> candidates,
+        bool isCompleteSnapshot,
+        bool suppressNewCandidates,
+        DateTimeOffset observedAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ObserveAsyncProfileDocumentCore1(candidates, isCompleteSnapshot, suppressNewCandidates, observedAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<SecurityAttentionObservationResult> ObserveAsyncProfileDocumentCore1(
         IReadOnlyCollection<SecurityAttentionNotificationCandidate> candidates,
         bool isCompleteSnapshot,
         bool suppressNewCandidates,
@@ -59,6 +67,8 @@ public sealed class SecurityAttentionNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var document = await ReadCoreAsync(cancellationToken);
             var baseline = document?.IsInitialized != true || suppressNewCandidates;
             var baselineCutoffUtc = document?.IsInitialized == true
@@ -154,7 +164,13 @@ public sealed class SecurityAttentionNotificationStateStore
         }
     }
 
-    public async Task<bool> MarkDeliveredAsync(
+    public Task<bool> MarkDeliveredAsync(
+        IReadOnlyCollection<SecurityAttentionNotificationCandidate> delivered,
+        DateTimeOffset deliveredAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => MarkDeliveredAsyncProfileDocumentCore2(delivered, deliveredAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<bool> MarkDeliveredAsyncProfileDocumentCore2(
         IReadOnlyCollection<SecurityAttentionNotificationCandidate> delivered,
         DateTimeOffset deliveredAtUtc,
         CancellationToken cancellationToken)
@@ -167,6 +183,8 @@ public sealed class SecurityAttentionNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var document = await ReadCoreAsync(cancellationToken);
             if (document?.IsInitialized != true)
             {
@@ -214,30 +232,32 @@ public sealed class SecurityAttentionNotificationStateStore
         }
     }
 
-    public async Task<IReadOnlyList<SecurityAttentionNotificationState>> ListAsync(
+    public Task<IReadOnlyList<SecurityAttentionNotificationState>> ListAsync(
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ListAsyncProfileDocumentCore3(cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<SecurityAttentionNotificationState>> ListAsyncProfileDocumentCore3(
         CancellationToken cancellationToken) =>
         (await ReadCoreAsync(cancellationToken))?.States ?? [];
 
     private async Task<SecurityAttentionNotificationStateDocument?> ReadCoreAsync(
         CancellationToken cancellationToken)
     {
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
+        var text = await NotificationStateFileReader.ReadExistingTextAsync(path, cancellationToken);
+        if (text is null) return null;
         try
         {
-            var text = await File.ReadAllTextAsync(path, cancellationToken);
-            var document = string.IsNullOrWhiteSpace(text)
-                ? null
-                : AppJsonSerializer.Deserialize<SecurityAttentionNotificationStateDocument>(text, JsonOptions);
-            return document?.SchemaVersion == CurrentSchemaVersion ? document : null;
+            var document = AppJsonSerializer.Deserialize<SecurityAttentionNotificationStateDocument>(text, JsonOptions);
+            if (document is null || document.SchemaVersion != CurrentSchemaVersion || !document.IsInitialized ||
+                document.States is null || document.States.Any(state => state is null ||
+                    string.IsNullOrWhiteSpace(state.MessageFingerprint)))
+                throw NotificationStateFileReader.Unavailable();
+            return document;
         }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+            exception is JsonException or NotSupportedException)
         {
-            return null;
+            throw NotificationStateFileReader.Unavailable();
         }
     }
 

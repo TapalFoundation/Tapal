@@ -1,0 +1,257 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             xmlns:mail="using:Tapal.App.Features.Mail.Subscriptions"
+             xmlns:core="using:Tapal.Core.Contracts"
+             xmlns:design="using:Innvt.Framework.Design"
+             x:Class="Tapal.App.Features.Mail.Subscriptions.ObservedMailingListsView"
+             x:DataType="vm:MainWindowViewModel">
+    <Grid RowDefinitions="Auto,*">
+        <StackPanel Orientation="Horizontal" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+            <Button Classes="InlineMailButton" Command="{Binding OpenMailSubscriptionsCommand}"
+                    Content="{Binding ShellLocalization[mail.subscriptions.saved-tab].Text}"/>
+            <Button Classes="InlineMailButton" Command="{Binding OpenObservedMailingListsCommand}"
+                    Content="{Binding ShellLocalization[mail.observed-lists.title].Text}"/>
+        </StackPanel>
+        <Grid Grid.Row="1">
+            <mail:MailFutureListRoutingView IsVisible="{Binding IsFutureMailRoutingOpen}"/>
+    <Grid RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsObservedMailingListsOpen}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+            <StackPanel>
+                <TextBlock Text="{Binding ShellLocalization[mail.observed-lists.title].Text}"
+                           Classes="PanelTitle"/>
+                <TextBlock Text="{Binding ObservedMailingListsAccountLabel}"
+                           Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="InlineMailButton"
+                    Content="{Binding ShellLocalization[mail.observed-lists.refresh].Text}"
+                    Command="{Binding RefreshObservedMailingListsCommand}"
+                    AutomationProperties.HelpText="{Binding ShellLocalization[mail.observed-lists.refresh-help].Text}"/>
+            <Button Grid.Column="2" Classes="InlineMailButton"
+                    Content="{Binding ShellLocalization[mail.observed-lists.close].Text}"
+                    Command="{Binding CloseObservedMailingListsCommand}"/>
+        </Grid>
+
+        <StackPanel Grid.Row="1" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+            <TextBlock Text="{Binding ObservedMailingListsCoverage}"
+                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="{Binding ObservedMailingListsEvidenceNote}"
+                       Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+            <ComboBox ItemsSource="{Binding ObservedMailingListsSortChoices}"
+                      SelectedItem="{Binding SelectedObservedMailingListsSortChoice}"
+                      IsEnabled="{Binding CanSortObservedMailingLists}"
+                      HorizontalAlignment="Stretch"
+                      AutomationProperties.Name="{Binding ShellLocalization[mail.observed-lists.sort].Text}"/>
+        </StackPanel>
+
+        <Grid Grid.Row="2" RowDefinitions="*,Auto">
+            <ListBox Name="ObservedMailingListsRows"
+                     ItemsSource="{Binding ObservedMailingListRows}"
+                     SelectedItem="{Binding SelectedObservedMailingList}"
+                     AutomationProperties.Name="{Binding ShellLocalization[mail.observed-lists.rows-name].Text}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="mail:ObservedMailingList">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="{Binding ListId}" TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.Name="{Binding ListId}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding MessageCount}"
+                                       Classes="InspectorRowDetail"/>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <Border Grid.Row="1" Classes="InspectorListRow"
+                    IsVisible="{Binding HasSelectedObservedMailingList}">
+                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <TextBlock Text="{Binding SelectedObservedMailingList.ListId}"
+                               Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding ObservedMailingListDetail}"
+                               TextWrapping="Wrap"/>
+                    <Button Name="KeepObservedMailingList" Content="{Binding ShellLocalization[mail.subscriptions.keep].Text}"
+                            Classes="InlineMailButton"
+                            Command="{Binding KeepObservedMailingListCommand}"
+                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.subscriptions.keep-help].Text}"/>
+                    <Button Classes="InlineMailButton" Command="{Binding OpenExistingListMoveCommand}"
+                            Content="{Binding ShellLocalization[mail.existing-list-move.open].Text}"
+                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.existing-list-move.meaning].Text}"/>
+                    <Button Classes="InlineMailButton" Command="{Binding ConfigureFutureMailRoutingCommand}"
+                            Content="{Binding ShellLocalization[mail.future-routing.open].Text}"
+                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.future-routing.open-help].Text}"/>
+                    <Button Content="{Binding ShellLocalization[mail.observed-lists.open-source].Text}"
+                            Classes="InlineMailButton"
+                            Command="{Binding OpenObservedMailingListSourceCommand}"
+                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.observed-lists.open-source-help].Text}"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <StackPanel Grid.Row="3" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+            <TextBlock Text="{Binding ObservedMailingListsStatus}"
+                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <Button Content="{Binding ShellLocalization[mail.observed-lists.more].Text}"
+                    Classes="InlineMailButton"
+                    IsVisible="{Binding CanExpandObservedMailingLists}"
+                    Command="{Binding ExpandObservedMailingListsCommand}"/>
+        </StackPanel>
+    </Grid>
+    <Grid RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsSavedMailSubscriptionsOpen}">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+            <TextBlock Classes="PanelTitle" Text="{Binding ShellLocalization[mail.subscriptions.title].Text}"/>
+            <Button Grid.Column="1" Classes="InlineMailButton" Command="{Binding RefreshMailSubscriptionsCommand}"
+                    Content="{Binding ShellLocalization[mail.observed-lists.refresh].Text}"
+                    AutomationProperties.HelpText="{Binding ShellLocalization[mail.subscriptions.refresh-help].Text}"/>
+            <Button Grid.Column="2" Classes="InlineMailButton" Command="{Binding CloseObservedMailingListsCommand}"
+                    Content="{Binding ShellLocalization[mail.observed-lists.close].Text}"/>
+        </Grid>
+        <StackPanel Grid.Row="1" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+            <TextBlock Text="{Binding ShellLocalization[mail.subscriptions.evidence-note].Text}" TextWrapping="Wrap"
+                       Classes="InspectorRowDetail"/>
+            <TextBlock Text="{Binding SavedMailSubscriptionCoverage}" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding SavedMailSubscriptionFilterCaption}" Classes="InspectorRowDetail"/>
+            <StackPanel IsVisible="{Binding IsSavedMailSubscriptionMatchingChoicesOpen}"
+                        Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                <TextBlock Text="{Binding SavedMailSubscriptionMatchingTitle}" TextWrapping="Wrap" Classes="InspectorRowTitle"/>
+                <TextBlock Text="{Binding SavedMailSubscriptionMatchingSummary}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding SavedMailSubscriptionMatchingWarning}" TextWrapping="Wrap"
+                           IsVisible="{Binding HasMultipleSavedMailSubscriptionChoices}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock Text="{Binding ShellLocalization[mail.subscriptions.matching-filter-help].Text}"
+                           Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                <Button Classes="InlineMailButton" Command="{Binding ShowAllMailSubscriptionsCommand}"
+                        Content="{Binding ShellLocalization[mail.subscriptions.matching-all-lists].Text}"/>
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding MailSubscriptionStateFilterChoices}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate><DataTemplate x:DataType="mail:MailSubscriptionTrackingChoice">
+                    <Button Classes="InlineMailButton" Content="{Binding Label}"
+                            Command="{ReflectionBinding $parent[UserControl].DataContext.ApplyMailSubscriptionStateFilterCommand}"
+                            CommandParameter="{Binding}" AutomationProperties.Name="{Binding Label}"/>
+                </DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+        <Grid Grid.Row="2" RowDefinitions="*,Auto">
+            <ListBox Name="SavedMailSubscriptionRows" ItemsSource="{Binding SavedMailSubscriptionRows}" SelectedItem="{Binding SelectedSavedMailSubscription}"
+                     AutomationProperties.Name="{Binding ShellLocalization[mail.subscriptions.rows-name].Text}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="core:MailSubscriptionEntrySnapshot">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Entry.ListId}" TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.Name="{Binding Entry.ListId}"/>
+                            <TextBlock Text="{Binding Entry.AccountId}" TextTrimming="CharacterEllipsis"
+                                       Classes="InspectorRowDetail"/>
+                            <TextBlock Classes="InspectorRowDetail" x:CompileBindings="False">
+                                <TextBlock.Text><MultiBinding Converter="{x:Static mail:MailSubscriptionUserMarkPresentation.Instance}" ConverterParameter="state">
+                                    <Binding/><Binding Path="$parent[UserControl].DataContext.ShellLocalization"/>
+                                </MultiBinding></TextBlock.Text>
+                            </TextBlock>
+                            <TextBlock Classes="InspectorRowDetail" x:CompileBindings="False">
+                                <TextBlock.Text><MultiBinding Converter="{x:Static mail:MailSubscriptionUserMarkPresentation.Instance}" ConverterParameter="provenance">
+                                    <Binding/><Binding Path="$parent[UserControl].DataContext.ShellLocalization"/>
+                                </MultiBinding></TextBlock.Text>
+                            </TextBlock>
+                            <TextBlock Text="{ReflectionBinding $parent[UserControl].DataContext.ShellLocalization[mail.subscriptions.history-row].Text}"
+                                       Classes="InspectorRowDetail">
+                                <TextBlock.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                        <Binding Path="!AccountCurrent"/>
+                                        <Binding Path="!SourceOriginMatchesCurrentDatabase"/>
+                                    </MultiBinding>
+                                </TextBlock.IsVisible>
+                            </TextBlock>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <Border Grid.Row="1" Classes="InspectorListRow" IsVisible="{Binding HasSelectedSavedMailSubscription}">
+                <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                    <TextBlock Text="{Binding SelectedSavedMailSubscription.Entry.ListId}"
+                               Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SavedMailSubscriptionUserMarkDetail}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding ShellLocalization[mail.subscriptions.tracking-only].Text}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                    <ComboBox ItemsSource="{Binding MailSubscriptionUserMarkChoices}" SelectedItem="{Binding SelectedMailSubscriptionUserMarkChoice}"
+                              IsEnabled="{Binding CanForgetSavedMailSubscription}"
+                              AutomationProperties.Name="{Binding ShellLocalization[mail.subscriptions.choose-user-state].Text}"/>
+                    <WrapPanel>
+                        <Button Classes="InlineMailButton" Command="{Binding SetMailSubscriptionUserMarkCommand}"
+                                Content="{Binding ShellLocalization[mail.subscriptions.save-user-mark].Text}"/>
+                        <Button Classes="InlineMailButton" Command="{Binding ClearMailSubscriptionUserMarkCommand}"
+                                Content="{Binding ShellLocalization[mail.subscriptions.clear-user-mark].Text}"/>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding SavedMailSubscriptionDetail}" TextWrapping="Wrap"/>
+                    <Button Classes="InlineMailButton" Command="{Binding OpenExistingListMoveCommand}"
+                            Content="{Binding ShellLocalization[mail.existing-list-move.open].Text}"
+                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.existing-list-move.meaning].Text}"/>
+                    <Button Classes="InlineMailButton" Command="{Binding ConfigureFutureMailRoutingCommand}"
+                            Content="{Binding ShellLocalization[mail.future-routing.open].Text}"
+                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.future-routing.open-help].Text}"/>
+                    <Button Classes="InlineMailButton" Command="{Binding ReviewMatchingMailSubscriptionsCommand}"
+                            Content="{Binding ShellLocalization[mail.subscriptions.matching-open].Text}"
+                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.subscriptions.matching-open-help].Text}"/>
+                    <Button Classes="InlineMailButton" Command="{Binding ReadSavedMailSubscriptionLocalMetricsCommand}"
+                            Content="{Binding ShellLocalization[mail.subscriptions.metrics-open].Text}"
+                            AutomationProperties.HelpText="{Binding ShellLocalization[mail.subscriptions.metrics-help].Text}"/>
+                    <TextBlock Text="{Binding SavedMailSubscriptionLocalMetricsStatus}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <Expander IsVisible="{Binding HasSavedMailSubscriptionLocalMetrics}"
+                              Header="{Binding ShellLocalization[mail.subscriptions.metrics-heading].Text}" IsExpanded="True">
+                        <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                            <TextBlock Text="{Binding SavedMailSubscriptionLocalMetricsSummary}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding SavedMailSubscriptionLocalMetricsDates}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding SavedMailSubscriptionLocalMetricsWindow}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding SavedMailSubscriptionLocalMetricsCoverage}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                            <TextBlock Text="{Binding SavedMailSubscriptionLocalMetricsUnknowns}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                            <TextBlock Text="{Binding SavedMailSubscriptionLocalFolderCoverage}" TextWrapping="Wrap"/>
+                            <ListBox ItemsSource="{Binding SavedMailSubscriptionLocalFolderRows}" MaxHeight="180"
+                                     AutomationProperties.Name="{Binding ShellLocalization[mail.subscriptions.metrics-folders-name].Text}">
+                                <ListBox.ItemTemplate><DataTemplate x:DataType="vm:MailSubscriptionLocalFolderPresentation">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FolderId}"/>
+                                        <TextBlock Text="{Binding Counts}" TextWrapping="Wrap" Classes="InspectorRowDetail"/>
+                                    </StackPanel>
+                                </DataTemplate></ListBox.ItemTemplate>
+                            </ListBox>
+                            <WrapPanel>
+                                <Button Classes="InlineMailButton" Command="{Binding ReadPreviousMailSubscriptionFolderPageCommand}"
+                                        Content="{Binding ShellLocalization[mail.subscriptions.metrics-folders-previous].Text}"/>
+                                <Button Classes="InlineMailButton" Command="{Binding ReadNextMailSubscriptionFolderPageCommand}"
+                                        Content="{Binding ShellLocalization[mail.subscriptions.metrics-folders-next].Text}"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Expander>
+                    <StackPanel Orientation="Horizontal" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                        <Button Classes="InlineMailButton" Command="{Binding OpenSavedMailSubscriptionSourceCommand}"
+                                Content="{Binding ShellLocalization[mail.observed-lists.open-source].Text}"
+                                AutomationProperties.HelpText="{Binding ShellLocalization[mail.subscriptions.source-help].Text}"/>
+                        <Button Classes="InlineMailButton" Command="{Binding RequestForgetSavedMailSubscriptionCommand}"
+                                Content="{Binding ShellLocalization[mail.subscriptions.forget].Text}"
+                                AutomationProperties.HelpText="{Binding ShellLocalization[mail.subscriptions.forget-help].Text}"/>
+                    </StackPanel>
+                    <Border Name="ForgetMailSubscriptionConfirmation" Classes="InspectorListRow" IsVisible="{Binding IsSavedMailSubscriptionForgetConfirmationOpen}">
+                        <StackPanel Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                            <TextBlock Text="{Binding ShellLocalization[mail.subscriptions.forget-confirmation].Text}"
+                                       TextWrapping="Wrap"/>
+                            <StackPanel Orientation="Horizontal" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                                <Button Classes="InlineMailButton" Command="{Binding ConfirmForgetSavedMailSubscriptionCommand}"
+                                        Content="{Binding ShellLocalization[mail.subscriptions.confirm-forget].Text}"/>
+                                <Button Classes="InlineMailButton" Command="{Binding CancelForgetSavedMailSubscriptionCommand}"
+                                        Content="{Binding ShellLocalization[mail.subscriptions.keep-tracking].Text}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </Grid>
+        <StackPanel Grid.Row="3" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+            <TextBlock Text="{Binding ObservedMailingListsStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <StackPanel Orientation="Horizontal" Spacing="{x:Static design:DesignMetrics.GapSmall}">
+                <Button Classes="InlineMailButton" Command="{Binding ReadPreviousMailSubscriptionPageCommand}"
+                        Content="{Binding ShellLocalization[mail.subscriptions.previous].Text}"/>
+                <Button Classes="InlineMailButton" Command="{Binding ReadNextMailSubscriptionPageCommand}"
+                        Content="{Binding ShellLocalization[mail.subscriptions.next].Text}"/>
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

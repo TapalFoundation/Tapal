@@ -2,6 +2,11 @@
 
 Date: 2026-07-17
 
+Blob-read behavior updated: 2026-09-24 (source reviewed; executable validation pending).
+
+Provider Stop journal classification updated: 2026-09-29 (source reviewed;
+export and package validation pending).
+
 ## Policy
 
 Tapal classifies local persistence by payload, not by file extension. Mail
@@ -22,7 +27,8 @@ platform secret store. The development file-secret fallback is not used by
 | Payload | Storage | Protection and failure behavior |
 | --- | --- | --- |
 | Mail database, contacts, calendars, operations, audit | `tapal.db` and sidecars | SQLCipher with an OS-backed key; database directory `0700`, database/WAL/SHM `0600` |
-| Raw MIME and attachment bytes | blob root | Chunked AES-256-GCM `TAPBLB01` records with per-path binding, authenticated terminal record, plaintext SHA-256, atomic write-through replacement, lazy legacy migration, and missing-key/tamper fail-closed behavior |
+| Provider-content Stop journal and compact retired receipts | `tapal.db`, WAL, SHM, and preserved encrypted database copies | Operation IDs, exact account/incarnation witnesses, fetch tokens, issuer timestamps, per-ticket outcomes, and retired token reservations are private SQLCipher material. Ordinary live-row retirement does not erase records already captured in an encrypted backup or recovery copy |
+| Raw MIME and attachment bytes | blob root | New encrypted writes use chunked AES-256-GCM `TAPBLB02`, per-path binding, an authenticated terminal and plaintext SHA-256. Supported legacy plaintext/v1 reads preserve their on-disk bytes; reads do not migrate. Recognized encrypted data requires its existing key and successful authentication |
 | Account configuration and embedded identities | `mail-accounts.json` | AES-256-GCM plus existing process/cross-process lock and crash-safe replacement |
 | Composer recovery, templates, identities, saved searches | their private JSON documents | Independent AES-256-GCM keys, typed legacy migration, last-issued-write sequencing, atomic write-through replacement, and visible hold without overwrite |
 | Mail reminders and user-authored reminder defaults | `mail-reminders.json`, `mail-reminder-preferences.json` | Independent AES-256-GCM keys; save/reset authenticates retained data before mutation |
@@ -31,9 +37,11 @@ platform secret store. The development file-secret fallback is not used by
 | Mail rules | `tapal-mail-rules.json` | Internal rules encrypted; explicit import/export remains reviewed plaintext |
 | Contact merge decisions | `contact-merge-resolutions.json` | Encrypts addresses, provider/contact IDs, and notes; account removal authenticates decisions before any revocation or deletion |
 | Calendar reminder delivery history | `calendar-reminder-notifications.json` | Encrypts external/event IDs, occurrence timestamps, and delivery keys; corruption is retained and reminders are visibly held |
-| Imported local-model references | `local-models.json` | Encrypts user-selected filesystem paths; tamper/missing-key state is held without replacing the registry |
+| Legacy imported local-model references | `local-models.json` | Encrypts user-selected filesystem paths; tamper/missing-key state is held without replacing the registry. Under the current goal these are unresolved migration metadata, not authority to read, hash, census, export, execute, or delete weights; retiring the existing model-file controls remains pending |
 | Provider contact-photo metadata | each cached photo `.json` companion | Encrypts account/provider/contact/external IDs and is cryptographically bound to the hashed cache path |
 | Local Tasks | dedicated task database and retained legacy document | SQLCipher production database; AES-256-GCM legacy recovery evidence |
+
+Legacy plaintext can remain in the blob root even when encryption is configured. Ordinary reads no longer convert plaintext or v1 blobs. Android still rejects v1; opening a blob on desktop does not convert it. An explicit safe conversion workflow remains pending. The bounded import/rollback verification reader retains its stricter authenticated-format requirement. Store initialization may still initialize keys/schema; only the blob read primitive is nonmutating. Earlier dated mobile evidence describes the prior migration behavior and does not validate this change.
 
 All encrypted private-document writes use write-through temporary files, disk
 flush, atomic replacement, owner-only permissions, typed validation, and
@@ -54,6 +62,13 @@ action and use atomic `0600` writes:
 
 These files are not automatic backups. Their UI and audit state must continue
 to say whether mail/provider state changed and where the local copy was placed.
+The account-settings backup contains addresses, login usernames, identities,
+aliases, and connection settings, not passwords, OAuth tokens, Stop journal
+rows, fetch tokens, or operation receipts. The redacted diagnostics bundle does not
+read Stop journal tables; its audit-detail field is redacted before export.
+The current in-memory Stop Activity Audit uses an account ID and aggregate
+outcome description, never a ticket token or operation ID. That UI log is not
+the durable Stop receipt and cannot establish historical effect completion.
 
 ## Owner-Only Operational State
 

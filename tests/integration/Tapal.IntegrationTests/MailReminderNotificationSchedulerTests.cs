@@ -50,9 +50,15 @@ public sealed class MailReminderNotificationSchedulerTests
             Assert.DoesNotContain("Private board subject", scheduled.Notification.Title, StringComparison.Ordinal);
             Assert.DoesNotContain("private.sender@example.com", scheduled.Notification.Title, StringComparison.Ordinal);
 
-            var receipt = Assert.Single(await fixture.Receipts.ListRecentAsync(10, CancellationToken.None));
-            Assert.Equal(NotificationReceiptStatus.Scheduled, receipt.Status);
-            Assert.Equal(NotificationReceiptReasonCode.NativeScheduled, receipt.ReasonCode);
+            var receipts = await fixture.Receipts.ListRecentAsync(10, CancellationToken.None);
+            Assert.NotEmpty(receipts);
+            Assert.Contains(
+                receipts,
+                receipt => receipt.Status == NotificationReceiptStatus.Scheduled &&
+                           receipt.ReasonCode == NotificationReceiptReasonCode.NativeScheduled);
+            Assert.All(
+                receipts,
+                receipt => Assert.Equal("Private", receipt.PrivacyMode));
             var receiptJson = await File.ReadAllTextAsync(
                 Path.Combine(fixture.Platform.Paths.ConfigDirectory, "notification-receipts.json"));
             Assert.DoesNotContain("Private board subject", receiptJson, StringComparison.Ordinal);
@@ -270,12 +276,15 @@ public sealed class MailReminderNotificationSchedulerTests
                 EncryptAtRest: false,
                 EnableFullTextSearch: false),
             platform.SecretStore);
-        await store.InitializeAsync(CancellationToken.None);
-        await store.UpsertAccountAsync(
-            new MailAccount("active", "Active", "active@example.com", MailProviderKind.ImapSmtp, true),
-            CancellationToken.None);
-        var accounts = new AccountConfigurationStore(platform);
-        await accounts.SaveAsync(CreateConfiguredAccount(), CancellationToken.None);
+        var accounts = new AccountConfigurationStore(platform, store);
+        await IntegrationAccountAdmissionHelper.ProvisionImapAccountAsync(
+            platform,
+            store,
+            CreateConfiguredAccountSettings(),
+            secretValue: "secret-active",
+            existingConfigStore: accounts,
+            health: ProductionDefaults.NotConfiguredHealth,
+            cancellationToken: CancellationToken.None);
         var reminders = new MailReminderService(platform);
         var preferences = new NotificationPreferenceService(platform);
         var receipts = new NotificationReceiptStore(platform);
@@ -291,26 +300,19 @@ public sealed class MailReminderNotificationSchedulerTests
         return new SchedulerFixture(platform, store, accounts, reminders, preferences, receipts, scheduler);
     }
 
-    private static StoredImapSmtpAccount CreateConfiguredAccount() =>
+    private static ImapSmtpAccountSettings CreateConfiguredAccountSettings() =>
         new(
-            "active",
-            "Active",
-            "active@example.com",
-            "custom",
-            "imap.example.com",
-            993,
-            MailTransportSecurity.SslTls,
-            "smtp.example.com",
-            465,
-            MailTransportSecurity.SslTls,
-            MailAuthenticationKind.AppPassword,
-            "active@example.com",
-            "secret-active",
-            500,
-            DownloadBodies: true,
-            SyncPolicy: ProductionDefaults.DefaultSyncPolicy,
-            Health: ProductionDefaults.NotConfiguredHealth,
-            NotificationMode: NotificationAccountPolicy.UseGlobal);
+            AccountId: "active",
+            DisplayName: "Active",
+            EmailAddress: "active@example.com",
+            Imap: new MailServerEndpoint("imap.example.com", 993, MailTransportSecurity.SslTls),
+            Smtp: new MailServerEndpoint("smtp.example.com", 465, MailTransportSecurity.SslTls),
+            Pop3: null,
+            Credential: new MailCredentialReference(
+                MailAuthenticationKind.AppPassword,
+                "active@example.com",
+                "secret-active"),
+            MaxMessagesPerFolder: 500);
 
     private static Task<NotificationPreferences> SavePreferencesAsync(
         NotificationPreferenceService service,

@@ -15,13 +15,26 @@ public sealed record ProviderDiagnosticItem(
     ProviderDiagnosticSeverity Severity,
     string Detail);
 
+public enum ProviderDiagnosticsCompletion
+{
+    Complete,
+    HeldByPreflight,
+    TimedOut,
+    Cancelled
+}
+
 public sealed record ProviderDiagnosticsReport(
     string Summary,
-    IReadOnlyList<ProviderDiagnosticItem> Items)
+    IReadOnlyList<ProviderDiagnosticItem> Items,
+    ProviderDiagnosticsCompletion Completion = ProviderDiagnosticsCompletion.Complete)
 {
     public int BlockingIssueCount => Items.Count(item => item.Severity == ProviderDiagnosticSeverity.Blocked);
 
     public int WarningCount => Items.Count(item => item.Severity == ProviderDiagnosticSeverity.Warning);
+
+    public bool HasUnavailableLiveChecks => Items.Any(item =>
+        item.Area.StartsWith("Live ", StringComparison.Ordinal) &&
+        item.Severity == ProviderDiagnosticSeverity.Info);
 }
 
 public sealed record ProviderDiagnosticsRequest(
@@ -31,7 +44,11 @@ public sealed record ProviderDiagnosticsRequest(
     MailServerEndpoint Smtp,
     MailAuthenticationKind AuthenticationKind,
     string CredentialUserName = "",
-    string Secret = "");
+    string Secret = "")
+{
+    // Record-generated ToString() would include Secret in incidental logging.
+    public override string ToString() => "ProviderDiagnosticsRequest { [REDACTED] }";
+}
 
 public interface IProviderSetupDiagnosticsService
 {
@@ -61,15 +78,31 @@ public static class ProviderSetupDiagnostics
 
     public static ProviderDiagnosticsReport Summarize(
         string title,
-        IReadOnlyList<ProviderDiagnosticItem> items)
+        IReadOnlyList<ProviderDiagnosticItem> items,
+        ProviderDiagnosticsCompletion completion = ProviderDiagnosticsCompletion.Complete)
     {
         var blockers = items.Count(item => item.Severity == ProviderDiagnosticSeverity.Blocked);
         var warnings = items.Count(item => item.Severity == ProviderDiagnosticSeverity.Warning);
-        var summary = blockers > 0
-            ? $"{title}: {blockers} blocking issue(s), {warnings} warning(s)."
-            : $"{title}: no blockers, {warnings} warning(s).";
+        var unavailableLiveChecks = items.Count(item =>
+            item.Area.StartsWith("Live ", StringComparison.Ordinal) &&
+            item.Severity == ProviderDiagnosticSeverity.Info);
+        var availabilitySuffix = unavailableLiveChecks > 0
+            ? $" {unavailableLiveChecks} live check(s) unavailable."
+            : string.Empty;
+        var summary = completion switch
+        {
+            ProviderDiagnosticsCompletion.HeldByPreflight =>
+                $"{title}: live checks held by {blockers} setup blocker(s); {warnings} warning(s).",
+            ProviderDiagnosticsCompletion.TimedOut =>
+                $"{title}: time limit reached; results are partial ({blockers} blocker(s), {warnings} warning(s)).",
+            ProviderDiagnosticsCompletion.Cancelled =>
+                $"{title}: stopped by you; no complete live result is available.",
+            _ => blockers > 0
+                ? $"{title}: {blockers} blocking issue(s), {warnings} warning(s).{availabilitySuffix}"
+                : $"{title}: no blockers, {warnings} warning(s).{availabilitySuffix}"
+        };
 
-        return new ProviderDiagnosticsReport(summary, items);
+        return new ProviderDiagnosticsReport(summary, items, completion);
     }
 
     private static ProviderDiagnosticItem DiagnoseMxAndDns(ProviderDiagnosticsRequest request)
@@ -108,22 +141,13 @@ public static class ProviderSetupDiagnostics
 
     private static ProviderDiagnosticItem DiagnoseTls(ProviderDiagnosticsRequest request)
     {
-        if (request.Imap.Security == MailTransportSecurity.None ||
-            request.Smtp.Security == MailTransportSecurity.None)
+        if (!MailKitSecurityMapper.IsCredentialTransportSecure(request.Imap.Security) ||
+            !MailKitSecurityMapper.IsCredentialTransportSecure(request.Smtp.Security))
         {
             return new ProviderDiagnosticItem(
                 "TLS validation",
                 ProviderDiagnosticSeverity.Blocked,
-                "One or more servers are configured without TLS. Production account setup requires SSL/TLS or STARTTLS.");
-        }
-
-        if (request.Imap.Security == MailTransportSecurity.Auto ||
-            request.Smtp.Security == MailTransportSecurity.Auto)
-        {
-            return new ProviderDiagnosticItem(
-                "TLS validation",
-                ProviderDiagnosticSeverity.Warning,
-                "Auto security needs a live certificate probe before this account can be certified.");
+                "Choose explicit SSL/TLS or STARTTLS for both servers. Automatic or unencrypted transport cannot carry mail credentials.");
         }
 
         return new ProviderDiagnosticItem(
@@ -161,7 +185,7 @@ public static class ProviderSetupDiagnostics
         return new ProviderDiagnosticItem(
             "SMTP test send",
             ProviderDiagnosticSeverity.Info,
-            $"Tapal will verify authenticated SMTP on {request.Smtp.Host}:{request.Smtp.Port} before the first real send leaves the outbox.");
+            $"Live setup checks can verify SMTP sign-in on {request.Smtp.Host}:{request.Smtp.Port} without sending a message. Run them before sending if you want this check; they are not a send requirement.");
     }
 
     private static ProviderDiagnosticItem DiagnoseAuthenticationGuidance(ProviderDiagnosticsRequest request)
@@ -254,6 +278,7 @@ public static class ProviderSetupDiagnostics
 
 public sealed class LiveProviderSetupDiagnosticsService : IProviderSetupDiagnosticsService
 {
+    private static readonly TimeSpan ReportTimeout = TimeSpan.FromSeconds(30);
     private readonly IProviderNetworkDiagnosticsClient networkDiagnosticsClient;
 
     public LiveProviderSetupDiagnosticsService()
@@ -271,25 +296,58 @@ public sealed class LiveProviderSetupDiagnosticsService : IProviderSetupDiagnost
         ProviderDiagnosticsRequest request,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var preflight = ProviderSetupDiagnostics.Analyze(request);
+        cancellationToken.ThrowIfCancellationRequested();
         var items = preflight.Items.ToList();
         if (preflight.BlockingIssueCount > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             items.Add(new ProviderDiagnosticItem(
                 "Live probe",
                 ProviderDiagnosticSeverity.Warning,
                 "Live DNS, TLS, IMAP, and SMTP probes are skipped until blocking setup fields are fixed."));
-            return ProviderSetupDiagnostics.Summarize("Live provider diagnostics", items);
+            return ProviderSetupDiagnostics.Summarize(
+                "Live provider diagnostics",
+                items,
+                ProviderDiagnosticsCompletion.HeldByPreflight);
         }
 
-        items.Add(await ProbeMxAsync(request, cancellationToken));
-        items.Add(await ProbeDnsAsync(request, cancellationToken));
-        items.Add(await networkDiagnosticsClient.ProbeImapAsync(request, cancellationToken));
-        items.Add(await networkDiagnosticsClient.ProbeSmtpAsync(request, cancellationToken));
-        items.Add(await networkDiagnosticsClient.ProbeImapAuthenticationAsync(request, cancellationToken));
-        items.Add(await networkDiagnosticsClient.ProbeSmtpAuthenticationAsync(request, cancellationToken));
+        using var reportBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        reportBudget.CancelAfter(ReportTimeout);
+        try
+        {
+            var probeToken = reportBudget.Token;
+            items.Add(await AwaitProbeAsync(token => ProbeMxAsync(request, token), probeToken));
+            items.Add(await AwaitProbeAsync(token => ProbeDnsAsync(request, token), probeToken));
+            items.Add(await AwaitProbeAsync(token => networkDiagnosticsClient.ProbeImapAsync(request, token), probeToken));
+            items.Add(await AwaitProbeAsync(token => networkDiagnosticsClient.ProbeSmtpAsync(request, token), probeToken));
+            items.Add(await AwaitProbeAsync(token => networkDiagnosticsClient.ProbeImapAuthenticationAsync(request, token), probeToken));
+            items.Add(await AwaitProbeAsync(token => networkDiagnosticsClient.ProbeSmtpAuthenticationAsync(request, token), probeToken));
+            probeToken.ThrowIfCancellationRequested();
+            return ProviderSetupDiagnostics.Summarize("Live provider diagnostics", items);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && reportBudget.IsCancellationRequested)
+        {
+            items.Add(new ProviderDiagnosticItem(
+                "Live report time limit",
+                ProviderDiagnosticSeverity.Warning,
+                "The 30-second report limit was reached. No further checks were started; the active check was asked to stop. Completed checks are only a partial result."));
+            return ProviderSetupDiagnostics.Summarize(
+                "Live provider diagnostics",
+                items,
+                ProviderDiagnosticsCompletion.TimedOut);
+        }
+    }
 
-        return ProviderSetupDiagnostics.Summarize("Live provider diagnostics", items);
+    private static async Task<ProviderDiagnosticItem> AwaitProbeAsync(
+        Func<CancellationToken, Task<ProviderDiagnosticItem>> probe,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var item = await probe(cancellationToken).WaitAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return item;
     }
 
     private async Task<ProviderDiagnosticItem> ProbeMxAsync(
@@ -297,6 +355,12 @@ public sealed class LiveProviderSetupDiagnosticsService : IProviderSetupDiagnost
         CancellationToken cancellationToken)
     {
         var domain = ProviderSetupDiagnostics.ExtractDomain(request.EmailAddress);
+        // The concrete Linux client queries only nameserver entries from this
+        // file; it cannot claim the host's effective split-DNS resolver view.
+        var resolverScope = networkDiagnosticsClient is MailKitProviderNetworkDiagnosticsClient &&
+            OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid()
+                ? " through a DNS server listed in /etc/resolv.conf"
+                : string.Empty;
         if (domain is null)
         {
             return new ProviderDiagnosticItem(
@@ -313,7 +377,7 @@ public sealed class LiveProviderSetupDiagnosticsService : IProviderSetupDiagnost
                 return new ProviderDiagnosticItem(
                     "Live MX lookup",
                     ProviderDiagnosticSeverity.Warning,
-                    $"No MX records were returned for {domain}; verify the custom server settings before certification.");
+                    $"No MX records were returned for {domain}{resolverScope}; verify the custom server settings before certification.");
             }
 
             var visibleRecords = records
@@ -326,14 +390,22 @@ public sealed class LiveProviderSetupDiagnosticsService : IProviderSetupDiagnost
             return new ProviderDiagnosticItem(
                 "Live MX lookup",
                 ProviderDiagnosticSeverity.Pass,
-                $"MX for {domain}: {string.Join("; ", visibleRecords)}{suffix}.");
+                $"MX for {domain}{resolverScope}: {string.Join("; ", visibleRecords)}{suffix}.");
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (PlatformNotSupportedException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ProviderDiagnosticItem(
+                "Live MX lookup",
+                ProviderDiagnosticSeverity.Info,
+                "Live MX lookup is unavailable on this platform. Check the mail domain and custom server settings with your provider.");
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return new ProviderDiagnosticItem(
                 "Live MX lookup",
                 ProviderDiagnosticSeverity.Warning,
-                $"MX lookup failed before authentication: {exception.Message}");
+                $"MX lookup{resolverScope} could not be completed before authentication. Check the mail domain and network settings.");
         }
     }
 
@@ -359,6 +431,13 @@ public sealed class LiveProviderSetupDiagnosticsService : IProviderSetupDiagnost
             foreach (var host in hosts)
             {
                 var addresses = await networkDiagnosticsClient.ResolveHostAddressesAsync(host, cancellationToken);
+                if (addresses.Length == 0)
+                {
+                    return new ProviderDiagnosticItem(
+                        "Live DNS resolution",
+                        ProviderDiagnosticSeverity.Warning,
+                        "DNS returned no address for a configured mail server. Check both server names and network settings.");
+                }
                 resolutions.Add($"{host}: {addresses.Length} address(es)");
             }
 
@@ -367,12 +446,12 @@ public sealed class LiveProviderSetupDiagnosticsService : IProviderSetupDiagnost
                 ProviderDiagnosticSeverity.Pass,
                 string.Join("; ", resolutions));
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return new ProviderDiagnosticItem(
                 "Live DNS resolution",
                 ProviderDiagnosticSeverity.Warning,
-                $"DNS resolution failed: {exception.Message}");
+                "DNS resolution could not be completed. Check the server names and network settings.");
         }
     }
 }

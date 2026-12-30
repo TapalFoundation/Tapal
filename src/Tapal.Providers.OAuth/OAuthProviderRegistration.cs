@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Tapal.Core.Domain;
 
 namespace Tapal.Providers.OAuth;
 
@@ -25,16 +26,25 @@ public sealed class EnvironmentOAuthProviderRegistrationSource : IOAuthProviderR
         "https://www.googleapis.com/auth/gmail.modify",
         "https://www.googleapis.com/auth/gmail.send",
         "https://www.googleapis.com/auth/gmail.compose",
+        GmailVacationReplyPolicy.SettingsScope, // Optional purpose; baseline requests unchanged.
         "https://www.googleapis.com/auth/contacts",
-        "https://www.googleapis.com/auth/calendar.events"
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "openid",
+        "email"
     };
 
     private static readonly IReadOnlySet<string> MicrosoftScopes = new HashSet<string>(StringComparer.Ordinal)
     {
+        "openid",
+        "profile",
         "offline_access",
         "User.Read",
         "Mail.ReadWrite",
         "Mail.Send",
+        // Optional, explicit native-reply purposes only; NOT baseline requested scopes.
+        "MailboxSettings.Read",
+        "MailboxSettings.ReadWrite",
         "Calendars.ReadWrite",
         "Contacts.ReadWrite"
     };

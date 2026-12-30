@@ -9,9 +9,12 @@ public sealed class TypographyConfigurationTests
     {
         var root = RepositoryRoot();
         var program = File.ReadAllText(Path.Combine(root, "src", "Tapal.Platform.Desktop", "Program.cs"));
+        var desktopIdentity = File.ReadAllText(Path.Combine(root, "src", "Tapal.Platform.Desktop", "TapalDesktopIdentity.cs"));
         var theme = XDocument.Load(Path.Combine(root, "src", "Tapal.UI", "Styles", "TapalTheme.axaml"));
 
-        Assert.Contains(".WithInterFont()", program, StringComparison.Ordinal);
+        Assert.Contains("InnvtDesktopBootstrap.Build<TapalApplication>", program, StringComparison.Ordinal);
+        Assert.Contains("TapalDesktopIdentity.BootstrapOptions", program, StringComparison.Ordinal);
+        Assert.Contains("UseInterFont: true", desktopIdentity, StringComparison.Ordinal);
         Assert.DoesNotContain(theme.Descendants(), element =>
             element.Name.LocalName == "Style" &&
             string.Equals(

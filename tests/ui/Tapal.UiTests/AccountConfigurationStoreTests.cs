@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Tapal.App.Services;
 using Tapal.Core.Domain;
+using Tapal.Data.Store;
+using Tapal.Data.Store.Sqlite;
 using Tapal.Platform;
 using Tapal.Providers.ImapSmtp.Configuration;
 
@@ -11,22 +13,23 @@ public sealed class AccountConfigurationStoreTests
     [Fact]
     public async Task Independent_store_instances_preserve_concurrent_saves_and_removals()
     {
-        using var fixture = new StoreFixture();
-        var stores = Enumerable.Range(0, 24)
-            .Select(_ => new AccountConfigurationStore(fixture.Platform))
-            .ToArray();
+        await using var fixture = await StoreFixture.CreateAsync();
+        var stores = await Task.WhenAll(Enumerable.Range(0, 24)
+            .Select(_ => fixture.CreateIndependentStoreAsync()));
         Directory.CreateDirectory(fixture.Platform.Paths.ConfigDirectory);
         await File.WriteAllTextAsync(
             Path.Combine(fixture.Platform.Paths.ConfigDirectory, ".mail-accounts.interrupted.tmp"),
             "incomplete");
 
         await Task.WhenAll(stores.Select((store, index) =>
-            store.SaveAsync(Account(index), CancellationToken.None)));
+            fixture.SaveAsync(store, Account(index), CancellationToken.None)));
 
         var saved = await stores[0].ListAsync(CancellationToken.None);
         Assert.Equal(24, saved.Count);
         Assert.Equal(24, saved.Select(account => account.AccountId).Distinct(StringComparer.Ordinal).Count());
-        Assert.Empty(TemporaryFiles(fixture.Platform.Paths.ConfigDirectory));
+        Assert.DoesNotContain(
+            TemporaryFiles(fixture.Platform.Paths.ConfigDirectory),
+            path => !path.EndsWith(".mail-accounts.interrupted.tmp", StringComparison.Ordinal));
 
         var configurationPath = Path.Combine(fixture.Platform.Paths.ConfigDirectory, "mail-accounts.json");
         var encrypted = await File.ReadAllTextAsync(configurationPath);
@@ -37,24 +40,30 @@ public sealed class AccountConfigurationStoreTests
         AssertOwnerOnly(configurationPath);
         AssertOwnerOnly(configurationPath + ".lock");
 
-        await Task.WhenAll(Enumerable.Range(0, 12).Select(index =>
-            stores[index].RemoveAsync($"account-{index:D2}", CancellationToken.None)));
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(async index =>
+        {
+            var error = await Assert.ThrowsAsync<NotSupportedException>(() =>
+                fixture.RemoveAsync(stores[index], $"account-{index:D2}", CancellationToken.None));
+            Assert.Contains("exact-operation", error.Message, StringComparison.OrdinalIgnoreCase);
+        }));
 
         var remaining = await stores[^1].ListAsync(CancellationToken.None);
-        Assert.Equal(12, remaining.Count);
-        Assert.DoesNotContain(remaining, account =>
-            int.Parse(account.AccountId["account-".Length..], System.Globalization.CultureInfo.InvariantCulture) < 12);
-        Assert.Empty(TemporaryFiles(fixture.Platform.Paths.ConfigDirectory));
+        Assert.Equal(24, remaining.Count);
+        Assert.DoesNotContain(
+            TemporaryFiles(fixture.Platform.Paths.ConfigDirectory),
+            path => !path.EndsWith(".mail-accounts.interrupted.tmp", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task Lock_wait_honors_cancellation_and_preserves_existing_configuration()
     {
-        using var fixture = new StoreFixture();
-        var store = new AccountConfigurationStore(fixture.Platform);
-        await store.SaveAsync(Account(1), CancellationToken.None);
+        await using var fixture = await StoreFixture.CreateAsync();
+        var store = new AccountConfigurationStore(fixture.Platform, fixture.LocalStore);
+        await fixture.SaveAsync(store, Account(1), CancellationToken.None);
 
         var lockPath = Path.Combine(fixture.Platform.Paths.ConfigDirectory, "mail-accounts.json.lock");
+        var second = await fixture.CreateIndependentStoreAsync();
+        await using var owner = await second.AcquireAccountSyncLeaseAsync("account-02", CancellationToken.None);
         await using (new FileStream(
                          lockPath,
                          FileMode.OpenOrCreate,
@@ -65,8 +74,7 @@ public sealed class AccountConfigurationStoreTests
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                new AccountConfigurationStore(fixture.Platform)
-                    .SaveAsync(Account(2), cancellation.Token));
+                second.SaveAsync(Account(2), cancellation.Token, owner));
         }
 
         var accounts = await store.ListAsync(CancellationToken.None);
@@ -78,7 +86,7 @@ public sealed class AccountConfigurationStoreTests
     [Fact]
     public async Task Legacy_account_without_notification_mode_defaults_to_global()
     {
-        using var fixture = new StoreFixture();
+        await using var fixture = await StoreFixture.CreateAsync();
         Directory.CreateDirectory(fixture.Platform.Paths.ConfigDirectory);
         var account = Account(1);
         var legacy = JsonSerializer.Serialize(new[]
@@ -109,7 +117,7 @@ public sealed class AccountConfigurationStoreTests
             legacy);
 
         var restored = Assert.Single(
-            await new AccountConfigurationStore(fixture.Platform).ListAsync(CancellationToken.None));
+            await new AccountConfigurationStore(fixture.Platform, fixture.LocalStore).ListAsync(CancellationToken.None));
 
         Assert.Equal(NotificationAccountPolicy.UseGlobal, restored.NotificationMode);
         Assert.Equal(NotificationAccountPolicy.UseGlobal, restored.FocusNotificationMode);
@@ -123,9 +131,9 @@ public sealed class AccountConfigurationStoreTests
     [Fact]
     public async Task Tampered_or_keyless_configuration_is_retained_and_cannot_be_overwritten()
     {
-        using var fixture = new StoreFixture();
-        var store = new AccountConfigurationStore(fixture.Platform);
-        await store.SaveAsync(Account(1), CancellationToken.None);
+        await using var fixture = await StoreFixture.CreateAsync();
+        var store = new AccountConfigurationStore(fixture.Platform, fixture.LocalStore);
+        await fixture.SaveAsync(store, Account(1), CancellationToken.None);
         var configurationPath = Path.Combine(fixture.Platform.Paths.ConfigDirectory, "mail-accounts.json");
         var original = await File.ReadAllTextAsync(configurationPath);
         var envelope = JsonSerializer.Deserialize<EncryptedPrivateJsonDocument>(
@@ -142,15 +150,16 @@ public sealed class AccountConfigurationStoreTests
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             store.ListAsync(CancellationToken.None));
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            store.SaveAsync(Account(2), CancellationToken.None));
+            fixture.SaveAsync(store, Account(2), CancellationToken.None));
         Assert.Equal(tamperedText, await File.ReadAllTextAsync(configurationPath));
 
         await File.WriteAllTextAsync(configurationPath, original);
         await fixture.Platform.SecretStore.DeleteAsync(
             "tapal.account-configuration.key.v1",
             CancellationToken.None);
+        var reloadStore = await fixture.CreateIndependentStoreAsync();
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            new AccountConfigurationStore(fixture.Platform).ListAsync(CancellationToken.None));
+            reloadStore.ListAsync(CancellationToken.None));
         Assert.Equal(original, await File.ReadAllTextAsync(configurationPath));
     }
 
@@ -189,25 +198,70 @@ public sealed class AccountConfigurationStoreTests
             SyncPolicy: ProductionDefaults.DefaultSyncPolicy,
             Health: ProductionDefaults.NotConfiguredHealth);
 
-    private sealed class StoreFixture : IDisposable
+    private sealed class StoreFixture : IAsyncDisposable
     {
-        private readonly string root = Path.Combine(
-            Path.GetTempPath(),
-            $"tapal-account-config-tests-{Guid.NewGuid():N}");
+        private readonly string root;
 
-        public StoreFixture()
+        private StoreFixture(LocalDevelopmentPlatformServices platform, SqliteLocalMailStore localStore, string root)
         {
-            Platform = new LocalDevelopmentPlatformServices(root);
+            this.root = root;
+            Platform = platform;
+            LocalStore = localStore;
         }
 
         public LocalDevelopmentPlatformServices Platform { get; }
 
-        public void Dispose()
+        public SqliteLocalMailStore LocalStore { get; }
+
+        public static async Task<StoreFixture> CreateAsync()
+        {
+            var root = Path.Combine(
+                Path.GetTempPath(),
+                $"tapal-account-config-tests-{Guid.NewGuid():N}");
+            var platform = new LocalDevelopmentPlatformServices(root);
+            var localStore = new SqliteLocalMailStore(
+                new TapalStoreOptions(
+                    Path.Combine(platform.Paths.DataDirectory, "tapal.db"),
+                    Path.Combine(platform.Paths.DataDirectory, "blobs"),
+                    EncryptAtRest: false,
+                    EnableFullTextSearch: true),
+                platform.SecretStore);
+            await localStore.InitializeAsync(CancellationToken.None);
+            return new StoreFixture(platform, localStore, root);
+        }
+
+        public async Task<AccountConfigurationStore> CreateIndependentStoreAsync()
+        {
+            var store = new SqliteLocalMailStore(
+                new TapalStoreOptions(
+                    Path.Combine(Platform.Paths.DataDirectory, "tapal.db"),
+                    Path.Combine(Platform.Paths.DataDirectory, "blobs"),
+                    EncryptAtRest: false,
+                    EnableFullTextSearch: true),
+                Platform.SecretStore);
+            await store.InitializeAsync(CancellationToken.None);
+            return new AccountConfigurationStore(Platform, store);
+        }
+
+        public async Task SaveAsync(AccountConfigurationStore store, StoredImapSmtpAccount account, CancellationToken cancellationToken)
+        {
+            await using var owner = await store.AcquireAccountSyncLeaseAsync(account.AccountId, cancellationToken);
+            await store.SaveAsync(account, cancellationToken, owner);
+        }
+
+        public async Task<bool> RemoveAsync(AccountConfigurationStore store, string accountId, CancellationToken cancellationToken)
+        {
+            await using var owner = await store.AcquireAccountSyncLeaseAsync(accountId, cancellationToken);
+            return await store.RemoveAsync(accountId, cancellationToken, owner);
+        }
+
+        public ValueTask DisposeAsync()
         {
             if (Directory.Exists(root))
             {
                 Directory.Delete(root, recursive: true);
             }
+            return ValueTask.CompletedTask;
         }
     }
 }

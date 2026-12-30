@@ -29,7 +29,10 @@ public enum McpConfigInstallMode
 public sealed record McpConfigGeneratorOptions(
     string Command,
     IReadOnlyList<string> Arguments,
-    Uri LoopbackEndpoint);
+    Uri LoopbackEndpoint)
+{
+    public string? DevelopmentRootDirectory { get; init; }
+}
 
 public sealed record McpConfigTargetProfile(
     McpConfigTarget Target,
@@ -42,23 +45,78 @@ public sealed record McpConfigTargetProfile(
 
 public sealed class McpConfigGenerator
 {
+    private const int MaxTokenCharacters = 4096;
+    private const int MaxCommandCharacters = 32 * 1024;
+    private const int MaxArgumentCount = 128;
+    private const int MaxArgumentCharacters = 16 * 1024;
+    private const int MaxTotalArgumentCharacters = 128 * 1024;
+    private const int MaxServerNameCharacters = 128;
+    private const int MaxLoopbackEndpointCharacters = 4096;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true
     };
 
     private readonly McpConfigGeneratorOptions options;
+    private readonly string loopbackEndpointText;
 
     public McpConfigGenerator(McpConfigGeneratorOptions options)
     {
-        this.options = options;
+        ArgumentNullException.ThrowIfNull(options);
+        var developmentRootDirectory = options.DevelopmentRootDirectory;
+        if (developmentRootDirectory is not null)
+        {
+            if (developmentRootDirectory.Length > MaxCommandCharacters)
+                throw new ArgumentException("MCP development directory exceeds the 32,768-character limit.", nameof(options));
+            ArgumentException.ThrowIfNullOrWhiteSpace(developmentRootDirectory);
+            RequireWellFormedUnicode(developmentRootDirectory, nameof(options));
+            if (developmentRootDirectory.Contains('\0') || !Path.IsPathFullyQualified(developmentRootDirectory))
+                throw new ArgumentException("MCP development directory must be an absolute path without null characters.", nameof(options));
+        }
+        ArgumentNullException.ThrowIfNull(options.Command);
+        if (options.Command.Length > MaxCommandCharacters)
+            throw new ArgumentException("MCP command exceeds the 32,768-character limit.", nameof(options));
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.Command);
+        ArgumentNullException.ThrowIfNull(options.Arguments);
+        ArgumentNullException.ThrowIfNull(options.LoopbackEndpoint);
+        var argumentCount = options.Arguments.Count;
+        if (argumentCount < 0 || argumentCount > MaxArgumentCount)
+            throw new ArgumentException("MCP command arguments exceed the 128-item limit.", nameof(options));
+        if (options.LoopbackEndpoint.OriginalString.Length > MaxLoopbackEndpointCharacters)
+            throw new ArgumentException("MCP loopback endpoint exceeds the 4,096-character limit.", nameof(options));
+
+        RequireWellFormedUnicode(options.Command, nameof(options));
+        var arguments = new string[argumentCount];
+        var totalArgumentCharacters = 0;
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            var argument = options.Arguments[index] ??
+                throw new ArgumentException("MCP command arguments cannot contain null.", nameof(options));
+            if (argument.Length > MaxArgumentCharacters ||
+                totalArgumentCharacters > MaxTotalArgumentCharacters - argument.Length)
+                throw new ArgumentException(
+                    "MCP command arguments exceed 16,384 characters per item or 131,072 characters total.",
+                    nameof(options));
+            RequireWellFormedUnicode(argument, nameof(options));
+            arguments[index] = argument;
+            totalArgumentCharacters += argument.Length;
+        }
+
+        var endpointText = options.LoopbackEndpoint.ToString();
+        if (endpointText.Length > MaxLoopbackEndpointCharacters)
+            throw new ArgumentException("MCP loopback endpoint exceeds the 4,096-character limit.", nameof(options));
+
+        this.options = options with { Arguments = arguments, DevelopmentRootDirectory = developmentRootDirectory };
+        loopbackEndpointText = endpointText;
     }
 
     public IReadOnlyList<McpConfigTargetProfile> GetProfiles(string homeDirectory)
     {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+            return [];
         ArgumentException.ThrowIfNullOrWhiteSpace(homeDirectory);
 
-        return
+        McpConfigTargetProfile[] profiles =
         [
             new(
                 McpConfigTarget.CodexDesktop,
@@ -141,39 +199,72 @@ public sealed class McpConfigGenerator
                 true,
                 "Restart LM Studio or reload the Program MCP list.")
         ];
+
+        // This is the macOS Claude Desktop location, not a portable home-relative path.
+        return profiles
+            .Where(profile => profile.Target != McpConfigTarget.ClaudeDesktop || OperatingSystem.IsMacOS())
+            .ToArray();
     }
 
     public string Generate(
         McpConfigTarget target,
         string token,
-        string serverName = "tapal") =>
-        target is McpConfigTarget.CodexDesktop or McpConfigTarget.CodexTerminal
-            ? GenerateCodexToml(token, serverName)
-            : target is McpConfigTarget.OllamaDesktop or McpConfigTarget.OllamaCli
-                ? GenerateBridgeNotice(target)
-            : GenerateMcpServersJson(token, serverName);
+        string serverName = "tapal")
+    {
+        if (target is McpConfigTarget.OllamaDesktop or McpConfigTarget.OllamaCli)
+            return GenerateBridgeNotice(target);
 
-    public string GenerateLoopbackHttp(string token) =>
-        new JsonObject
+        RequireFiniteToken(token);
+        if (string.IsNullOrEmpty(serverName) ||
+            serverName.Length > MaxServerNameCharacters ||
+            serverName.Any(character => !IsBareTomlKeyCharacter(character)))
+            throw new ArgumentException("The MCP server name must be a TOML bare key of at most 128 characters.", nameof(serverName));
+
+        return target switch
         {
-            ["url"] = options.LoopbackEndpoint.ToString(),
+            McpConfigTarget.CodexDesktop or McpConfigTarget.CodexTerminal =>
+                GenerateCodexToml(token, serverName),
+            McpConfigTarget.ClaudeCodeDesktop or McpConfigTarget.ClaudeCodeTerminal or
+                McpConfigTarget.ClaudeDesktop or McpConfigTarget.AntigravityDesktop or
+                McpConfigTarget.AntigravityCli or McpConfigTarget.LmStudio =>
+                GenerateMcpServersJson(token, serverName),
+            _ => throw new ArgumentOutOfRangeException(nameof(target), target,
+                "This MCP configuration target is unknown.")
+        };
+    }
+
+    public string GenerateLoopbackHttp(string token)
+    {
+        RequireFiniteToken(token);
+        return new JsonObject
+        {
+            ["url"] = loopbackEndpointText,
             ["headers"] = new JsonObject
             {
                 ["Authorization"] = $"Bearer {token}"
             }
         }.ToJsonString(JsonOptions);
+    }
 
-    public JsonObject CreateStdioServerEntry(string token) =>
-        new()
+    public JsonObject CreateStdioServerEntry(string token)
+    {
+        RequireFiniteToken(token);
+        return new JsonObject
         {
             ["command"] = options.Command,
             ["args"] = new JsonArray(
                 options.Arguments.Select(argument => (JsonNode?)JsonValue.Create(argument)).ToArray()),
-            ["env"] = new JsonObject
-            {
-                ["TAPAL_MCP_TOKEN"] = token
-            }
+            ["env"] = CreateStdioEnvironment(token)
         };
+    }
+
+    private JsonObject CreateStdioEnvironment(string token)
+    {
+        var environment = new JsonObject { ["TAPAL_MCP_TOKEN"] = token };
+        if (options.DevelopmentRootDirectory is { } rootDirectory)
+            environment["TAPAL_HOME"] = rootDirectory;
+        return environment;
+    }
 
     private string GenerateCodexToml(string token, string serverName)
     {
@@ -186,7 +277,8 @@ public sealed class McpConfigGenerator
         builder.AppendLine("]");
         builder.AppendLine("enabled = true");
         builder.AppendLine($"[mcp_servers.{serverName}.env]");
-        builder.AppendLine($"TAPAL_MCP_TOKEN = \"{EscapeToml(token)}\"");
+        foreach (var entry in CreateStdioEnvironment(token))
+            builder.AppendLine($"{entry.Key} = \"{EscapeToml(entry.Value!.GetValue<string>())}\"");
         builder.AppendLine("# Tapal MCP end");
         return builder.ToString();
     }
@@ -205,6 +297,62 @@ public sealed class McpConfigGenerator
             ? "Ollama Desktop does not currently provide a native MCP host config file. Connect Tapal through LM Studio or another Ollama MCP bridge/client."
             : "The ollama CLI does not currently read MCP server config directly. Connect Tapal through an Ollama MCP bridge/client.";
 
-    private static string EscapeToml(string value) =>
-        value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    private static bool IsBareTomlKeyCharacter(char value) =>
+        value is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_';
+
+    internal static void RequireFiniteToken(string token)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+        if (token.Length > MaxTokenCharacters)
+            throw new ArgumentException("MCP configuration token exceeds the 4,096-character limit.", nameof(token));
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        RequireWellFormedUnicode(token, nameof(token));
+    }
+
+    private static void RequireWellFormedUnicode(string value, string parameterName)
+    {
+        for (var index = 0; index < value.Length; index++)
+        {
+            if (char.IsHighSurrogate(value[index]))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1]))
+                    throw new ArgumentException("MCP configuration text contains invalid Unicode.", parameterName);
+                index++;
+            }
+            else if (char.IsLowSurrogate(value[index]))
+            {
+                throw new ArgumentException("MCP configuration text contains invalid Unicode.", parameterName);
+            }
+        }
+    }
+
+    private static string EscapeToml(string value)
+    {
+        var escaped = new StringBuilder(value.Length);
+        for (var index = 0; index < value.Length; index++)
+        {
+            var character = value[index];
+            switch (character)
+            {
+                case '\\': escaped.Append("\\\\"); break;
+                case '"': escaped.Append("\\\""); break;
+                case '\b': escaped.Append("\\b"); break;
+                case '\t': escaped.Append("\\t"); break;
+                case '\n': escaped.Append("\\n"); break;
+                case '\f': escaped.Append("\\f"); break;
+                case '\r': escaped.Append("\\r"); break;
+                default:
+                    if (character < ' ' || character == '\u007f')
+                    {
+                        escaped.Append("\\u").Append(((int)character).ToString("X4"));
+                    }
+                    else
+                    {
+                        escaped.Append(character);
+                    }
+                    break;
+            }
+        }
+        return escaped.ToString();
+    }
 }

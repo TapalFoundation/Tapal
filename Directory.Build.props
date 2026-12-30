@@ -1,6 +1,7 @@
 <Project>
+  <Import Project="$(MSBuildThisFileDirectory)build/Tapal.Framework.props" Condition="'$(_TapalFrameworkCompositionImported)' != 'true'" />
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>$(InnvtTargetFramework)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
@@ -12,12 +13,18 @@
     <Authors>Tapal Foundation contributors</Authors>
     <Company>Tapal Foundation</Company>
     <Product>Tapal</Product>
-    <Version>0.3.0</Version>
-    <AppDisplayVersion>0.3.0</AppDisplayVersion>
-    <AppVersionCode>3</AppVersionCode>
-    <AssemblyVersion>0.3.0.0</AssemblyVersion>
-    <FileVersion>0.3.0.0</FileVersion>
-    <InformationalVersion>0.3.0-alpha</InformationalVersion>
+    <Version>0.5.1</Version>
+    <AppDisplayVersion>0.5.1</AppDisplayVersion>
+    <AppVersionCode>5</AppVersionCode>
+    <AssemblyVersion>0.5.1.0</AssemblyVersion>
+    <FileVersion>0.5.1.0</FileVersion>
+    <InformationalVersion>0.5.1-alpha</InformationalVersion>
     <RepositoryUrl>https://github.com/TapalFoundation/Tapal</RepositoryUrl>
   </PropertyGroup>
+  <PropertyGroup>
+    <InnvtBuildArtifactsBase Condition="'$(InnvtBuildArtifactsBase)' == ''">$(MSBuildThisFileDirectory).artifacts/</InnvtBuildArtifactsBase>
+  </PropertyGroup>
+  <Import Project="$(InnvtFrameworkRoot)/eng/BuildOutputs.props"
+          Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And '$(InnvtBuildArtifactsRoot)' == '' And Exists('$(InnvtFrameworkRoot)/eng/BuildOutputs.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)build/Tapal.SqliteTestHosts.props" />
 </Project>

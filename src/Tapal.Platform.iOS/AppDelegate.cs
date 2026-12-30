@@ -2,8 +2,9 @@ using Avalonia;
 using Avalonia.iOS;
 using Foundation;
 using Tapal.App;
+using Tapal.App.Diagnostics;
 using Tapal.App.Composition;
-using Tapal.Data.Store.Sqlite;
+using Tapal.Bootstrap;
 using UIKit;
 
 namespace Tapal.Platform.iOS;
@@ -13,6 +14,7 @@ public sealed class AppDelegate : AvaloniaAppDelegate<global::Tapal.App.App>
 {
     private IosPlatformServices? platformServices;
     private DateTimeOffset? suspendedAtUtc;
+    private Task? nativePlatformShutdownTask;
 
     public AppDelegate()
     {
@@ -23,10 +25,15 @@ public sealed class AppDelegate : AvaloniaAppDelegate<global::Tapal.App.App>
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
-        SqliteRuntime.ConfigureProvider(SQLitePCL.Batteries_V2.Init);
-        platformServices ??= new IosPlatformServices();
+        IosSqliteProvider.Configure();
+        var platform = platformServices ??= new IosPlatformServices();
         global::Tapal.App.App.ServiceProviderFactory = rootDirectory =>
-            AppCompositionRoot.Build(rootDirectory, platformServices: platformServices);
+            AppCompositionRoot.Build(rootDirectory, platformServices: platform,
+                liveUiPresentationActor: true);
+        global::Tapal.App.App.ExplicitProfileSelectorRequested = false;
+        global::Tapal.App.App.ProfileStartupFactory = rootDirectory => rootDirectory is null
+            ? new ExplicitProfileStartupSession(platform, platform.Paths.DataDirectory,
+                creator => new IosRuleContinuityNativeBacking(creator)) : null;
         return base.CustomizeAppBuilder(builder).WithInterFont();
     }
 
@@ -50,7 +57,29 @@ public sealed class AppDelegate : AvaloniaAppDelegate<global::Tapal.App.App>
     [Export("applicationWillTerminate:")]
     public void WillTerminate(UIApplication application)
     {
-        platformServices?.Dispose();
-        platformServices = null;
+        nativePlatformShutdownTask ??= ReleasePlatformAfterObservedShutdownAsync();
+        ObserveNativePlatformShutdown(nativePlatformShutdownTask);
     }
+
+    private async Task ReleasePlatformAfterObservedShutdownAsync()
+    {
+        var captured = Volatile.Read(ref platformServices);
+        if (captured is null) return;
+        if (!await global::Tapal.App.App.RequestNativePlatformShutdownAsync(captured).ConfigureAwait(false))
+        {
+            AppStartupTrace.Write("iOS termination: shutdown unconfirmed; platform owner retained.");
+            return;
+        }
+        // DI owns the exact platform instance and has observed its async native
+        // main-thread cleanup. Only retire this managed host reference here.
+        Interlocked.CompareExchange(ref platformServices, null, captured);
+    }
+
+    private static void ObserveNativePlatformShutdown(Task actual) =>
+        _ = actual.ContinueWith(task =>
+        {
+            if (!task.IsFaulted) return;
+            _ = task.Exception;
+            AppStartupTrace.Write("iOS termination: observed shutdown fault; platform release unconfirmed.");
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 }

@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.AI.Ava/Innvt.Framework.AI.Ava.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

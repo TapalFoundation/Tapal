@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -6,6 +7,7 @@ using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 using Tapal.Data.Store;
 using Tapal.Platform;
+using Tapal.Mime;
 
 namespace Tapal.App.Services;
 
@@ -30,10 +32,15 @@ public enum CleaningRiskLevel
 }
 
 public sealed record CleaningAssistantScanRequest(
-    int MaxMessages = 250_000,
+    int MaxMessages = 1_000_000,
     int PageSize = 1_000,
     int MaxRawHeaderReads = 10_000,
     int MaxGroups = 40);
+
+public sealed record CleaningAssistantScanProgress(
+    int TotalAvailable,
+    int TotalScanned,
+    int RawHeadersInspected);
 
 public sealed record CleaningAssistantScanResult(
     int TotalAvailable,
@@ -66,7 +73,15 @@ public sealed record CleaningGroupCandidate(
     IReadOnlyList<string> EligibleMessageIds,
     IReadOnlyList<string> ProtectedMessageIds,
     IReadOnlyList<CleaningUnsubscribeOption> UnsubscribeOptions,
-    IReadOnlyList<CleaningMessageSample> Samples);
+    IReadOnlyList<CleaningMessageSample> Samples)
+{
+    public bool HasKnownDates { get; init; } = true;
+    public int UnknownDateCount { get; init; }
+    public string SourceGroupId { get; init; } = string.Empty;
+    // Observed old IDs can preserve protective choices, never action consent.
+    public IReadOnlyList<string> LegacyPreferenceGroupIds { get; init; } = [];
+    public IReadOnlyList<CleaningGroupCandidate> AccountFacets { get; init; } = [];
+}
 
 public sealed record CleaningUnsubscribeOption(
     string Kind,
@@ -76,20 +91,22 @@ public sealed record CleaningUnsubscribeOption(
 
 public sealed record CleaningMessageSample(
     string Id,
+    string AccountId,
     string Subject,
     string Sender,
-    string Preview,
     DateTimeOffset Date,
     bool IsRead,
-    bool IsFlagged,
-    bool IsHighRisk,
-    IReadOnlyList<string> RiskFlags);
+    bool IsFlagged)
+{
+    public bool HasKnownDate { get; init; } = true;
+}
 
 public interface ICleaningAssistantService
 {
     Task<CleaningAssistantScanResult> ScanAsync(
         CleaningAssistantScanRequest request,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        IProgress<CleaningAssistantScanProgress>? progress = null);
 
     Task<IReadOnlyList<CleaningAssistantRunSnapshot>> ListRecentRunsAsync(
         CancellationToken cancellationToken);
@@ -133,6 +150,8 @@ public sealed class CleaningAssistantRunStore
     public const int MaxPersistedMessageIdsPerGroup = 1_000;
 
     private const int MaxPersistedRuns = 20;
+    private const int MaxDocumentBytes = 128 * 1024 * 1024;
+    private const string RedactedUnsubscribeTarget = "[redacted unsubscribe target]";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -149,24 +168,43 @@ public sealed class CleaningAssistantRunStore
             platformServices,
             Path.Combine(platformServices.Paths.ConfigDirectory, "cleaning-assistant-runs.json"),
             "tapal.cleaning-assistant-runs.key.v1",
-            "Tapal.CleaningAssistantRuns.v1");
+            "Tapal.CleaningAssistantRuns.v1",
+            actualProfileOwner: this);
     }
 
-    public async Task<IReadOnlyList<CleaningAssistantRunSnapshot>> ListRecentAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<CleaningAssistantRunSnapshot>> ListRecentAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ListRecentAsyncProfileDocumentCore1(cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<CleaningAssistantRunSnapshot>> ListRecentAsyncProfileDocumentCore1(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<CleaningAssistantRunDocument>(
             AppJsonSerializer.TypeInfo<CleaningAssistantRunDocument>(JsonOptions),
-            candidate => candidate.SchemaVersion == CurrentSchemaVersion && candidate.Runs is not null,
-            cancellationToken);
+            candidate => candidate.SchemaVersion == CurrentSchemaVersion &&
+                         candidate.Runs is not null &&
+                         candidate.Runs.All(run => run is not null &&
+                             run.Groups is not null &&
+                             run.Groups.All(group => group is not null &&
+                                 group.UnsubscribeOptions is not null &&
+                                 group.UnsubscribeOptions.All(option => option is not null))),
+            // Do not re-encrypt a legacy snapshot with raw URL tokens on read.
+            legacyMigration: (_, _) => Task.CompletedTask,
+            cancellationToken: cancellationToken,
+            maximumFileBytes: MaxDocumentBytes);
         return document?.SchemaVersion == CurrentSchemaVersion
             ? document.Runs
                 .OrderByDescending(run => run.GeneratedAtUtc)
                 .Take(MaxPersistedRuns)
+                .Select(RedactSnapshot)
                 .ToArray()
             : [];
     }
 
-    public async Task<CleaningAssistantRunSnapshot> SaveAsync(
+    public Task<CleaningAssistantRunSnapshot> SaveAsync(
+        CleaningAssistantScanResult result,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => SaveAsyncProfileDocumentCore2(result, cancellationToken), cancellationToken);
+
+    private async Task<CleaningAssistantRunSnapshot> SaveAsyncProfileDocumentCore2(
         CleaningAssistantScanResult result,
         CancellationToken cancellationToken)
     {
@@ -186,7 +224,8 @@ public sealed class CleaningAssistantRunStore
             await fileStore.SaveAsync(
                 document,
                 AppJsonSerializer.TypeInfo<CleaningAssistantRunDocument>(JsonOptions),
-                cancellationToken);
+                cancellationToken,
+                maximumFileBytes: MaxDocumentBytes);
             return snapshot;
         }
         finally
@@ -215,7 +254,7 @@ public sealed class CleaningAssistantRunStore
                 group.UnsubscribeStatus,
                 group.Signals,
                 group.MessageIds.Take(MaxPersistedMessageIdsPerGroup).ToArray(),
-                group.UnsubscribeOptions))
+                RedactOptions(group.UnsubscribeOptions)))
             .ToArray();
 
         return new CleaningAssistantRunSnapshot(
@@ -227,10 +266,24 @@ public sealed class CleaningAssistantRunStore
             groups.Length,
             groups);
     }
+
+    private static CleaningAssistantRunSnapshot RedactSnapshot(CleaningAssistantRunSnapshot snapshot) =>
+        snapshot with
+        {
+            Groups = snapshot.Groups
+                .Select(group => group with { UnsubscribeOptions = RedactOptions(group.UnsubscribeOptions) })
+                .ToArray()
+        };
+
+    private static IReadOnlyList<CleaningUnsubscribeOption> RedactOptions(
+        IReadOnlyList<CleaningUnsubscribeOption> options) =>
+        options.Select(option => option with { Target = RedactedUnsubscribeTarget }).ToArray();
 }
 
 public sealed class CleaningAssistantService : ICleaningAssistantService
 {
+    private const int ProgressMessageInterval = 500;
+
     private static readonly string[] NewsletterSignals =
     [
         "newsletter", "unsubscribe", "digest", "roundup", "weekly", "monthly", "updates"
@@ -313,13 +366,7 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
             ["security alert pattern"])
     ];
 
-    private static readonly string[] HighRiskSignals =
-    [
-        "bank", "statement", "tax", "irs", "government", "passport", "visa", "medical",
-        "doctor", "hospital", "legal", "lawyer", "attorney", "court", "password",
-        "security", "otp", "verification code", "two-factor", "2fa", "job", "offer letter",
-        "family", "school", "insurance", "mortgage", "loan"
-    ];
+
 
     private readonly ILocalMailStore store;
     private readonly CleaningAssistantRunStore? runStore;
@@ -333,14 +380,25 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
     }
 
     public Task<IReadOnlyList<CleaningAssistantRunSnapshot>> ListRecentRunsAsync(
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ListRecentRunsAsyncProfileDocumentCore3(cancellationToken), cancellationToken);
+
+    private Task<IReadOnlyList<CleaningAssistantRunSnapshot>> ListRecentRunsAsyncProfileDocumentCore3(
         CancellationToken cancellationToken) =>
         runStore is null
             ? Task.FromResult<IReadOnlyList<CleaningAssistantRunSnapshot>>([])
             : runStore.ListRecentAsync(cancellationToken);
 
-    public async Task<CleaningAssistantScanResult> ScanAsync(
+    public Task<CleaningAssistantScanResult> ScanAsync(
         CleaningAssistantScanRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<CleaningAssistantScanProgress>? progress = null)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ScanAsyncProfileDocumentCore4(request, cancellationToken, progress), cancellationToken);
+
+    private async Task<CleaningAssistantScanResult> ScanAsyncProfileDocumentCore4(
+        CleaningAssistantScanRequest request,
+        CancellationToken cancellationToken,
+        IProgress<CleaningAssistantScanProgress>? progress = null)
     {
         var pageSize = Math.Clamp(request.PageSize, 100, 5_000);
         var maxMessages = Math.Max(0, request.MaxMessages);
@@ -351,6 +409,21 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
         var scanned = 0;
         var totalAvailable = 0;
         var offset = 0;
+        var lastReportedScanned = -1;
+        void ReportProgress()
+        {
+            if (progress is null || scanned == lastReportedScanned)
+            {
+                return;
+            }
+
+            lastReportedScanned = scanned;
+            progress.Report(new CleaningAssistantScanProgress(
+                totalAvailable,
+                scanned,
+                rawHeadersInspected));
+        }
+
         var search = new MailSearchQuery(
             Query: string.Empty,
             AccountIds: [],
@@ -363,15 +436,18 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
 
         while (scanned < maxMessages)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var page = await store.SearchAsync(search, new PageRequest(offset, pageSize), cancellationToken);
             totalAvailable = (int)Math.Min(page.Total, int.MaxValue);
             if (page.Items.Count == 0)
             {
+                ReportProgress();
                 break;
             }
 
             foreach (var message in page.Items)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (scanned >= maxMessages)
                 {
                     break;
@@ -386,7 +462,13 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
 
                 AddMessageGroups(groups, message, headers, folderNames, now);
                 scanned++;
+                if (scanned % ProgressMessageInterval == 0)
+                {
+                    ReportProgress();
+                }
             }
+
+            ReportProgress();
 
             if (!page.HasMore)
             {
@@ -394,6 +476,8 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
             }
 
             offset += page.Items.Count;
+            // Cooperatively yield between large summary pages so synchronous stores never starve the UI thread.
+            await Task.Yield();
         }
 
         var candidates = groups.Values
@@ -476,20 +560,29 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
             hasNotificationSignal ||
             hasCalendarSignal ||
             hasCampaignSignal;
-        var isOldUnread = !message.IsRead && message.Date < now.AddDays(-90);
+        var isOldUnread = message.HasKnownDate && !message.IsRead && message.Date < now.AddDays(-90);
 
         if (!string.IsNullOrWhiteSpace(headers.ListId))
         {
-            Add(groups, $"list:{NormalizeKey(headers.ListId)}",
+            var listId = headers.ListIdFieldCount == 1
+                ? NormalizeListId(headers.ListId) : null;
+            var legacyGroupId = $"list:{StableIdentityKey(headers.ListId, ignoreCase: true)}";
+            // A separate ID namespace keeps old action choices from silently
+            // applying to a newly combined subscription group.
+            var groupId = listId is null
+                ? legacyGroupId
+                : $"list-id:{StableIdentityKey(listId, ignoreCase: false)}";
+            Add(groups, groupId,
                 CleaningGroupKind.MailingList,
-                $"List: {ReadableListId(headers.ListId)}",
+                $"List: {ReadableListId(listId ?? headers.ListId)}",
                 "Messages share mailing-list headers and can be reviewed as one subscription.",
                 "Unsubscribe and archive",
                 CleaningRiskLevel.Low,
                 message,
                 headers,
                 riskFlags,
-                ["List-ID header", headers.UnsubscribeSignal]);
+                ["List-ID header", headers.UnsubscribeSignal],
+                legacyPreferenceGroupId: listId is null ? null : legacyGroupId);
         }
 
         if (hasNewsletterSignal)
@@ -555,7 +648,7 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
                 : hasPromotionSignal || hasNotificationSignal
                     ? "Archive or mark read"
                     : "Review then archive";
-            Add(groups, $"domain:{NormalizeKey(senderDomain)}",
+            Add(groups, $"domain:{StableIdentityKey(senderDomain, ignoreCase: true)}",
                 CleaningGroupKind.Domain,
                 $"Domain: {senderDomain}",
                 "Bulk-like mail from the same sender domain across accounts and folders.",
@@ -572,7 +665,7 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
             var folderName = folderNames.TryGetValue(message.FolderId, out var name) && !string.IsNullOrWhiteSpace(name)
                 ? name
                 : message.FolderId;
-            Add(groups, $"folder-noise:{NormalizeKey(message.FolderId)}",
+            Add(groups, $"folder-noise:{StableIdentityKey(message.FolderId, ignoreCase: false)}",
                 CleaningGroupKind.Folder,
                 $"Cleanup in {folderName}",
                 "This folder contains newsletter, promotion, notification, or calendar-noise signals that can be reviewed together.",
@@ -664,7 +757,7 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
                 : hasPromotionSignal || hasNotificationSignal
                     ? "Archive or mark read"
                     : "Review";
-            Add(groups, $"sender:{NormalizeKey(sender)}",
+            Add(groups, $"sender:{StableIdentityKey(sender, ignoreCase: true)}",
                 CleaningGroupKind.Sender,
                 $"From {senderTitle}",
                 "Repeated sender group. User can turn an approved decision into a local rule later.",
@@ -688,7 +781,8 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
         MailMessageSummary message,
         CleaningMessageHeaders headers,
         IReadOnlyList<string> riskFlags,
-        IReadOnlyList<string> signals)
+        IReadOnlyList<string> signals,
+        string? legacyPreferenceGroupId = null)
     {
         if (!groups.TryGetValue(id, out var group))
         {
@@ -696,15 +790,11 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
             groups[id] = group;
         }
 
-        group.Add(message, headers, riskFlags, signals);
+        group.Add(message, headers, riskFlags, signals, legacyPreferenceGroupId);
     }
 
     private static IReadOnlyList<string> RiskFlags(string value) =>
-        HighRiskSignals
-            .Where(signal => value.Contains(signal, StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(5)
-            .ToArray();
+        OriginalCleaningProtectionPolicy.RiskFlags(value);
 
     private static bool ContainsAny(string value, IEnumerable<string> signals) =>
         signals.Any(signal => value.Contains(signal, StringComparison.OrdinalIgnoreCase));
@@ -723,15 +813,51 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
         return at < 0 || at == address.Length - 1 ? string.Empty : address[(at + 1)..].ToLowerInvariant();
     }
 
-    private static string NormalizeKey(string value)
+    private static string StableIdentityKey(string value, bool ignoreCase)
     {
-        var builder = new StringBuilder(value.Length);
-        foreach (var character in value.Trim().ToLowerInvariant())
-        {
-            builder.Append(char.IsLetterOrDigit(character) ? character : '-');
-        }
+        // Lossy punctuation replacement merged distinct senders, domains,
+        // list IDs and folder IDs into one actionable group.
+        var identity = ignoreCase ? value.Trim().ToLowerInvariant() : value;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
+    }
 
-        return builder.ToString().Trim('-');
+    private static string? NormalizeListId(string value)
+    {
+        var start = value.IndexOf('<', StringComparison.Ordinal);
+        var end = start < 0 ? -1 : value.IndexOf('>', start + 1);
+        if (start < 0 || end < 0 ||
+            value.IndexOf('<', start + 1) >= 0 || value.IndexOf('>', end + 1) >= 0 ||
+            !string.IsNullOrWhiteSpace(value[(end + 1)..]))
+            return null;
+
+        // RFC 2919: compare the bracketed dot-atom identifier without
+        // internal folding whitespace; at most 255 ASCII octets.
+        const string atomPunctuation = "!#$%&'*+-/=?^_`{|}~";
+        Span<char> identifier = stackalloc char[255];
+        var length = 0;
+        var needsAtom = true;
+        var hasDot = false;
+        foreach (var character in value.AsSpan(start + 1, end - start - 1))
+        {
+            if (character is ' ' or '\t')
+                continue;
+            if (character == '.')
+            {
+                if (needsAtom) return null;
+                needsAtom = true;
+                hasDot = true;
+            }
+            else
+            {
+                if (!char.IsAsciiLetterOrDigit(character) &&
+                    !atomPunctuation.Contains(character))
+                    return null;
+                needsAtom = false;
+            }
+            if (length == identifier.Length) return null;
+            identifier[length++] = char.ToLowerInvariant(character);
+        }
+        return hasDot && !needsAtom ? new string(identifier[..length]) : null;
     }
 
     private static string ReadableListId(string value)
@@ -758,7 +884,7 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
 
         public bool HasOneClickUnsubscribe =>
             HasUnsubscribe &&
-            ListUnsubscribePost.Contains("List-Unsubscribe=One-Click", StringComparison.OrdinalIgnoreCase);
+            string.Equals(ListUnsubscribePost.Trim(), "List-Unsubscribe=One-Click", StringComparison.OrdinalIgnoreCase);
 
         public bool IsAutomated =>
             AutoSubmitted.Contains("auto", StringComparison.OrdinalIgnoreCase) ||
@@ -779,76 +905,15 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
         public IReadOnlyList<CleaningUnsubscribeOption> UnsubscribeOptions =>
             ParseUnsubscribeOptions();
 
+        public int ListIdFieldCount { get; init; }
+
         public static CleaningMessageHeaders Parse(string? rawMime)
         {
-            if (string.IsNullOrWhiteSpace(rawMime))
-            {
-                return Empty;
-            }
-
-            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            string? currentName = null;
-            var currentValue = new StringBuilder();
-            foreach (var rawLine in rawMime.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
-            {
-                if (rawLine.Length == 0)
-                {
-                    break;
-                }
-
-                if ((rawLine[0] == ' ' || rawLine[0] == '\t') && currentName is not null)
-                {
-                    currentValue.Append(' ');
-                    currentValue.Append(rawLine.Trim());
-                    continue;
-                }
-
-                FlushHeader(headers, currentName, currentValue);
-                var separator = rawLine.IndexOf(':', StringComparison.Ordinal);
-                if (separator <= 0)
-                {
-                    currentName = null;
-                    currentValue.Clear();
-                    continue;
-                }
-
-                currentName = rawLine[..separator].Trim();
-                currentValue.Clear();
-                currentValue.Append(rawLine[(separator + 1)..].Trim());
-            }
-
-            FlushHeader(headers, currentName, currentValue);
-
-            return new CleaningMessageHeaders(
-                Header(headers, "List-ID"),
-                Header(headers, "List-Unsubscribe"),
-                Header(headers, "List-Unsubscribe-Post"),
-                Header(headers, "Auto-Submitted"),
-                Header(headers, "Precedence"));
+            var fields = CleaningMimeHeaderFields.ParseAdvisory(rawMime);
+            if (ReferenceEquals(fields, CleaningMimeHeaderFields.Empty)) return Empty;
+            return new(fields.ListId, fields.ListUnsubscribe, fields.ListUnsubscribePost,
+                fields.AutoSubmitted, fields.Precedence) { ListIdFieldCount = fields.ListIdFieldCount };
         }
-
-        private static void FlushHeader(
-            IDictionary<string, string> headers,
-            string? name,
-            StringBuilder value)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                return;
-            }
-
-            if (headers.TryGetValue(name, out var existing))
-            {
-                headers[name] = $"{existing}, {value}";
-            }
-            else
-            {
-                headers[name] = value.ToString();
-            }
-        }
-
-        private static string Header(IReadOnlyDictionary<string, string> headers, string name) =>
-            headers.TryGetValue(name, out var value) ? value : string.Empty;
 
         private IReadOnlyList<CleaningUnsubscribeOption> ParseUnsubscribeOptions()
         {
@@ -873,74 +938,244 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
                 if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                     target.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!Uri.TryCreate(target, UriKind.Absolute, out var webUri) ||
+                        webUri.Scheme != Uri.UriSchemeHttp && webUri.Scheme != Uri.UriSchemeHttps)
+                    {
+                        continue;
+                    }
+
+                    var oneClick = HasOneClickUnsubscribe &&
+                        CleaningUnsubscribeService.TryGetAdmissibleOneClickUri(target, out _);
                     options.Add(new CleaningUnsubscribeOption(
-                        HasOneClickUnsubscribe ? "One-click" : "Web",
+                        oneClick ? "One-click" : "Web",
                         target,
-                        HasOneClickUnsubscribe ? "POST List-Unsubscribe=One-Click" : "Open unsubscribe URL",
-                        HasOneClickUnsubscribe
+                        oneClick ? "POST List-Unsubscribe=One-Click" : "Open unsubscribe URL",
+                        oneClick
                             ? "RFC 8058 allows a one-click POST after explicit user approval."
-                            : "Tapal will not scrape arbitrary web unsubscribe pages in the first production version."));
+                            : "This link requires manual review; Tapal will not send a one-click POST or scrape the page."));
                 }
             }
 
             return options
-                .GroupBy(option => $"{option.Kind}:{option.Target}", StringComparer.OrdinalIgnoreCase)
+                // An unsubscribe URL's path and opaque token can be case-sensitive.
+                .GroupBy(option => $"{option.Kind}:{option.Target}", StringComparer.Ordinal)
                 .Select(group => group.First())
                 .Take(5)
                 .ToArray();
         }
 
-        private static IReadOnlyList<string> ParseListUnsubscribeTargets(string value)
+        private static IReadOnlyList<string> ParseListUnsubscribeTargets(string value) =>
+            Tapal.Mime.MimeUnsubscribeHeaderObservation.ReadAdvisoryTargets(value);
+
+        /// <summary>
+        /// Evaluates RFC 8058 Section 3–4 authenticated one-click eligibility: requires a single
+        /// unambiguous List-Unsubscribe-Post=One-Click header, an admitted public HTTPS URL, and a
+        /// DKIM-Signature whose h= tag explicitly signs both list-unsubscribe and list-unsubscribe-post
+        /// (rejecting Authentication-Results-only strings without DKIM-Signature), with optional
+        /// cryptographic DKIM verification via MimeKit.
+        /// </summary>
+        public static AuthenticatedOneClickEligibilityVerdict EvaluateAuthenticatedOneClickEligibility(
+            string? rawMime,
+            bool hasExplicitConsent,
+            MimeKit.Cryptography.IDkimPublicKeyLocator? publicKeyLocator = null,
+            bool cryptographicSignatureAlreadyVerified = false)
         {
-            var targets = new List<string>();
-            var index = 0;
-            while (index < value.Length)
+            if (string.IsNullOrWhiteSpace(rawMime))
             {
-                var start = value.IndexOf('<', index);
-                if (start < 0)
-                {
-                    break;
-                }
-
-                var end = value.IndexOf('>', start + 1);
-                if (end < 0)
-                {
-                    break;
-                }
-
-                var target = value[(start + 1)..end].Trim();
-                if (!string.IsNullOrWhiteSpace(target))
-                {
-                    targets.Add(target);
-                }
-
-                index = end + 1;
+                return new(false, null, "[no target]", false, false, false, "empty_mime");
             }
 
-            if (targets.Count > 0)
+            var headers = Parse(rawMime);
+            var rawHeaderBlock = ExtractRawHeaderBlock(rawMime);
+            var dkimHeaders = ExtractUnfoldedHeaderValues(rawHeaderBlock, "DKIM-Signature");
+            var postHeaders = ExtractUnfoldedHeaderValues(rawHeaderBlock, "List-Unsubscribe-Post");
+
+            var options = headers.UnsubscribeOptions;
+            var hasWebManual = options.Any(o => o.Kind is "Web" or "One-click");
+            var hasMailto = options.Any(o => o.Kind == "Mailto");
+
+            if (postHeaders.Count != 1 ||
+                !string.Equals(postHeaders[0].Trim(), "List-Unsubscribe=One-Click", StringComparison.OrdinalIgnoreCase))
             {
-                return targets;
+                return new(false, null, RedactTargets(options), false, hasWebManual, hasMailto, "missing_or_ambiguous_list_unsubscribe_post");
             }
 
-            return value
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(target => target.Trim().Trim('<', '>'))
-                .Where(target => !string.IsNullOrWhiteSpace(target))
+            var publicHttpsTargets = ParseListUnsubscribeTargets(headers.ListUnsubscribe)
+                .Where(t => CleaningUnsubscribeService.TryGetAdmissibleOneClickUri(t, out _))
+                .Distinct(StringComparer.Ordinal)
                 .ToArray();
+
+            if (publicHttpsTargets.Length != 1)
+            {
+                return new(false, null, RedactTargets(options), false, hasWebManual, hasMailto, "missing_or_ambiguous_public_https_target");
+            }
+
+            if (dkimHeaders.Count == 0)
+            {
+                return new(false, null, "[redacted unsubscribe target]", false, hasWebManual, hasMailto, "missing_dkim_signature");
+            }
+
+            var hasCoveredDkimTags = dkimHeaders.Any(HasRequiredRfc8058DkimCoverage);
+            if (!hasCoveredDkimTags)
+            {
+                return new(false, null, "[redacted unsubscribe target]", false, hasWebManual, hasMailto, "dkim_h_tag_missing_list_unsubscribe_coverage");
+            }
+
+            var cryptoVerified = cryptographicSignatureAlreadyVerified;
+            if (!cryptoVerified && publicKeyLocator is not null)
+            {
+                using var stream = new MemoryStream(Encoding.UTF8.GetBytes(rawMime));
+                var message = MimeKit.MimeMessage.Load(stream);
+                var verifier = new MimeKit.Cryptography.DkimVerifier(publicKeyLocator);
+                var dkimSigs = message.Headers.Where(h => string.Equals(h.Field, "DKIM-Signature", StringComparison.OrdinalIgnoreCase)).ToArray();
+                foreach (var sig in dkimSigs)
+                {
+                    if (HasRequiredRfc8058DkimCoverage(sig.Value) && verifier.Verify(message, sig))
+                    {
+                        cryptoVerified = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!cryptoVerified && publicKeyLocator is not null)
+            {
+                return new(false, null, "[redacted unsubscribe target]", false, hasWebManual, hasMailto, "dkim_cryptographic_verification_failed");
+            }
+
+            if (!hasExplicitConsent)
+            {
+                return new(false, publicHttpsTargets[0], "[redacted unsubscribe target]", true, hasWebManual, hasMailto, "explicit_user_consent_required");
+            }
+
+            return new(
+                IsEligible: publicKeyLocator is not null || cryptographicSignatureAlreadyVerified,
+                AdmittedTarget: publicHttpsTargets[0],
+                RedactedTargetSummary: "[redacted unsubscribe target]",
+                HasDkimHeaderCoverage: true,
+                PreservesManualWebFallback: hasWebManual,
+                PreservesEditableMailtoFallback: hasMailto,
+                RefusalReason: publicKeyLocator is null && !cryptographicSignatureAlreadyVerified
+                    ? "offline_header_coverage_only_live_dkim_key_lookup_pending"
+                    : null);
         }
+
+        private static bool HasRequiredRfc8058DkimCoverage(string dkimValue)
+        {
+            string? version = null, domain = null, selector = null, bodyHash = null, sigBytes = null, signedHeaders = null;
+            foreach (var part in dkimValue.Split(';'))
+            {
+                var eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                var key = part[..eq].Trim().ToLowerInvariant();
+                var val = part[(eq + 1)..].Trim();
+                switch (key)
+                {
+                    case "v": version = val; break;
+                    case "d": domain = val; break;
+                    case "s": selector = val; break;
+                    case "bh": bodyHash = val; break;
+                    case "b": sigBytes = val; break;
+                    case "h": signedHeaders = val; break;
+                }
+            }
+
+            if (version != "1" ||
+                string.IsNullOrWhiteSpace(domain) ||
+                string.IsNullOrWhiteSpace(selector) ||
+                string.IsNullOrWhiteSpace(bodyHash) ||
+                string.IsNullOrWhiteSpace(sigBytes) ||
+                string.IsNullOrWhiteSpace(signedHeaders))
+            {
+                return false;
+            }
+
+            var headerTokens = signedHeaders.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var coversUnsub = headerTokens.Any(t => string.Equals(t, "list-unsubscribe", StringComparison.OrdinalIgnoreCase));
+            var coversPost = headerTokens.Any(t => string.Equals(t, "list-unsubscribe-post", StringComparison.OrdinalIgnoreCase));
+            return coversUnsub && coversPost;
+        }
+
+        private static string ExtractRawHeaderBlock(string rawMime)
+        {
+            var crlfcrlf = rawMime.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            if (crlfcrlf >= 0) return rawMime[..crlfcrlf];
+            var lflf = rawMime.IndexOf("\n\n", StringComparison.Ordinal);
+            return lflf >= 0 ? rawMime[..lflf] : rawMime;
+        }
+
+        private static List<string> ExtractUnfoldedHeaderValues(string headerBlock, string targetName)
+        {
+            var results = new List<string>();
+            string? currentName = null;
+            var currentVal = new StringBuilder();
+            foreach (var rawLine in headerBlock.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            {
+                if (rawLine.Length == 0) break;
+                if ((rawLine[0] == ' ' || rawLine[0] == '\t') && currentName is not null)
+                {
+                    currentVal.Append(' ').Append(rawLine.Trim());
+                    continue;
+                }
+                if (string.Equals(currentName, targetName, StringComparison.OrdinalIgnoreCase))
+                    results.Add(currentVal.ToString());
+                var colon = rawLine.IndexOf(':');
+                if (colon <= 0)
+                {
+                    currentName = null;
+                    currentVal.Clear();
+                    continue;
+                }
+                currentName = rawLine[..colon].Trim();
+                currentVal.Clear().Append(rawLine[(colon + 1)..].Trim());
+            }
+            if (string.Equals(currentName, targetName, StringComparison.OrdinalIgnoreCase))
+                results.Add(currentVal.ToString());
+            return results;
+        }
+
+        private static string RedactTargets(IReadOnlyList<CleaningUnsubscribeOption> options) =>
+            options.Count == 0 ? "[no target]" : "[redacted unsubscribe target]";
     }
+
+    public sealed record AuthenticatedOneClickEligibilityVerdict(
+        bool IsEligible,
+        string? AdmittedTarget,
+        string RedactedTargetSummary,
+        bool HasDkimHeaderCoverage,
+        bool PreservesManualWebFallback,
+        bool PreservesEditableMailtoFallback,
+        string? RefusalReason);
+
+    public static AuthenticatedOneClickEligibilityVerdict EvaluateAuthenticatedOneClickEligibility(
+        string? rawMime,
+        bool hasExplicitConsent,
+        MimeKit.Cryptography.IDkimPublicKeyLocator? publicKeyLocator = null,
+        bool cryptographicSignatureAlreadyVerified = false) =>
+        CleaningMessageHeaders.EvaluateAuthenticatedOneClickEligibility(
+            rawMime,
+            hasExplicitConsent,
+            publicKeyLocator,
+            cryptographicSignatureAlreadyVerified);
 
     private sealed class CleaningGroupAggregate
     {
         private readonly HashSet<string> messageIds = new(StringComparer.Ordinal);
+        private readonly HashSet<string> legacyPreferenceGroupIds = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, CleaningGroupAggregate> accountFacets = new(StringComparer.Ordinal);
+        private readonly bool isAccountFacet;
+        private readonly string sourceGroupId;
         private readonly HashSet<string> protectedMessageIds = new(StringComparer.Ordinal);
         private readonly HashSet<string> accountIds = new(StringComparer.Ordinal);
         private readonly HashSet<string> folderIds = new(StringComparer.Ordinal);
         private readonly HashSet<string> signals = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, CleaningUnsubscribeOption> unsubscribeOptions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, CleaningUnsubscribeOption> unsubscribeOptions = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> eligibleUnsubscribeOptionCounts = new(StringComparer.Ordinal);
         private readonly List<CleaningMessageSample> samples = [];
+        private int unknownDateCount;
         private int highRiskCount;
         private int unsubscribeCount;
+        private int eligibleUnsubscribeCount;
         private int oneClickUnsubscribeCount;
         private DateTimeOffset oldest = DateTimeOffset.MaxValue;
         private DateTimeOffset newest = DateTimeOffset.MinValue;
@@ -951,8 +1186,12 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
             string title,
             string detail,
             string recommendedAction,
-            CleaningRiskLevel baseRisk)
+            CleaningRiskLevel baseRisk,
+            bool isAccountFacet = false,
+            string? sourceGroupId = null)
         {
+            this.isAccountFacet = isAccountFacet;
+            this.sourceGroupId = sourceGroupId ?? id;
             Id = id;
             Kind = kind;
             Title = title;
@@ -1014,32 +1253,66 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
             MailMessageSummary message,
             CleaningMessageHeaders headers,
             IReadOnlyList<string> riskFlags,
-            IReadOnlyList<string> groupSignals)
+            IReadOnlyList<string> groupSignals,
+            string? legacyPreferenceGroupId = null)
         {
             if (!messageIds.Add(message.Id))
             {
                 return;
             }
 
+            if (legacyPreferenceGroupId is not null)
+                legacyPreferenceGroupIds.Add(legacyPreferenceGroupId);
             accountIds.Add(message.AccountId);
+            if (!isAccountFacet)
+            {
+                if (!accountFacets.TryGetValue(message.AccountId, out var facet))
+                {
+                    var identity = $"{Id.Length}:{Id}{message.AccountId.Length}:{message.AccountId}";
+                    var facetId = "cleaning-account-" + Convert.ToHexString(
+                        SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
+                    facet = new CleaningGroupAggregate(
+                        facetId, Kind, Title, Detail, RecommendedAction, BaseRisk,
+                        isAccountFacet: true, sourceGroupId: Id);
+                    accountFacets.Add(message.AccountId, facet);
+                }
+
+                facet.Add(message, headers, riskFlags, groupSignals, legacyPreferenceGroupId);
+            }
             folderIds.Add(message.FolderId);
             if (!message.IsRead)
             {
                 UnreadCount++;
             }
 
-            oldest = message.Date < oldest ? message.Date : oldest;
-            newest = message.Date > newest ? message.Date : newest;
+            if (message.HasKnownDate)
+            {
+                oldest = message.Date < oldest ? message.Date : oldest;
+                newest = message.Date > newest ? message.Date : newest;
+            }
+            else
+            {
+                unknownDateCount++;
+            }
+            var isHighRisk = riskFlags.Count > 0;
             if (headers.HasUnsubscribe)
             {
                 unsubscribeCount++;
-                foreach (var option in headers.UnsubscribeOptions)
+                if (!isHighRisk)
                 {
-                    unsubscribeOptions.TryAdd($"{option.Kind}:{option.Target}", option);
+                    eligibleUnsubscribeCount++;
+                    foreach (var option in headers.UnsubscribeOptions)
+                    {
+                        var key = $"{option.Kind}:{option.Target}";
+                        unsubscribeOptions.TryAdd(key, option);
+                        eligibleUnsubscribeOptionCounts[key] =
+                            eligibleUnsubscribeOptionCounts.GetValueOrDefault(key) + 1;
+                    }
                 }
             }
 
-            if (headers.HasOneClickUnsubscribe)
+            if (headers.HasOneClickUnsubscribe && !isHighRisk &&
+                headers.UnsubscribeOptions.Any(option => option.Kind == "One-click"))
             {
                 oneClickUnsubscribeCount++;
             }
@@ -1054,37 +1327,48 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
                 signals.Add($"risk: {risk}");
             }
 
-            var isHighRisk = riskFlags.Count > 0;
             if (isHighRisk)
             {
                 highRiskCount++;
                 protectedMessageIds.Add(message.Id);
             }
 
-            if (samples.Count < 5)
+            // Review samples use safe metadata only. Protected messages remain
+            // counted and explained through risk signals, never sampled.
+            if (!isHighRisk && samples.Count < 5)
             {
                 samples.Add(new CleaningMessageSample(
                     message.Id,
+                    message.AccountId,
                     string.IsNullOrWhiteSpace(message.Subject) ? "(No subject)" : message.Subject,
                     message.From,
-                    message.BodyPreview,
                     message.Date,
                     message.IsRead,
-                    message.IsFlagged,
-                    isHighRisk,
-                    riskFlags));
+                    message.IsFlagged) { HasKnownDate = message.HasKnownDate });
             }
         }
 
         public CleaningGroupCandidate ToCandidate()
         {
+            // A group action and its follow-up cleanup cover every eligible row.
+            // Offer a target only when every such row carried that exact target.
+            CleaningUnsubscribeOption[] sharedOptions = EligibleCount == 0
+                ? []
+                : unsubscribeOptions
+                    .Where(option => eligibleUnsubscribeOptionCounts[option.Key] == EligibleCount)
+                    .Select(option => option.Value)
+                    .ToArray();
             var confidence = Math.Clamp(45 + Count * 3 + signals.Count * 5 + oneClickUnsubscribeCount * 5, 45, 96);
             var action = EligibleCount == 0 ? "Review only" : RecommendedAction;
-            var unsubscribeStatus = oneClickUnsubscribeCount > 0
-                ? $"{oneClickUnsubscribeCount.ToString(CultureInfo.InvariantCulture)} one-click unsubscribe candidate(s)"
-                : unsubscribeCount > 0
-                    ? $"{unsubscribeCount.ToString(CultureInfo.InvariantCulture)} unsubscribe header candidate(s)"
-                    : "No unsubscribe header detected";
+            var unsubscribeStatus = sharedOptions.Any(option => option.Kind == "One-click")
+                ? $"{EligibleCount.ToString(CultureInfo.InvariantCulture)} eligible one-click candidate(s) share one target"
+                : sharedOptions.Length > 0
+                    ? $"{EligibleCount.ToString(CultureInfo.InvariantCulture)} eligible unsubscribe candidate(s) share a target"
+                    : eligibleUnsubscribeCount > 0
+                        ? $"{eligibleUnsubscribeCount.ToString(CultureInfo.InvariantCulture)} eligible unsubscribe header candidate(s); no shared target for the eligible group"
+                        : unsubscribeCount > 0
+                            ? "Unsubscribe headers were found only on protected messages"
+                            : "No unsubscribe header detected";
             var orderedSignals = signals
                 .OrderBy(signal => signal, StringComparer.OrdinalIgnoreCase)
                 .Take(8)
@@ -1104,8 +1388,8 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
                 accountIds.Count,
                 folderIds.Count,
                 accountIds.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
-                oldest == DateTimeOffset.MaxValue ? DateTimeOffset.UtcNow : oldest,
-                newest == DateTimeOffset.MinValue ? DateTimeOffset.UtcNow : newest,
+                Count == unknownDateCount ? DateTimeOffset.UnixEpoch : oldest,
+                Count == unknownDateCount ? DateTimeOffset.UnixEpoch : newest,
                 Risk,
                 confidence,
                 action,
@@ -1116,8 +1400,18 @@ public sealed class CleaningAssistantService : ICleaningAssistantService
                     ? []
                     : messageIds.Except(protectedMessageIds, StringComparer.Ordinal).ToArray(),
                 protectedMessageIds.ToArray(),
-                unsubscribeOptions.Values.ToArray(),
-                samples.ToArray());
+                sharedOptions,
+                samples.ToArray())
+            {
+                HasKnownDates = Count > unknownDateCount,
+                UnknownDateCount = unknownDateCount,
+                SourceGroupId = sourceGroupId,
+                LegacyPreferenceGroupIds = legacyPreferenceGroupIds.Order(StringComparer.Ordinal).ToArray(),
+                AccountFacets = isAccountFacet
+                    ? []
+                    : accountFacets.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                        .Select(pair => pair.Value.ToCandidate()).ToArray()
+            };
         }
 
         private string BuildEvidenceSummary(

@@ -4,6 +4,7 @@ using Tapal.Core.Domain;
 using Tapal.Data.Store;
 using Tapal.Data.Store.Sqlite;
 using Tapal.Platform;
+using Tapal.Providers.ImapSmtp.Configuration;
 
 namespace Tapal.IntegrationTests;
 
@@ -106,17 +107,45 @@ public sealed class SendDraftAttentionNotificationStateStoreTests
     }
 
     [Fact]
-    public async Task State_is_bounded_recovers_from_corruption_and_never_persists_mail_details()
+    public async Task Corrupt_state_fails_closed_and_clean_state_is_bounded_and_never_persists_mail_details()
     {
         var root = Directory.CreateTempSubdirectory("tapal-send-draft-private-").FullName;
         try
         {
+            var corruptRoot = Directory.CreateTempSubdirectory("tapal-send-draft-corrupt-").FullName;
+            try
+            {
+                var corruptPlatform = new LocalDevelopmentPlatformServices(corruptRoot);
+                Directory.CreateDirectory(corruptPlatform.Paths.ConfigDirectory);
+                var corruptPath = Path.Combine(
+                    corruptPlatform.Paths.ConfigDirectory,
+                    "send-draft-attention-notifications.json");
+                await File.WriteAllTextAsync(corruptPath, "{broken-json");
+                var corruptStore = new SendDraftAttentionNotificationStateStore(corruptPlatform);
+
+                await Assert.ThrowsAsync<InvalidDataException>(() => corruptStore.ListAsync(CancellationToken.None));
+                await Assert.ThrowsAsync<InvalidDataException>(() => corruptStore.MarkDeliveredAsync(
+                    [new SendDraftAttentionNotificationCandidate(
+                        "missing-private-id",
+                        "missing-private-account",
+                        MessageOperationKind.Send,
+                        SendDraftAttentionState.OutcomeUncertain)],
+                    DateTimeOffset.UtcNow,
+                    CancellationToken.None));
+                Assert.Equal("{broken-json", await File.ReadAllTextAsync(corruptPath));
+            }
+            finally
+            {
+                if (Directory.Exists(corruptRoot))
+                {
+                    Directory.Delete(corruptRoot, recursive: true);
+                }
+            }
+
             var platform = new LocalDevelopmentPlatformServices(root);
-            Directory.CreateDirectory(platform.Paths.ConfigDirectory);
             var path = Path.Combine(
                 platform.Paths.ConfigDirectory,
                 "send-draft-attention-notifications.json");
-            await File.WriteAllTextAsync(path, "{broken-json");
             var store = new SendDraftAttentionNotificationStateStore(platform);
             Assert.False(await store.MarkDeliveredAsync(
                 [new SendDraftAttentionNotificationCandidate(
@@ -174,18 +203,42 @@ public sealed class SendDraftAttentionNotificationStateStoreTests
                     Path.Combine(platform.Paths.DataDirectory, "tapal.db"),
                     Path.Combine(platform.Paths.DataDirectory, "blobs"),
                     EncryptAtRest: false,
-                    EnableFullTextSearch: false));
-            await store.InitializeAsync(CancellationToken.None);
+                    EnableFullTextSearch: false),
+                platform.SecretStore);
+            var configStore = new AccountConfigurationStore(platform, store);
+            await ProvisionImapAccountAsync(platform, store, configStore, "bulk-account");
+            await ProvisionImapAccountAsync(platform, store, configStore, "private-account");
             var now = DateTimeOffset.UtcNow;
-            for (var index = 0; index < 600; index++)
+            var bulkSelection = await configStore.CaptureCurrentSelectionAsync("bulk-account", CancellationToken.None);
+            await using (var bulkAdmission = await configStore.AcquireSameSelectedAdmissionAsync(
+                             bulkSelection,
+                             CancellationToken.None))
             {
-                await store.EnqueueOperationAsync(
-                    Operation($"bulk-{index}", MessageOperationKind.MarkRead, accountId: "bulk-account"),
-                    CancellationToken.None);
+                for (var index = 0; index < 600; index++)
+                {
+                    var markRead = Operation($"bulk-{index}", MessageOperationKind.MarkRead, accountId: "bulk-account") with
+                    {
+                        CreationIdentity = bulkAdmission.Identity
+                    };
+                    await store.EnqueueOperationAsync(markRead, bulkAdmission, CancellationToken.None);
+                }
             }
 
-            await store.EnqueueOperationAsync(
-                Operation("outgoing-review", MessageOperationKind.Send),
+            var sendPayload = ProviderNeutralMailOperationPayloads.Serialize(
+                MessageOperationKind.Send,
+                new SendMailRequest(
+                    From: "private-account@example.test",
+                    To: ["recipient@example.test"],
+                    Cc: [],
+                    Bcc: [],
+                    Subject: "Private review subject",
+                    PlainTextBody: "Private body",
+                    HtmlBody: null,
+                    Attachments: []));
+            await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+                configStore,
+                store,
+                Operation("outgoing-review", MessageOperationKind.Send, payload: sendPayload),
                 CancellationToken.None);
             var claimed = Assert.Single(await store.ClaimPendingOperationsAsync(
                 "private-account",
@@ -276,6 +329,30 @@ public sealed class SendDraftAttentionNotificationStateStoreTests
             DeleteTemporaryRoot(root);
         }
     }
+
+    private static Task ProvisionImapAccountAsync(
+        IPlatformServices platform,
+        SqliteLocalMailStore store,
+        AccountConfigurationStore configStore,
+        string accountId) =>
+        IntegrationAccountAdmissionHelper.ProvisionImapAccountAsync(
+            platform,
+            store,
+            new ImapSmtpAccountSettings(
+                AccountId: accountId,
+                DisplayName: accountId,
+                EmailAddress: $"{accountId}@example.test",
+                Imap: new MailServerEndpoint("imap.example.test", 993, MailTransportSecurity.SslTls),
+                Smtp: new MailServerEndpoint("smtp.example.test", 465, MailTransportSecurity.SslTls),
+                Pop3: null,
+                Credential: new MailCredentialReference(
+                    MailAuthenticationKind.AppPassword,
+                    $"{accountId}@example.test",
+                    $"secret-{accountId}"),
+                MaxMessagesPerFolder: 250),
+            secretValue: $"secret-value-{accountId}",
+            existingConfigStore: configStore,
+            cancellationToken: CancellationToken.None);
 
     private static QueuedMailOperation Operation(
         string id,

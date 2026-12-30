@@ -2,10 +2,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 using Tapal.Core.Security;
+using Tapal.Import.Thunderbird;
 using Tapal.Platform;
 using Tapal.Release;
 
@@ -29,7 +29,9 @@ public sealed record DiagnosticsBundleDocument(
     IReadOnlyList<DiagnosticsAuditEvent> AgentAudit,
     IReadOnlyList<DiagnosticsNotificationReceipt> NotificationReceipts,
     IReadOnlyList<DiagnosticsImportRun> ImportRuns,
-    IReadOnlyList<SanitizedCrashDiagnostic> CrashDiagnostics);
+    IReadOnlyList<SanitizedCrashDiagnostic> CrashDiagnostics,
+    IReadOnlyList<RedactedThunderbirdDiagnosticEntry>? ThunderbirdDiagnostics = null,
+    IReadOnlyList<RedactedThunderbirdRuleReviewEntry>? ThunderbirdRuleReviews = null);
 
 public sealed record DiagnosticsNotificationReceipt(
     DateTimeOffset OccurredAtUtc,
@@ -117,25 +119,142 @@ public sealed class DiagnosticsBundleService
         IAgentAuditStore agentAuditStore,
         ICrashDiagnosticsSink crashDiagnosticsSink,
         NotificationReceiptStore? notificationReceiptStore = null,
-        ImportRunOutcomeStore? importRunOutcomeStore = null)
+        ImportRunOutcomeStore? importRunOutcomeStore = null,
+        global::Innvt.Framework.Abstractions.Storage.IExistingPrivateDiagnosticRootFactory? existingDiagnosticRootFactory = null)
     {
         this.configurationStore = configurationStore;
         this.agentAuditStore = agentAuditStore;
         this.crashDiagnosticsSink = crashDiagnosticsSink;
         this.notificationReceiptStore = notificationReceiptStore;
         this.importRunOutcomeStore = importRunOutcomeStore;
+        this.existingDiagnosticRootFactory = existingDiagnosticRootFactory;
+        logsDirectory = platformServices.Paths.LogsDirectory;
         DefaultBundlePath = Path.Combine(
-            platformServices.Paths.LogsDirectory,
+            logsDirectory,
             "tapal-diagnostics-bundle.json");
     }
 
     public string DefaultBundlePath { get; }
+    private readonly global::Innvt.Framework.Abstractions.Storage.IExistingPrivateDiagnosticRootFactory? existingDiagnosticRootFactory;
+    private readonly string logsDirectory;
+
+    public bool HasExistingDiagnosticRootFactory => existingDiagnosticRootFactory is not null;
+
+    public Task<TapalBoundedStagingResult<bool>> StageBoundedExportPayloadAsync(
+        ReadOnlyMemory<byte> utf8Payload,
+        int capacity,
+        Func<ReadOnlyMemory<byte>, CancellationToken, Task> consumer,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(consumer);
+        var service = new TapalBoundedStreamReconciliationService();
+        return service.StageAndConsumeOnceAsync<bool>(
+            utf8Payload,
+            capacity,
+            async (bytes, token) =>
+            {
+                await consumer(bytes, token).ConfigureAwait(false);
+                return true;
+            },
+            cancellationToken);
+    }
+
+    public global::Innvt.Framework.Abstractions.Storage.IRetainedDiagnosticReadRoot PrepareExistingDiagnosticLogsRoot(
+        global::Innvt.Framework.Abstractions.Storage.DiagnosticReadRequest firstRequest,
+        global::Innvt.Framework.Abstractions.Storage.DiagnosticReadRequest secondRequest,
+        global::Innvt.Framework.Abstractions.Storage.IOriginalDiagnosticReadOperation originalOperation)
+    {
+        ArgumentNullException.ThrowIfNull(firstRequest);
+        ArgumentNullException.ThrowIfNull(secondRequest);
+        ArgumentNullException.ThrowIfNull(originalOperation);
+        if (existingDiagnosticRootFactory is null)
+        {
+            throw new InvalidOperationException("No existing-only private diagnostic root factory is registered on this platform.");
+        }
+
+        return existingDiagnosticRootFactory.PrepareRoot(logsDirectory, firstRequest, secondRequest, originalOperation);
+    }
+
+    public DiagnosticsExportDisclosure BuildPreExportDisclosure(
+        int configuredAccountCount,
+        int auditEventCount,
+        int notificationReceiptCount,
+        int importRunCount,
+        int crashEventCount) =>
+        new(
+            IncludedInformation:
+            [
+                $"{configuredAccountCount} configured account fingerprint(s), security mode, and redacted sync health/timeline counts",
+                $"{auditEventCount} helper audit event(s) with SHA-256 client fingerprints and redacted detail notices",
+                $"{notificationReceiptCount} normalized notification delivery/suppression receipt(s)",
+                $"{importRunCount} local import run state summary/count record(s)",
+                $"{crashEventCount} redacted crash diagnostic event(s)"
+            ],
+            ExcludedInformation:
+            [
+                "Message bodies and subjects",
+                "Raw MIME payloads",
+                "OAuth credentials, tokens, and app passwords",
+                "Private recipient addresses",
+                "Raw unsubscribe URLs and tokens",
+                "Personal local filesystem paths",
+                "AI prompt content containing mail text"
+            ],
+            RedactionResultSummary:
+                "All free-text fields become [redacted] and identifiers become 16-hex SHA-256 fingerprints before export.",
+            AccountProviderScopeSummary: configuredAccountCount == 0
+                ? "0 configured provider accounts."
+                : $"{configuredAccountCount} configured provider account(s); only SHA-256 fingerprints and protocol flags are included.",
+            OperationReferencesSummary:
+                $"Includes {auditEventCount} helper audit, {notificationReceiptCount} notification receipt, {importRunCount} import run, and {crashEventCount} crash references.");
+
+    public async Task<DiagnosticsExportDisclosure> CapturePreExportDisclosureAsync(CancellationToken cancellationToken)
+    {
+        var accounts = await configurationStore.ListAsync(cancellationToken);
+        var auditEvents = await agentAuditStore.ListAgentAuditEventsAsync(100, cancellationToken);
+        var notificationReceipts = notificationReceiptStore is null
+            ? []
+            : await notificationReceiptStore.ListRecentAsync(250, cancellationToken);
+        var importRuns = importRunOutcomeStore is null
+            ? []
+            : await importRunOutcomeStore.ListAsync(cancellationToken);
+        var crashEvents = crashDiagnosticsSink.Snapshot();
+        return BuildPreExportDisclosure(
+            accounts.Count,
+            auditEvents.Count,
+            notificationReceipts.Count,
+            importRuns.Count,
+            crashEvents.Count);
+    }
+
+    public static (IReadOnlyList<RedactedThunderbirdDiagnosticEntry> Diagnostics, IReadOnlyList<RedactedThunderbirdRuleReviewEntry> RuleReviews)
+        BuildRedactedThunderbirdSupportPayload(
+            ThunderbirdMailboxDiscoveryResult? discovery,
+            IReadOnlyList<(string RuleName, string RawReason, string DispositionCode)>? ruleReviews)
+    {
+        var diagnostics = discovery is null
+            ? []
+            : ThunderbirdDiagnosticRedactor.RedactDiscovery(discovery);
+        var reviews = ruleReviews is null || ruleReviews.Count == 0
+            ? []
+            : ruleReviews
+                .Select(static r => ThunderbirdDiagnosticRedactor.RedactRuleReview(r.RuleName, r.RawReason, r.DispositionCode))
+                .ToArray();
+        return (diagnostics, reviews);
+    }
 
     public Task<DiagnosticsBundleResult> ExportAsync(CancellationToken cancellationToken) =>
         ExportAsync(DefaultBundlePath, cancellationToken);
 
-    public async Task<DiagnosticsBundleResult> ExportAsync(
+    public Task<DiagnosticsBundleResult> ExportAsync(
         string path,
+        CancellationToken cancellationToken) =>
+        ExportWithThunderbirdRedactionAsync(path, null, null, cancellationToken);
+
+    public async Task<DiagnosticsBundleResult> ExportWithThunderbirdRedactionAsync(
+        string path,
+        ThunderbirdMailboxDiscoveryResult? discovery,
+        IReadOnlyList<(string RuleName, string RawReason, string DispositionCode)>? ruleReviews,
         CancellationToken cancellationToken)
     {
         var accounts = await configurationStore.ListAsync(cancellationToken);
@@ -147,17 +266,20 @@ public sealed class DiagnosticsBundleService
             ? []
             : await importRunOutcomeStore.ListAsync(cancellationToken);
         var crashEvents = crashDiagnosticsSink.Snapshot();
+        var (tbDiagnostics, tbRuleReviews) = BuildRedactedThunderbirdSupportPayload(discovery, ruleReviews);
         var document = new DiagnosticsBundleDocument(
             CurrentSchemaVersion,
             DateTimeOffset.UtcNow,
-            ProductionDefaults.ProductVersion,
-            ProductionDefaults.ProductInformationalVersion,
+            ProductionDefaults.CurrentProductVersion,
+            ProductionDefaults.CurrentProductInformationalVersion,
             Environment.OSVersion.Platform.ToString(),
             accounts.Select(ToDiagnosticsAccount).ToArray(),
             auditEvents.Select(ToDiagnosticsAuditEvent).ToArray(),
             notificationReceipts.Select(ToDiagnosticsNotificationReceipt).ToArray(),
             importRuns.Select(ToDiagnosticsImportRun).ToArray(),
-            crashEvents);
+            crashEvents,
+            tbDiagnostics.Count == 0 ? null : tbDiagnostics,
+            tbRuleReviews.Count == 0 ? null : tbRuleReviews);
 
         await OwnerOnlyFileWriter.WriteAllTextAtomicAsync(
             path,
@@ -176,12 +298,12 @@ public sealed class DiagnosticsBundleService
     private static DiagnosticsAccount ToDiagnosticsAccount(StoredImapSmtpAccount account) =>
         new(
             AccountFingerprint: Fingerprint($"{account.AccountId}|{account.ProviderProfileId}|{account.EmailAddress}"),
-            DisplayName: Sanitize(account.DisplayName),
-            ProviderProfileId: Sanitize(account.ProviderProfileId),
-            IncomingHost: Sanitize(account.ImapHost),
+            DisplayName: RedactFreeText(account.DisplayName),
+            ProviderProfileId: RedactFreeText(account.ProviderProfileId),
+            IncomingHost: RedactFreeText(account.ImapHost),
             IncomingPort: account.ImapPort,
             IncomingSecurity: account.ImapSecurity.ToString(),
-            OutgoingHost: Sanitize(account.SmtpHost),
+            OutgoingHost: RedactFreeText(account.SmtpHost),
             OutgoingPort: account.SmtpPort,
             OutgoingSecurity: account.SmtpSecurity.ToString(),
             Health: account.Health is null ? null : ToDiagnosticsHealth(account.Health),
@@ -195,46 +317,46 @@ public sealed class DiagnosticsBundleService
             health.LastSuccessfulSync,
             health.LastAttemptAt,
             health.NextRetryAt,
-            Sanitize(health.UserAction),
-            Sanitize(health.LastError),
-            Sanitize(health.RetryStatus),
+            RedactFreeText(health.UserAction),
+            RedactFreeText(health.LastError),
+            RedactFreeText(health.RetryStatus),
             health.ConsecutiveFailureCount);
 
     private static DiagnosticsSyncTimelineEntry ToDiagnosticsTimelineEntry(SyncHealthTimelineEntry entry) =>
         new(
             entry.OccurredAt,
             entry.State,
-            Sanitize(entry.Summary),
-            Sanitize(entry.UserAction),
+            RedactFreeText(entry.Summary),
+            RedactFreeText(entry.UserAction),
             entry.NextRetryAt,
-            Sanitize(entry.RetryStatus));
+            RedactFreeText(entry.RetryStatus));
 
     private static DiagnosticsAuditEvent ToDiagnosticsAuditEvent(AgentAuditEvent auditEvent) =>
         new(
             auditEvent.Timestamp,
             Fingerprint(auditEvent.ClientId),
-            Sanitize(auditEvent.ClientDisplayName),
-            Sanitize(auditEvent.Surface),
-            Sanitize(auditEvent.Action),
-            Sanitize(auditEvent.Outcome),
+            RedactFreeText(auditEvent.ClientDisplayName),
+            RedactFreeText(auditEvent.Surface),
+            RedactFreeText(auditEvent.Action),
+            RedactFreeText(auditEvent.Outcome),
             RedactAuditDetail(auditEvent.Detail));
 
     private static DiagnosticsNotificationReceipt ToDiagnosticsNotificationReceipt(NotificationReceipt receipt) =>
         new(
             receipt.OccurredAtUtc,
-            receipt.EventFingerprint,
+            Fingerprint(receipt.EventFingerprint),
             receipt.Category,
             receipt.Status,
             receipt.ReasonCode,
-            receipt.Reason,
-            receipt.PrivacyMode,
-            receipt.Route,
+            receipt.ReasonCode.ToString(),
+            NotificationPreferenceService.NormalizePrivacyMode(receipt.PrivacyMode),
+            NormalizeDiagnosticsRoute(receipt.Route),
             receipt.AuthorizationStatus,
             receipt.IsUserInitiated);
 
     private static DiagnosticsImportRun ToDiagnosticsImportRun(ImportRunOutcomeState run) =>
         new(
-            run.RunFingerprint,
+            Fingerprint(run.RunFingerprint),
             run.Kind,
             run.Outcome,
             run.ImportedCount,
@@ -245,26 +367,38 @@ public sealed class DiagnosticsBundleService
             run.StartedAtUtc,
             run.UpdatedAtUtc);
 
-    private static string Sanitize(string? value) =>
-        string.IsNullOrWhiteSpace(value)
-            ? string.Empty
-            : RedactMailContent(CrashDiagnosticsSanitizer.SanitizeText(value));
+    private static string RedactFreeText(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? string.Empty : "[redacted]";
 
     private static string RedactAuditDetail(string? value) =>
         string.IsNullOrWhiteSpace(value)
             ? string.Empty
             : "Detail redacted for diagnostics bundle.";
 
-    private static string RedactMailContent(string value) =>
-        Regex.Replace(
-            value,
-            @"\b(subject|body|snippet|preview|raw mime|raw_mime)\s*[:=]?\s*[^.;|]*",
-            "$1 [redacted]",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static string NormalizeDiagnosticsRoute(string? route) =>
+        route?.Trim().ToLowerInvariant() switch
+        {
+            "calendar" => "calendar",
+            "mail" => "mail",
+            "tasks" => "tasks",
+            "accounts" => "accounts",
+            "outbox" => "outbox",
+            "clean" => "clean",
+            "settings" => "settings",
+            _ => "app"
+        };
 
-    private static string Fingerprint(string value)
+    private static string Fingerprint(string? value)
     {
+        if (string.IsNullOrEmpty(value)) return "unavailable";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
         return Convert.ToHexString(hash)[..16].ToLowerInvariant();
     }
 }
+
+public sealed record DiagnosticsExportDisclosure(
+    IReadOnlyList<string> IncludedInformation,
+    IReadOnlyList<string> ExcludedInformation,
+    string RedactionResultSummary,
+    string AccountProviderScopeSummary,
+    string OperationReferencesSummary);

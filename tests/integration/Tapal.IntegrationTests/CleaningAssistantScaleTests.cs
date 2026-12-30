@@ -18,6 +18,7 @@ public sealed class CleaningAssistantScaleTests
         const int pageSize = 5_000;
         var store = new SyntheticCleaningScaleStore(messageCount);
         var service = new CleaningAssistantService(store);
+        var progressReports = new List<CleaningAssistantScanProgress>();
 
         var timer = Stopwatch.StartNew();
         var result = await service.ScanAsync(
@@ -26,18 +27,27 @@ public sealed class CleaningAssistantScaleTests
                 PageSize: pageSize,
                 MaxRawHeaderReads: 0,
                 MaxGroups: 10),
-            CancellationToken.None);
+            CancellationToken.None,
+            new InlineProgress<CleaningAssistantScanProgress>(progressReports.Add));
         timer.Stop();
 
         var expectedCleanupCount = messageCount / SyntheticCleaningScaleStore.NewsletterInterval;
+        var expectedDomainId =
+            $"domain:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("example.com"))).ToLowerInvariant()}";
         var newsletters = Assert.Single(result.Groups, group => group.Id == "category:newsletters");
-        var domain = Assert.Single(result.Groups, group => group.Id == "domain:example-com");
+        var domain = Assert.Single(result.Groups, group => group.Id == expectedDomainId);
         var campaign = Assert.Single(result.Groups, group => group.Id == "campaign:weekly-digests");
 
         Assert.Equal(messageCount, result.TotalAvailable);
         Assert.Equal(messageCount, result.TotalScanned);
         Assert.Equal(0, result.RawHeadersInspected);
         Assert.Equal((int)Math.Ceiling(messageCount / (double)pageSize), store.PagesRead);
+        Assert.True(progressReports.Count >= store.PagesRead);
+        Assert.Equal(500, progressReports[0].TotalScanned);
+        Assert.Equal(result.TotalAvailable, progressReports[^1].TotalAvailable);
+        Assert.Equal(result.TotalScanned, progressReports[^1].TotalScanned);
+        Assert.Equal(result.RawHeadersInspected, progressReports[^1].RawHeadersInspected);
+        Assert.All(progressReports, report => Assert.InRange(report.TotalScanned, 1, messageCount));
         Assert.Equal(expectedCleanupCount, newsletters.Count);
         Assert.Equal(expectedCleanupCount, newsletters.EligibleCount);
         Assert.Equal(0, newsletters.ProtectedCount);
@@ -61,6 +71,141 @@ public sealed class CleaningAssistantScaleTests
         Assert.InRange(store.LastIndexedCandidateCount, expectedCleanupCount, messageCount);
         Assert.Equal(result.GeneratedAtUtc, store.LastIndexedAtUtc);
         Assert.True(timer.Elapsed < TimeSpan.FromSeconds(30), $"Cleaning Assistant scan took {timer.Elapsed} for {messageCount} summaries.");
+    }
+
+    [Fact]
+    public async Task Cleaning_assistant_250k_cross_account_scan_does_not_block_ui_and_groups_remain_stable_and_explainable()
+    {
+        const int messageCount = 250_000;
+        const int pageSize = 5_000;
+        var store = new SyntheticCleaningScaleStore(messageCount, includeProtectedNewsletters: true);
+        var service = new CleaningAssistantService(store);
+        var progressReports = new List<CleaningAssistantScanProgress>();
+
+        using var scanCompleteCts = new CancellationTokenSource();
+        var uiHeartbeatCount = 0;
+        var uiHeartbeatMaxGap = TimeSpan.Zero;
+        var heartbeatTask = Task.Run(async () =>
+        {
+            var gapWatch = Stopwatch.StartNew();
+            while (!scanCompleteCts.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(5, scanCompleteCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                var elapsed = gapWatch.Elapsed;
+                if (elapsed > uiHeartbeatMaxGap)
+                {
+                    uiHeartbeatMaxGap = elapsed;
+                }
+
+                gapWatch.Restart();
+                uiHeartbeatCount++;
+            }
+        });
+
+        var firstResult = await service.ScanAsync(
+            new CleaningAssistantScanRequest(
+                MaxMessages: messageCount,
+                PageSize: pageSize,
+                MaxRawHeaderReads: 0,
+                MaxGroups: 12),
+            CancellationToken.None,
+            new InlineProgress<CleaningAssistantScanProgress>(progressReports.Add));
+
+        scanCompleteCts.Cancel();
+        await heartbeatTask;
+
+        Assert.True(uiHeartbeatCount >= 1, $"Expected concurrent UI heartbeat loop to stay responsive during 250k scan (ticks={uiHeartbeatCount}).");
+        Assert.True(uiHeartbeatMaxGap < TimeSpan.FromSeconds(5), $"UI heartbeat stalled for {uiHeartbeatMaxGap}.");
+        Assert.Equal(messageCount, firstResult.TotalScanned);
+        Assert.NotEmpty(progressReports);
+        for (var i = 1; i < progressReports.Count; i++)
+        {
+            Assert.True(progressReports[i].TotalScanned >= progressReports[i - 1].TotalScanned);
+        }
+
+        // Re-scan identical cross-account dataset to prove deterministic, explainable group stability.
+        var secondStore = new SyntheticCleaningScaleStore(messageCount, includeProtectedNewsletters: true);
+        var secondResult = await new CleaningAssistantService(secondStore).ScanAsync(
+            new CleaningAssistantScanRequest(
+                MaxMessages: messageCount,
+                PageSize: pageSize,
+                MaxRawHeaderReads: 0,
+                MaxGroups: 12),
+            CancellationToken.None);
+
+        Assert.Equal(firstResult.Groups.Count, secondResult.Groups.Count);
+        for (var i = 0; i < firstResult.Groups.Count; i++)
+        {
+            var a = firstResult.Groups[i];
+            var b = secondResult.Groups[i];
+            Assert.Equal(a.Id, b.Id);
+            Assert.Equal(a.Kind, b.Kind);
+            Assert.Equal(a.Count, b.Count);
+            Assert.Equal(a.EligibleCount, b.EligibleCount);
+            Assert.Equal(a.ProtectedCount, b.ProtectedCount);
+            Assert.Equal(a.AccountIds, b.AccountIds);
+            Assert.False(string.IsNullOrWhiteSpace(a.EvidenceSummary));
+            Assert.NotEmpty(a.Signals);
+        }
+
+        // Note: newsletters match when index % 10 == 0 across index % 4 accounts, which deterministically spans 2 accounts (0 and 2),
+        // while old-unread spans all 4 configured accounts (scale-account-0..3).
+        var newsletters = Assert.Single(firstResult.Groups, group => group.Id == "category:newsletters");
+        Assert.Equal(2, newsletters.AccountCount);
+        Assert.Equal(2, newsletters.AccountIds.Count);
+        Assert.Contains("newsletter", newsletters.EvidenceSummary, StringComparison.OrdinalIgnoreCase);
+        var oldUnread = Assert.Single(firstResult.Groups, group => group.Id == "category:old-unread");
+        Assert.Equal(4, oldUnread.AccountCount);
+        Assert.Equal(4, oldUnread.AccountIds.Count);
+    }
+
+    [Fact]
+    public async Task Cleaning_assistant_cancels_between_pages_without_publishing_partial_candidates()
+    {
+        const int messageCount = 1_000_000;
+        const int pageSize = 5_000;
+        var store = new SyntheticCleaningScaleStore(messageCount);
+        var service = new CleaningAssistantService(store);
+        using var cancellation = new CancellationTokenSource();
+        CleaningAssistantScanProgress? lastProgress = null;
+        var progress = new InlineProgress<CleaningAssistantScanProgress>(report =>
+        {
+            lastProgress = report;
+            if (report.TotalScanned >= pageSize * 2)
+            {
+                cancellation.Cancel();
+            }
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ScanAsync(
+            new CleaningAssistantScanRequest(
+                MaxMessages: messageCount,
+                PageSize: pageSize,
+                MaxRawHeaderReads: 0,
+                MaxGroups: 10),
+            cancellation.Token,
+            progress));
+
+        Assert.NotNull(lastProgress);
+        Assert.Equal(messageCount, lastProgress.TotalAvailable);
+        Assert.Equal(pageSize * 2, lastProgress.TotalScanned);
+        Assert.Equal(2, store.PagesRead);
+        Assert.Equal(0, store.LastIndexedCandidateCount);
+        Assert.Null(store.LastIndexedAtUtc);
+    }
+
+    [Fact]
+    public void Cleaning_assistant_default_scan_limit_is_one_million_messages()
+    {
+        Assert.Equal(1_000_000, new CleaningAssistantScanRequest().MaxMessages);
     }
 
     [Fact]
@@ -157,6 +302,11 @@ public sealed class CleaningAssistantScaleTests
             {
             }
         }
+    }
+
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 
     private sealed class SyntheticCleaningScaleStore : ILocalMailStore
