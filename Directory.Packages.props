@@ -1,35 +1,80 @@
 <Project>
+  <Import Project="$(MSBuildThisFileDirectory)build/Tapal.Framework.props" Condition="'$(_TapalFrameworkCompositionImported)' != 'true'" />
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <TapalAvaloniaVersion>11.3.16</TapalAvaloniaVersion>
-    <TapalSkiaSharpVersion>3.119.4</TapalSkiaSharpVersion>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+    <TapalAndroidXCoreVersion>1.17.0.2</TapalAndroidXCoreVersion>
     <TapalAndroidXSqliteVersion>2.7.0</TapalAndroidXSqliteVersion>
-    <TapalSqlCipherAndroidVersion>4.17.0</TapalSqlCipherAndroidVersion>
   </PropertyGroup>
-
-  <ItemGroup>
-    <PackageVersion Include="Avalonia" Version="$(TapalAvaloniaVersion)" />
-    <PackageVersion Include="Avalonia.Android" Version="$(TapalAvaloniaVersion)" />
-    <PackageVersion Include="Avalonia.Desktop" Version="$(TapalAvaloniaVersion)" />
-    <PackageVersion Include="Avalonia.Diagnostics" Version="$(TapalAvaloniaVersion)" />
-    <PackageVersion Include="Avalonia.Fonts.Inter" Version="$(TapalAvaloniaVersion)" />
-    <PackageVersion Include="Avalonia.Themes.Fluent" Version="$(TapalAvaloniaVersion)" />
-    <PackageVersion Include="Avalonia.iOS" Version="$(TapalAvaloniaVersion)" />
-    <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.0" />
-    <PackageVersion Include="coverlet.collector" Version="6.0.4" />
-    <PackageVersion Include="MailKit" Version="4.16.0" />
-    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.8" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.8" />
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
-    <PackageVersion Include="MimeKit" Version="4.16.0" />
-    <PackageVersion Include="ModelContextProtocol" Version="1.2.0" />
-    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
-    <PackageVersion Include="SQLitePCLRaw.provider.dynamic_cdecl" Version="2.1.11" />
-    <PackageVersion Include="SkiaSharp" Version="$(TapalSkiaSharpVersion)" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.Android" Version="$(TapalSkiaSharpVersion)" />
-    <PackageVersion Include="Xamarin.AndroidX.Sqlite" Version="$(TapalAndroidXSqliteVersion)" />
+  <Import Project="$(InnvtFrameworkRoot)/eng/Packages.props"
+          Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And Exists('$(InnvtFrameworkRoot)/eng/Packages.props')" />
+  <!-- OpenSource / OfficialPackage central package pins (in LocalSource, eng/Packages.props imports Versions.props). -->
+  <ItemGroup Condition="'$(InnvtFrameworkMode)' != 'LocalSource' Or '$(_InnvtFrameworkVersionsImported)' != 'true'">
+    <PackageVersion Include="Innvt.Framework.Contracts" Version="0.1.0-alpha.1" />
+    <PackageVersion Include="Innvt.Framework.Contracts.Crypto" Version="0.1.0-alpha.1" />
+    <PackageVersion Include="Innvt.Framework.Contracts.Avalonia" Version="0.1.0-alpha.1" />
+    <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageVersion Include="Avalonia" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Skia" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.HarfBuzz" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Controls.ColorPicker" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
+    <PackageVersion Include="Avalonia.Desktop" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Android" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.iOS" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Headless" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Headless.XUnit" Version="12.1.4" />
+    <PackageVersion Include="SkiaSharp" Version="[4.153.1]" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Android" Version="[4.153.1]" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.iOS" Version="[4.153.1]" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux" Version="[4.153.1]" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.WebAssembly" Version="[4.153.1]" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Win32" Version="[4.153.1]" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.macOS" Version="[4.153.1]" />
+    <PackageVersion Include="HarfBuzzSharp" Version="[14.2.1.301]" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.Android" Version="[14.2.1.301]" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.iOS" Version="[14.2.1.301]" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.Linux" Version="[14.2.1.301]" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.WebAssembly" Version="[14.2.1.301]" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.Win32" Version="[14.2.1.301]" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.macOS" Version="[14.2.1.301]" />
+    <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Debug" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <PackageVersion Include="SQLitePCLRaw.core" Version="[3.0.6-innvt.owned2]" />
+    <PackageVersion Include="SQLitePCLRaw.provider.dynamic_cdecl" Version="3.0.5" />
+    <PackageVersion Include="SQLitePCLRaw.provider.internal" Version="3.0.5" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageVersion Include="xunit.v3" Version="3.2.2" />
+    <PackageVersion Include="xunit.v3.mtp-off" Version="3.2.2" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="FluentAvaloniaUI" Version="3.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageVersion Include="MailKit" Version="4.16.0" />
+    <PackageVersion Include="MimeKit" Version="4.16.0" />
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="[10.0.13]" />
+    <PackageVersion Include="ModelContextProtocol" Version="1.2.0" />
+    <!-- This concrete provider has no upstream3.0.5 package. Its Core3 compatibility remains a final platform gate. -->
+    <PackageVersion Include="SQLitePCLRaw.provider.e_sqlcipher" Version="2.1.11" />
+    <PackageVersion Include="Xamarin.AndroidX.Core" Version="$(TapalAndroidXCoreVersion)" />
+    <PackageVersion Include="Xamarin.AndroidX.Sqlite" Version="$(TapalAndroidXSqliteVersion)" />
   </ItemGroup>
 </Project>

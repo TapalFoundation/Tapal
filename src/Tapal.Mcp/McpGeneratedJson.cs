@@ -32,4 +32,6 @@ internal static class McpGeneratedJson
 [JsonSerializable(typeof(AiMeetingExtraction[]))]
 [JsonSerializable(typeof(AiEmbeddingIndexSummary))]
 [JsonSerializable(typeof(AiWorkflowResult))]
+[JsonSerializable(typeof(AvaCapabilitiesSnapshot))]
+[JsonSerializable(typeof(AvaProviderCapabilityDescriptor))]
 internal sealed partial class McpJsonSerializerContext : JsonSerializerContext;

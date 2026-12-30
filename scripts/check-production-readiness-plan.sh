@@ -26,8 +26,14 @@ with status_path.open(encoding="utf-8") as handle:
 errors = []
 if data.get("schemaVersion") != 4:
     errors.append("schemaVersion must be 4")
-if data.get("authority") != "workspace-private-production-plan":
+if data.get("authority") != "workspace-private-goal-checklist":
     errors.append("private workspace authority is missing")
+if data.get("projectionRole") != "public-readiness-metadata-only":
+    errors.append("public readiness metadata must be a projection, not a task authority")
+if data.get("sourceOfTruth") != "Requirements/Execution/tapal-ongoing-goal-checklist.md":
+    errors.append("single private goal checklist reference is missing")
+if not isinstance(data.get("projectionAsOf"), str) or not data["projectionAsOf"].strip():
+    errors.append("public projection date is missing")
 if data.get("publicSummary") != "docs/release/public-readiness-status.md":
     errors.append("public summary path is invalid")
 if data.get("productionTarget") != "cross-platform-v1":
@@ -36,11 +42,19 @@ if data.get("status") != "in-progress":
     errors.append("overall status must remain in-progress until final production evidence exists")
 
 platforms = data.get("platforms", [])
-expected_platforms = {"macos", "windows", "linux", "android", "ios", "ipados"}
-actual_platforms = {platform.get("id") for platform in platforms}
-if actual_platforms != expected_platforms:
-    errors.append(f"platform ids {sorted(actual_platforms)} do not match {sorted(expected_platforms)}")
+expected_current = {"macos", "windows", "android", "ios", "ipados"}
+expected_development = {"linux"}
+current = {platform.get("id") for platform in platforms if platform.get("releaseScope") == "current"}
+development = {platform.get("id") for platform in platforms if platform.get("releaseScope") == "development"}
+if current != expected_current:
+    errors.append(f"current release platform ids {sorted(current)} do not match {sorted(expected_current)}")
+if development != expected_development:
+    errors.append(f"development platform ids {sorted(development)} do not match {sorted(expected_development)}")
+if len(platforms) != len(expected_current) + len(expected_development):
+    errors.append("platform rows must include each current and development platform exactly once")
 for platform in platforms:
+    if platform.get("releaseScope") not in {"current", "development"}:
+        errors.append(f"platform {platform.get('id')} has invalid releaseScope")
     if platform.get("sourceStatus") not in {"not-started", "in-progress", "complete", "blocked"}:
         errors.append(f"platform {platform.get('id')} has invalid sourceStatus")
     if platform.get("certificationStatus") != "blocked":
@@ -92,4 +106,4 @@ grep -q 'provider-matrix.sh --certified-real-accounts' "$status" || fail "strict
 grep -q 'ui-human-smoke.sh --certified' "$status" || fail "strict human UI gate is missing"
 grep -q 'stress-security-suite.sh --release' "$status" || fail "strict stress/security gate is missing"
 
-echo "Public readiness status check passed (6 platforms, 12 release trains)."
+echo "Public readiness status check passed (5 current release platforms, 1 development host, 12 release trains)."

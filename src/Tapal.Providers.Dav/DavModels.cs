@@ -18,11 +18,13 @@ public sealed record DavSyncOptions(
 
 public sealed record DavCalendarObject(
     string ResourceId,
-    string RawIcs);
+    string RawIcs,
+    string? ETag = null);
 
 public sealed record DavAddressBookObject(
     string ResourceId,
-    string RawVCard);
+    string RawVCard,
+    string? ETag = null);
 
 public sealed record DavSyncSummary(
     string AccountId,

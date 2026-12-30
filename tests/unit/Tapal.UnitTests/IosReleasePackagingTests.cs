@@ -5,43 +5,20 @@ namespace Tapal.UnitTests;
 public sealed class IosReleasePackagingTests
 {
     [Fact]
-    public void Release_restores_exclude_Avalonia_diagnostics_from_shipping_graphs()
+    public void Shipping_project_sources_do_not_reference_Avalonia_diagnostics()
     {
         var repositoryRoot = FindRepositoryRoot();
         var uiProject = File.ReadAllText(
             Path.Combine(repositoryRoot, "src/Tapal.UI/Tapal.UI.csproj"));
-        var appleWorkflow = File.ReadAllText(
-            Path.Combine(repositoryRoot, ".github/workflows/apple-ci.yml"));
-        var androidWorkflow = File.ReadAllText(
-            Path.Combine(repositoryRoot, ".github/workflows/android-ci.yml"));
-        var desktopWorkflow = File.ReadAllText(
-            Path.Combine(repositoryRoot, ".github/workflows/ci.yml"));
-        var securityWorkflow = File.ReadAllText(
-            Path.Combine(repositoryRoot, ".github/workflows/security-analysis.yml"));
-
-        Assert.Contains(
-            "<PackageReference Include=\"Avalonia.Diagnostics\" Condition=\"'$(Configuration)' == 'Debug'\" />",
+        var centralPackages = File.ReadAllText(
+            Path.Combine(repositoryRoot, "Directory.Packages.props"));
+        Assert.DoesNotContain(
+            "Avalonia.Diagnostics",
             uiProject,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
-            "<PackageReference Include=\"Avalonia.Diagnostics\">",
-            uiProject,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "dotnet restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --runtime iossimulator-arm64 -p:Configuration=Release",
-            appleWorkflow,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "dotnet restore src/Tapal.Platform.Android/Tapal.Platform.Android.csproj -p:Configuration=Release",
-            androidWorkflow,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "dotnet restore src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj -p:Configuration=Release",
-            desktopWorkflow,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "dotnet restore Tapal.Desktop.slnx --disable-parallel -p:Configuration=Release",
-            securityWorkflow,
+            "Avalonia.Diagnostics",
+            centralPackages,
             StringComparison.Ordinal);
     }
 

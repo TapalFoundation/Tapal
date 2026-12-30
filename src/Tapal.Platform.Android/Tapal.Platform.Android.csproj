@@ -9,6 +9,8 @@
     <ApplicationDisplayVersion>$(AppDisplayVersion)</ApplicationDisplayVersion>
     <Nullable>enable</Nullable>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
+    <InnvtPackageProfileAndroidNative>true</InnvtPackageProfileAndroidNative>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
@@ -23,19 +25,30 @@
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Android" />
     <PackageReference Include="SQLitePCLRaw.provider.dynamic_cdecl" />
+    <PackageReference Include="Xamarin.AndroidX.Core" />
     <PackageReference Include="Xamarin.AndroidX.Sqlite" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <AndroidMavenLibrary Include="net.zetetic:sqlcipher-android"
-                         Version="$(TapalSqlCipherAndroidVersion)"
-                         Repository="Central"
-                         Bind="false"
-                         VerifyDependencies="false" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Tapal.UI\Tapal.UI.csproj" />
     <ProjectReference Include="..\Tapal.Bootstrap\Tapal.Bootstrap.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Platform.Android/Innvt.Framework.Platform.Android.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Core/Innvt.Framework.Core.csproj" />
   </ItemGroup>
+
+  <!-- AndroidAsset places these notices in the base APK/AAB assets directory. -->
+  <ItemGroup>
+    <AndroidAsset Include="..\..\LICENSE" LogicalName="LICENSE" />
+    <AndroidAsset Include="..\..\NOTICE" LogicalName="NOTICE" />
+    <AndroidAsset Include="$(_TapalInnvtFrameworkRoot)/LICENSES/MPL-2.0.txt" LogicalName="THIRD_PARTY_NOTICES/Innvt-MPL-2.0.txt"
+                  Condition="'$(InnvtFrameworkMode)' == 'LocalSource'" />
+    <AndroidAsset Include="..\..\THIRD_PARTY_NOTICES\SQLCipher.txt" LogicalName="THIRD_PARTY_NOTICES/SQLCipher.txt" />
+    <AndroidAsset Include="..\..\THIRD_PARTY_NOTICES\BouncyCastle.Cryptography-LICENSE.md" LogicalName="THIRD_PARTY_NOTICES/BouncyCastle.Cryptography-LICENSE.md" />
+    <AndroidAsset Include="..\..\THIRD_PARTY_NOTICES\Inter-OFL.txt" LogicalName="THIRD_PARTY_NOTICES/Inter-OFL.txt" />
+    <AndroidAsset Include="..\..\THIRD_PARTY_NOTICES\SkiaSharp-LICENSE.txt" LogicalName="THIRD_PARTY_NOTICES/SkiaSharp-LICENSE.txt" />
+    <AndroidAsset Include="..\..\THIRD_PARTY_NOTICES\SkiaSharp-THIRD-PARTY-NOTICES.txt" LogicalName="THIRD_PARTY_NOTICES/SkiaSharp-THIRD-PARTY-NOTICES.txt" />
+  </ItemGroup>
+
+  <Import Project="$(InnvtFrameworkRoot)/eng/Ava.Native.Mobile.targets"
+          Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And '$(_InnvtAvaMobileTargetsImported)' != 'true'" />
 </Project>

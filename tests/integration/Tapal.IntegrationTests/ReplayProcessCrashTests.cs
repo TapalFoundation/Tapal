@@ -6,6 +6,9 @@ using Tapal.Data.Store;
 using Tapal.Data.Store.Sqlite;
 using Tapal.App.Services;
 using Tapal.Platform;
+using Tapal.Providers.ImapSmtp.Configuration;
+
+using Tapal.Tests.Shared;
 
 namespace Tapal.IntegrationTests;
 
@@ -85,8 +88,11 @@ public sealed class ReplayProcessCrashTests
         Process? child = null;
         try
         {
-            var configuration = new AccountConfigurationStore(new LocalDevelopmentPlatformServices(root));
-            await configuration.SaveAsync(Account("acct-existing", "Existing Account"), CancellationToken.None);
+            var configuration = CreateAccountConfigurationStore(new LocalDevelopmentPlatformServices(root));
+            await using (var owner = await configuration.AcquireAccountSyncLeaseAsync("acct-existing", CancellationToken.None))
+            {
+                await configuration.SaveAsync(Account("acct-existing", "Existing Account"), CancellationToken.None, owner);
+            }
 
             child = Process.Start(CreateAccountConfigurationCrashHostStartInfo(root, interruptedAccountId));
             Assert.NotNull(child);
@@ -104,18 +110,30 @@ public sealed class ReplayProcessCrashTests
             var existing = Assert.Single(afterCrash);
             Assert.Equal("acct-existing", existing.AccountId);
             Assert.DoesNotContain(afterCrash, account => account.AccountId == interruptedAccountId);
-            Assert.NotEmpty(TemporaryAccountConfigurationFiles(root));
+            var crashRemnants = TemporaryAccountConfigurationFiles(root)
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .ToArray();
+            Assert.NotEmpty(crashRemnants);
 
-            await new AccountConfigurationStore(new LocalDevelopmentPlatformServices(root)).SaveAsync(
-                Account("acct-recovered", "Recovered Account"),
-                CancellationToken.None);
+            var recoveredConfiguration = CreateAccountConfigurationStore(new LocalDevelopmentPlatformServices(root));
+            await using (var owner = await recoveredConfiguration.AcquireAccountSyncLeaseAsync("acct-recovered", CancellationToken.None))
+            {
+                await recoveredConfiguration.SaveAsync(
+                    Account("acct-recovered", "Recovered Account"),
+                    CancellationToken.None,
+                    owner);
+            }
 
             var recovered = await configuration.ListAsync(CancellationToken.None);
             Assert.Equal(2, recovered.Count);
             Assert.Contains(recovered, account => account.AccountId == "acct-existing");
             Assert.Contains(recovered, account => account.AccountId == "acct-recovered");
             Assert.DoesNotContain(recovered, account => account.AccountId == interruptedAccountId);
-            Assert.Empty(TemporaryAccountConfigurationFiles(root));
+            Assert.Equal(
+                crashRemnants,
+                TemporaryAccountConfigurationFiles(root)
+                    .OrderBy(path => path, StringComparer.Ordinal)
+                    .ToArray());
         }
         finally
         {
@@ -126,6 +144,7 @@ public sealed class ReplayProcessCrashTests
             }
 
             child?.Dispose();
+            SqliteConnection.ClearAllPools();
             try
             {
                 Directory.Delete(root, recursive: true);
@@ -154,7 +173,7 @@ public sealed class ReplayProcessCrashTests
                 .WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal($"LOCKED {accountId}", lockedLine);
 
-            var configuration = new AccountConfigurationStore(new LocalDevelopmentPlatformServices(root));
+            var configuration = CreateAccountConfigurationStore(new LocalDevelopmentPlatformServices(root));
             Assert.Null(configuration.TryAcquireAccountSyncLease(accountId));
 
             child.Kill(entireProcessTree: true);
@@ -199,15 +218,84 @@ public sealed class ReplayProcessCrashTests
         Process? child = null;
         try
         {
+            var platform = new LocalDevelopmentPlatformServices(root);
             var store = CreateStore(databasePath, blobRoot);
-            await store.EnqueueOperationAsync(
+            var settings = new ImapSmtpAccountSettings(
+                AccountId: accountId,
+                DisplayName: "Process Crash Account",
+                EmailAddress: $"{accountId}@example.test",
+                Imap: new MailServerEndpoint("imap.example.test", 993, MailTransportSecurity.SslTls),
+                Smtp: new MailServerEndpoint("smtp.example.test", 587, MailTransportSecurity.StartTls),
+                Pop3: null,
+                Credential: new MailCredentialReference(
+                    MailAuthenticationKind.BasicPassword,
+                    $"{accountId}@example.test",
+                    $"mail.account.{accountId}.credential"),
+                MaxMessagesPerFolder: 100);
+            var (configStore, _) = await IntegrationAccountAdmissionHelper.ProvisionImapAccountAsync(
+                platform,
+                store,
+                settings,
+                secretValue: $"secret-{accountId}",
+                cancellationToken: CancellationToken.None);
+
+            string payload;
+            string? messageId;
+            if (kind == MessageOperationKind.Archive)
+            {
+                messageId = "message-1";
+                await store.UpsertFoldersAsync(
+                    [new MailFolder($"{accountId}-inbox", accountId, "Inbox", WellKnownFolder.Inbox, "INBOX", 1, 1)],
+                    CancellationToken.None);
+                var summary = new MailMessageSummary(
+                    messageId,
+                    accountId,
+                    $"{accountId}-inbox",
+                    "sender@example.test",
+                    [$"{accountId}@example.test"],
+                    [],
+                    "Crash test message",
+                    "Body preview",
+                    DateTimeOffset.UtcNow,
+                    IsRead: false,
+                    IsFlagged: false,
+                    HasAttachments: false,
+                    ThreadId: null,
+                    ProviderMessageId: "1");
+                var ingest = await store.UpsertProviderMessageSummariesAsync(
+                    [new ProviderMessageSnapshot(summary, new RemoteMessageLocation("INBOX", "1", 1))],
+                    CancellationToken.None);
+                Assert.Equal(1, ingest.Applied);
+                payload = ProviderNeutralMailOperationPayloads.Serialize(
+                    MessageOperationKind.Archive,
+                    new ArchiveMailOperation(new RemoteMessageLocation("INBOX", "1", 1), "Archive"));
+            }
+            else
+            {
+                messageId = null;
+                payload = ProviderNeutralMailOperationPayloads.Serialize(
+                    MessageOperationKind.Send,
+                    new SendMailRequest(
+                        From: $"{accountId}@example.test",
+                        To: ["recipient@example.test"],
+                        Cc: [],
+                        Bcc: [],
+                        Subject: "Crash test send",
+                        PlainTextBody: "Body",
+                        HtmlBody: null,
+                        Attachments: []));
+            }
+
+            await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+                configStore,
+                store,
                 new QueuedMailOperation(
                     operationId,
                     kind,
                     accountId,
-                    "message-1",
+                    messageId,
                     DateTimeOffset.UtcNow,
-                    "{}",
+                    payload,
                     AttemptCount: 0),
                 CancellationToken.None);
 
@@ -263,6 +351,7 @@ public sealed class ReplayProcessCrashTests
             }
 
             child?.Dispose();
+            SqliteConnection.ClearAllPools();
             try
             {
                 Directory.Delete(root, recursive: true);
@@ -275,6 +364,18 @@ public sealed class ReplayProcessCrashTests
             }
         }
     }
+
+    private static AccountConfigurationStore CreateAccountConfigurationStore(
+        LocalDevelopmentPlatformServices platform) =>
+        new(
+            platform,
+            new SqliteLocalMailStore(
+                new TapalStoreOptions(
+                    Path.Combine(platform.Paths.DataDirectory, "tapal.db"),
+                    Path.Combine(platform.Paths.DataDirectory, "blobs"),
+                    EncryptAtRest: false,
+                    EnableFullTextSearch: false),
+                platform.SecretStore));
 
     private static SqliteLocalMailStore CreateStore(string databasePath, string blobRoot) =>
         new(
@@ -359,18 +460,7 @@ public sealed class ReplayProcessCrashTests
 
     private static ProcessStartInfo CreateHostStartInfo()
     {
-        var repositoryRoot = FindRepositoryRoot();
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Debug";
-        var hostAssembly = Path.Combine(
-            repositoryRoot,
-            "tests",
-            "helpers",
-            "Tapal.ReplayCrashHost",
-            "bin",
-            configuration,
-            "net10.0",
-            "Tapal.ReplayCrashHost.dll");
-        Assert.True(File.Exists(hostAssembly), $"Replay crash host was not built: {hostAssembly}");
+        var hostAssembly = TestHostArtifacts.Require(TestHostArtifact.ReplayCrashHost);
 
         var startInfo = new ProcessStartInfo(
             Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
@@ -384,16 +474,4 @@ public sealed class ReplayProcessCrashTests
         return startInfo;
     }
 
-    private static string FindRepositoryRoot()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "Tapal.slnx")))
-            {
-                return directory.FullName;
-            }
-        }
-
-        throw new DirectoryNotFoundException("Could not locate the Tapal repository root.");
-    }
 }

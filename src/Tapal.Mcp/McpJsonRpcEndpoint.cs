@@ -14,40 +14,167 @@ public sealed class McpJsonRpcEndpoint
     private readonly IMcpClientRegistry clientRegistry;
     private readonly IMcpToolExecutor toolExecutor;
     private readonly IMcpAuditSink auditSink;
+    private readonly IMcpRequestAdmission admission;
 
     public McpJsonRpcEndpoint(
         IMcpClientRegistry clientRegistry,
         IMcpToolExecutor toolExecutor,
-        IMcpAuditSink auditSink)
+        IMcpAuditSink auditSink,
+        IMcpRequestAdmission admission)
     {
         this.clientRegistry = clientRegistry;
         this.toolExecutor = toolExecutor;
         this.auditSink = auditSink;
+        this.admission = admission;
     }
 
-    public async Task<JsonNode?> HandleAsync(
+    /// <summary>
+    /// The caller keeps the request's JsonDocument alive until this task completes.
+    /// Arguments are borrowed through dispatch. Drafts are captured by their
+    /// bounded codec before the executor's first await; input parsing is external.
+    /// </summary>
+    public Task<JsonNode?> HandleAsync(
         JsonElement request,
         string? token,
-        CancellationToken cancellationToken)
-    {
-        if (!request.TryGetProperty("method", out var methodElement) ||
-            methodElement.ValueKind != JsonValueKind.String)
-        {
-            return Error(ReadRequestId(request), -32600, "Invalid JSON-RPC request.");
-        }
+        CancellationToken cancellationToken) =>
+        HandleCoreAsync(request, token, null, cancellationToken);
 
-        var method = methodElement.GetString() ?? string.Empty;
-        if (!request.TryGetProperty("id", out var idElement) &&
-            method.StartsWith("notifications/", StringComparison.Ordinal))
+    // Only the alternate stdio and loopback HTTP sessions supply a
+    // transport-owned session. Direct HandleAsync retains non-session callers.
+    internal Task<JsonNode?> HandleStdioSessionAsync(
+        JsonElement request,
+        string? token,
+        McpAlternateProtocolSession session,
+        CancellationToken cancellationToken) =>
+        HandleCoreAsync(request, token, session, cancellationToken);
+
+    internal Task<JsonNode?> HandleSessionAsync(
+        JsonElement request,
+        string? token,
+        McpAlternateProtocolSession session,
+        CancellationToken cancellationToken) =>
+        HandleCoreAsync(request, token, session, cancellationToken);
+
+    internal Task<AgentClient?> AuthenticateClientAsync(
+        string? token,
+        CancellationToken cancellationToken) =>
+        clientRegistry.AuthenticateAsync(token, cancellationToken);
+
+    internal Task<HelperAccessPermission> CheckAdmissionAsync(
+        CancellationToken cancellationToken) =>
+        admission.ReadAsync(cancellationToken);
+
+    internal static JsonNode? TryParseRequestId(JsonElement request, out bool hasId, out JsonElement idElement, out string method)
+    {
+        hasId = false;
+        idElement = default;
+        method = string.Empty;
+        if (request.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        var id = request.TryGetProperty("id", out idElement) ? ReadId(idElement) : null;
+        hasId = request.TryGetProperty("id", out idElement);
+        if (hasId && !TryReadId(idElement, out var parsedId))
+        {
+            return null;
+        }
+
+        if (!request.TryGetProperty("jsonrpc", out var versionElement) ||
+            versionElement.ValueKind != JsonValueKind.String ||
+            versionElement.GetString() != "2.0" ||
+            !request.TryGetProperty("method", out var methodElement) ||
+            methodElement.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        method = methodElement.GetString() ?? string.Empty;
+        return hasId && TryReadId(idElement, out var idNode) ? idNode : null;
+    }
+
+    internal static JsonObject CreateRpcError(JsonNode? id, int code, string message) =>
+        Error(id, code, message);
+
+    private async Task<JsonNode?> HandleCoreAsync(
+        JsonElement request,
+        string? token,
+        McpAlternateProtocolSession? session,
+        CancellationToken cancellationToken)
+    {
+        if (request.ValueKind != JsonValueKind.Object)
+        {
+            return Error(null, -32600, "Invalid JSON-RPC request.");
+        }
+
+        JsonNode? id = null;
+        var hasId = request.TryGetProperty("id", out var idElement);
+        if (hasId && !TryReadId(idElement, out id))
+        {
+            return Error(null, -32600, "Invalid JSON-RPC request.");
+        }
+
+        if (!request.TryGetProperty("jsonrpc", out var versionElement) ||
+            versionElement.ValueKind != JsonValueKind.String ||
+            versionElement.GetString() != "2.0")
+        {
+            return Error(id, -32600, "Invalid JSON-RPC request.");
+        }
+
+        if (!request.TryGetProperty("method", out var methodElement) ||
+            methodElement.ValueKind != JsonValueKind.String)
+        {
+            return Error(id, -32600, "Invalid JSON-RPC request.");
+        }
+
+        var method = methodElement.GetString() ?? string.Empty;
+        // A request without an ID is a one-way notification. Only the stdio
+        // initialized notification can advance its session, after the same
+        // fresh client and helper checks used by handled requests. All other
+        // notifications remain silent and cannot dispatch a tool.
+        if (!hasId)
+        {
+            if (session is not null && method == "notifications/initialized")
+            {
+                var notificationClient = await clientRegistry.AuthenticateAsync(
+                    token, cancellationToken);
+                if (notificationClient is not null &&
+                    await admission.ReadAsync(cancellationToken) == HelperAccessPermission.Allowed)
+                {
+                    session.AcceptInitialized(Params(request), notificationClient);
+                }
+            }
+
+            return null;
+        }
+
         var client = await clientRegistry.AuthenticateAsync(token, cancellationToken);
         if (client is null)
         {
             return Error(id, -32001, "MCP client token is missing, invalid, or revoked.");
+        }
+
+        var permission = await admission.ReadAsync(cancellationToken);
+        if (permission != HelperAccessPermission.Allowed)
+        {
+            return Error(id, -32003, HelperAccessAdmission.DenialMessage(permission));
+        }
+
+        if (session is not null)
+        {
+            if (method == "initialize")
+            {
+                if (!McpAlternateInitializeParameters.TryRead(Params(request),
+                    out var initializeParameters))
+                    return Error(id, -32602, "Invalid initialize params.");
+                if (session.RecordInitializeResponse(initializeParameters, client) !=
+                    McpAlternateSessionDecision.Accepted)
+                    return Error(id, -32002, "MCP session is not ready for initialize.");
+            }
+            else if (session.CheckReady(client) != McpAlternateSessionDecision.Accepted)
+            {
+                return Error(id, -32002, "MCP session is not ready.");
+            }
         }
 
         return method switch
@@ -55,12 +182,12 @@ public sealed class McpJsonRpcEndpoint
             "initialize" => Success(
                 id,
                 McpJson.Object(
-                    ("protocolVersion", "2025-06-18"),
+                    ("protocolVersion", session?.NegotiatedProtocolVersion ?? "2025-06-18"),
                     ("capabilities", McpJson.Object(
-                        ("tools", McpJson.Object(("listChanged", true))))),
+                        ("tools", new JsonObject()))),
                     ("serverInfo", McpJson.Object(
                         ("name", "Tapal"),
-                        ("version", ProductionDefaults.ProductInformationalVersion))))),
+                        ("version", ProductionDefaults.CurrentProductInformationalVersion))))),
             "ping" => Success(id, new JsonObject()),
             "tools/list" => await ListToolsAsync(id, client, cancellationToken),
             "tools/call" => await CallToolAsync(id, client, Params(request), cancellationToken),
@@ -104,14 +231,33 @@ public sealed class McpJsonRpcEndpoint
         }
 
         var paramsElement = parameters.Value;
+        if (paramsElement.ValueKind != JsonValueKind.Object)
+        {
+            return Error(id, -32602, "tools/call requires an object in params.");
+        }
+
         if (!paramsElement.TryGetProperty("name", out var nameElement) ||
             nameElement.ValueKind != JsonValueKind.String)
         {
             return Error(id, -32602, "tools/call requires params.name.");
         }
 
-        var arguments = paramsElement.TryGetProperty("arguments", out var argumentsElement) &&
-                        argumentsElement.ValueKind == JsonValueKind.Object
+        var hasArguments = paramsElement.TryGetProperty("arguments", out var argumentsElement);
+        if (hasArguments && argumentsElement.ValueKind != JsonValueKind.Object)
+        {
+            return Error(id, -32602, "tools/call requires an object in params.arguments.");
+        }
+
+        var isDraftTool = McpDraftCodec.IsTool(nameElement.GetString() ?? string.Empty);
+        if (isDraftTool && hasArguments)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in argumentsElement.EnumerateObject())
+                if (names.Count >= 24 || property.Name.Length > 64 || !names.Add(property.Name))
+                    return Error(id, -32602, "Draft argument names exceed the bound or are duplicated.");
+        }
+
+        var arguments = hasArguments
             ? ToDictionary(argumentsElement)
             : new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var result = await toolExecutor.ExecuteAsync(
@@ -135,7 +281,9 @@ public sealed class McpJsonRpcEndpoint
             return null;
         }
 
-        return parameters.Clone();
+        // The request owner remains alive through awaited dispatch. Borrow all
+        // arguments so ordinary lists can be bounded before any array is copied.
+        return parameters;
     }
 
     private static IReadOnlyDictionary<string, JsonElement> ToDictionary(JsonElement element)
@@ -143,7 +291,7 @@ public sealed class McpJsonRpcEndpoint
         var dictionary = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (var property in element.EnumerateObject())
         {
-            dictionary[property.Name] = property.Value.Clone();
+            dictionary[property.Name] = property.Value;
         }
 
         return dictionary;
@@ -161,24 +309,26 @@ public sealed class McpJsonRpcEndpoint
             ("id", id),
             ("error", McpJson.Object(("code", code), ("message", message))));
 
-    private static JsonNode? ReadRequestId(JsonElement request)
+    private static bool TryReadId(JsonElement idElement, out JsonNode? id)
     {
-        if (!request.TryGetProperty("id", out var idElement))
+        id = null;
+        if (idElement.ValueKind == JsonValueKind.String)
         {
-            return null;
+            id = JsonValue.Create(idElement.GetString());
+            return true;
         }
 
-        return ReadId(idElement);
-    }
+        if (idElement.ValueKind != JsonValueKind.Number)
+            return false;
 
-    private static JsonNode? ReadId(JsonElement idElement) =>
-        idElement.ValueKind switch
-        {
-            JsonValueKind.String => JsonValue.Create(idElement.GetString()),
-            JsonValueKind.Number when idElement.TryGetInt64(out var number) => JsonValue.Create(number),
-            JsonValueKind.Null => null,
-            _ => JsonValue.Create(idElement.GetRawText())
-        };
+        // MCP request IDs are integers. Keep the exact JSON integer token, even
+        // when it is outside Int64, instead of rounding or quoting it.
+        var raw = idElement.GetRawText();
+        if (raw.Contains('.') || raw.Contains('e') || raw.Contains('E'))
+            return false;
+        id = JsonNode.Parse(raw);
+        return true;
+    }
 
     private static JsonObject ToJson(McpToolDescriptor tool) =>
         McpJson.Object(

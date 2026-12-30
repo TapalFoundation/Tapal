@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tapal contributors.
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("Tapal.SqliteRecoveryBridge, PublicKey=0024000004800000940000000602000000240000525341310004000001000100032534029133524de6d1a7aea525b5cab0b35e92a29bf4c2105e758294052acacad9d94b55426e55c3e3175f63a134e77f7aa0fe8b33dce77503b2284019dcf409c11799a25983668d35eb901370c61ec6b08b269a84bec698c90daf7b5f5ea1b5792843a9fc3e0909b0fcdcfc07956d831ca697f816b4400cc24b17139b8bbd") ]

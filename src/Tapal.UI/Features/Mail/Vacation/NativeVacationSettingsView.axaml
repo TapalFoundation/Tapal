@@ -1,0 +1,90 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             x:Class="Tapal.App.Features.Mail.Vacation.NativeVacationSettingsView"
+             x:DataType="vm:MainWindowViewModel">
+    <StackPanel Spacing="10">
+        <Separator/>
+        <TextBlock Classes="InspectorRowTitle" Text="{Binding NativeVacationTitle}"/>
+        <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" Text="{Binding NativeVacationIntro}"/>
+        <StackPanel Spacing="10" IsVisible="{Binding IsNativeVacationSupportedProvider}">
+            <TextBlock Classes="InspectorRowTitle" TextWrapping="Wrap" Text="{Binding NativeVacationStatus}"/>
+            <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" IsVisible="{Binding HasNativeVacationDetail}" Text="{Binding NativeVacationDetail}"/>
+            <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" Text="{Binding NativeVacationObserved}"/>
+            <Expander Header="{Binding ShellLocalization[settings.vacation.native.details-label].Text}" HorizontalAlignment="Stretch">
+                <StackPanel Spacing="8">
+                    <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" Text="{Binding NativeVacationHelp}"/>
+                    <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" Text="{Binding NativeVacationNoCas}"/>
+                </StackPanel>
+            </Expander>
+            <StackPanel Spacing="8" IsVisible="{Binding IsNativeVacationGraph}">
+                <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" Text="{Binding ShellLocalization[settings.vacation.graph.no-subject].Text}"/>
+                <TextBlock Classes="InspectorRowTitle" Text="{Binding ShellLocalization[settings.vacation.graph.outside-title].Text}"/>
+                <WrapPanel>
+                    <RadioButton GroupName="GraphVacationExternalAudience" Margin="0,0,12,6" IsChecked="{Binding GraphVacationOutsideNone, Mode=TwoWay}"
+                                 Content="{Binding ShellLocalization[settings.vacation.graph.outside-none].Text}"/>
+                    <RadioButton GroupName="GraphVacationExternalAudience" Margin="0,0,12,6" IsChecked="{Binding GraphVacationOutsideContacts, Mode=TwoWay}"
+                                 Content="{Binding ShellLocalization[settings.vacation.graph.outside-contacts].Text}"/>
+                    <RadioButton GroupName="GraphVacationExternalAudience" Margin="0,0,12,6" IsChecked="{Binding GraphVacationOutsideAll, Mode=TwoWay}"
+                                 Content="{Binding ShellLocalization[settings.vacation.graph.outside-all].Text}"/>
+                </WrapPanel>
+                <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" IsVisible="{Binding GraphVacationOutsideAll}"
+                           Text="{Binding ShellLocalization[settings.vacation.graph.outside-all-warning].Text}"/>
+                <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" Text="{Binding ShellLocalization[settings.vacation.graph.internal-audience].Text}"/>
+                <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" IsVisible="{Binding IsGraphVacationPersonal}"
+                           Text="{Binding ShellLocalization[settings.vacation.graph.personal-internal].Text}"/>
+                <CheckBox IsChecked="{Binding GraphVacationReplaceInternal, Mode=TwoWay}"
+                          Content="{Binding ShellLocalization[settings.vacation.graph.replace-internal].Text}"/>
+                <TextBox Classes="SettingsFormField" Text="{Binding GraphVacationInternalText, Mode=TwoWay}"
+                         IsVisible="{Binding GraphVacationReplaceInternal}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="80" MaxHeight="180"
+                         PlaceholderText="{Binding ShellLocalization[settings.vacation.graph.internal-placeholder].Text}"
+                         AutomationProperties.Name="{Binding ShellLocalization[settings.vacation.graph.replace-internal].Text}"/>
+                <CheckBox IsChecked="{Binding GraphVacationReplaceExternal, Mode=TwoWay}"
+                          Content="{Binding ShellLocalization[settings.vacation.graph.replace-external].Text}"/>
+                <TextBox Classes="SettingsFormField" Text="{Binding GraphVacationExternalText, Mode=TwoWay}"
+                         IsVisible="{Binding GraphVacationReplaceExternal}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="80" MaxHeight="180"
+                         PlaceholderText="{Binding ShellLocalization[settings.vacation.graph.external-placeholder].Text}"
+                         AutomationProperties.Name="{Binding ShellLocalization[settings.vacation.graph.replace-external].Text}"/>
+                <TextBlock Classes="InspectorRowDetail" TextWrapping="Wrap" Text="{Binding ShellLocalization[settings.vacation.graph.message-keep].Text}"/>
+                <TextBlock Classes="InspectorRowTitle" Text="{Binding ShellLocalization[settings.vacation.graph.start-label].Text}"/>
+                <TextBox Classes="SettingsFormField" Text="{Binding GraphVacationStartUtc, Mode=TwoWay}" PlaceholderText="2026-12-20T09:00:00Z"
+                         AutomationProperties.Name="{Binding ShellLocalization[settings.vacation.graph.start-label].Text}"/>
+                <TextBlock Classes="InspectorRowTitle" Text="{Binding ShellLocalization[settings.vacation.graph.end-label].Text}"/>
+                <TextBox Classes="SettingsFormField" Text="{Binding GraphVacationEndUtc, Mode=TwoWay}" PlaceholderText="2026-12-27T09:00:00Z"
+                         AutomationProperties.Name="{Binding ShellLocalization[settings.vacation.graph.end-label].Text}"/>
+            </StackPanel>
+            <WrapPanel Orientation="Horizontal">
+                <Button Classes="InlineMailButton" Margin="0,0,8,8" Command="{Binding CheckNativeVacationCommand}" Content="{Binding NativeVacationCheckLabel}"/>
+                <Button Classes="InlineMailButton" Margin="0,0,8,8" IsVisible="{Binding IsNativeVacationGraph}"
+                        Command="{Binding ReviewNativeVacationReadPermissionCommand}" Content="{Binding ShellLocalization[settings.vacation.graph.permission-read].Text}"/>
+                <Button Classes="InlineMailButton" Margin="0,0,8,8" Command="{Binding ReviewNativeVacationPermissionCommand}" Content="{Binding NativeVacationPermissionLabel}"/>
+                <Button Classes="InlineMailButton AccentInlineButton" Margin="0,0,8,8" Command="{Binding ReviewNativeVacationCommand}"
+                        Content="{Binding ShellLocalization[settings.vacation.native.review-button].Text}"/>
+                <Button Classes="InlineMailButton" Margin="0,0,8,8" Command="{Binding ReviewDisableNativeVacationCommand}"
+                        Content="{Binding ShellLocalization[settings.vacation.native.disable-button].Text}"/>
+                <Button Classes="InlineMailButton" Margin="0,0,8,8" Command="{Binding CancelNativeVacationCheckCommand}"
+                        Content="{Binding ShellLocalization[settings.vacation.native.cancel-check].Text}"/>
+            </WrapPanel>
+            <Border Classes="SettingsFormList" Padding="12,10" IsVisible="{Binding HasNativeVacationPermissionReview}">
+                <StackPanel Spacing="8">
+                    <TextBlock TextWrapping="Wrap" Text="{Binding NativeVacationPermissionText}"/>
+                    <WrapPanel>
+                        <Button Classes="InlineMailButton AccentInlineButton" Margin="0,0,8,0" Command="{Binding ContinueNativeVacationPermissionCommand}" Content="{Binding NativeVacationContinuePermissionLabel}"/>
+                        <Button Classes="InlineMailButton" Command="{Binding CancelNativeVacationReviewCommand}" Content="{Binding ShellLocalization[settings.vacation.native.cancel-review].Text}"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <Border Classes="SettingsFormList" Padding="12,10" IsVisible="{Binding HasNativeVacationReview}">
+                <StackPanel Spacing="8">
+                    <TextBox Classes="SettingsFormField" Text="{Binding NativeVacationReviewText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                             TextWrapping="Wrap" MinHeight="100" MaxHeight="280" AutomationProperties.Name="{Binding NativeVacationReviewAccessibility}"/>
+                    <WrapPanel>
+                        <Button Classes="InlineMailButton AccentInlineButton" Margin="0,0,8,0" Command="{Binding ApplyNativeVacationCommand}" Content="{Binding NativeVacationApplyLabel}"/>
+                        <Button Classes="InlineMailButton" Command="{Binding CancelNativeVacationReviewCommand}" Content="{Binding ShellLocalization[settings.vacation.native.cancel-review].Text}"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

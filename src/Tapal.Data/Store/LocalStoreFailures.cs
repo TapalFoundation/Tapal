@@ -116,8 +116,8 @@ public static class LocalStoreFailures
         var (message, action) = kind switch
         {
             LocalStoreFailureKind.DiskFull => (
-                "Tapal could not save mail because this Mac does not have enough free storage.",
-                "Free storage on this Mac, then retry. Tapal did not discard the existing local mailbox."),
+                "Tapal could not save mail because this device does not have enough free storage.",
+                "Free storage on this device, then retry. Tapal did not discard the existing local mailbox."),
             LocalStoreFailureKind.Corrupt => (
                 "Tapal stopped because the local mailbox cache appears damaged. Provider mail was not changed.",
                 "Open Support to preserve recovery evidence, then rebuild the local cache or restore a known-good backup."),

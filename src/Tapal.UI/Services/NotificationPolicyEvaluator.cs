@@ -117,6 +117,19 @@ public static class NotificationPolicyEvaluator
             NotificationPolicyReasonCode.SavedPolicy);
     }
 
+    public static AccountNotificationPolicyDecision EvaluateWithFocusReconciliation(
+        AccountNotificationPolicyRequest request,
+        NotificationPreferences preferences,
+        DateTimeOffset nowUtc,
+        TimeZoneInfo timeZone,
+        string accountPolicy = NotificationAccountPolicy.UseGlobal) =>
+        TapalNotificationPolicyLifecycleService.EvaluateReconciledPolicy(
+            request,
+            preferences,
+            nowUtc,
+            timeZone,
+            accountPolicy);
+
     public static bool IsWithinQuietHours(
         NotificationPreferences preferences,
         DateTimeOffset nowUtc,

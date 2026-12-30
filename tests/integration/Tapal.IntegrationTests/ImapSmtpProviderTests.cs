@@ -1,4 +1,5 @@
 using System.Text;
+using Tapal.App.Services;
 using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 using Tapal.Data.Store;
@@ -36,8 +37,35 @@ public sealed class ImapSmtpProviderTests
         var profileIds = WellKnownProviderProfiles.All.Select(profile => profile.Id).ToArray();
 
         Assert.Equal(
-            ["icloud", "yahoo", "fastmail", "gmail-imap", "outlook-imap", "godaddy-professional", "godaddy-microsoft-365"],
+            [
+                "icloud",
+                "yahoo",
+                "fastmail",
+                "zoho",
+                "gmx-com",
+                "mailbox-org",
+                "gmail-imap",
+                "outlook-imap",
+                "godaddy-professional",
+                "godaddy-microsoft-365"
+            ],
             profileIds);
+        var zoho = WellKnownProviderProfiles.All.Single(profile => profile.Id == "zoho");
+        Assert.Equal(new MailServerEndpoint("imap.zoho.com", 993, MailTransportSecurity.SslTls), zoho.Imap);
+        Assert.Equal(new MailServerEndpoint("smtp.zoho.com", 465, MailTransportSecurity.SslTls), zoho.Smtp);
+        Assert.Equal(MailAuthenticationKind.AppPassword, zoho.SupportedAuthentication[0]);
+
+        var gmx = WellKnownProviderProfiles.All.Single(profile => profile.Id == "gmx-com");
+        Assert.Equal(new MailServerEndpoint("imap.gmx.com", 993, MailTransportSecurity.SslTls), gmx.Imap);
+        Assert.Equal(new MailServerEndpoint("mail.gmx.com", 587, MailTransportSecurity.StartTls), gmx.Smtp);
+        Assert.Equal([MailAuthenticationKind.BasicPassword, MailAuthenticationKind.AppPassword], gmx.SupportedAuthentication);
+
+        var mailboxOrg = WellKnownProviderProfiles.All.Single(profile => profile.Id == "mailbox-org");
+        Assert.Equal(new MailServerEndpoint("imap.mailbox.org", 993, MailTransportSecurity.SslTls), mailboxOrg.Imap);
+        Assert.Equal(new MailServerEndpoint("smtp.mailbox.org", 465, MailTransportSecurity.SslTls), mailboxOrg.Smtp);
+        Assert.Equal([MailAuthenticationKind.AppPassword, MailAuthenticationKind.BasicPassword], mailboxOrg.SupportedAuthentication);
+
+        Assert.DoesNotContain(profileIds, id => id is "aol" or "exchange" or "proton-bridge");
         Assert.Equal(WellKnownFolder.Inbox, FolderNormalizer.Normalize("Inbox", "INBOX"));
         Assert.Equal(WellKnownFolder.Sent, FolderNormalizer.Normalize("Sent Mail", "[Gmail]/Sent Mail"));
         Assert.Equal(WellKnownFolder.Drafts, FolderNormalizer.Normalize("Drafts", "Drafts"));
@@ -178,29 +206,116 @@ public sealed class ImapSmtpProviderTests
     }
 
     [Fact]
-    public async Task Pop3_import_writes_messages_into_local_store()
+    public async Task Pop3_sync_refuses_unbound_route_and_enforces_explicit_enrollment_for_bound_sync()
     {
-        using var fixture = ProviderStoreFixture.Create(settings => settings with { PreferPop3Import = true });
-        var popMessage = RemoteMessage(
-            new RemoteMailFolder("POP3", "POP3 Import", "POP3", WellKnownFolder.Inbox, 1, 0, false),
-            RemoteSummary("pop-1", "Legacy mailbox", "legacy@example.com"),
-            "Imported POP3 body",
-            attachments: []);
-        var service = fixture.CreateService(
+        using var fixture = ProviderStoreFixture.Create(settings => settings with
+        {
+            PreferPop3Import = true,
+            Pop3 = new MailServerEndpoint("pop.example.com", 995, MailTransportSecurity.SslTls)
+        });
+        var unboundService = fixture.CreateService(
             new FakeImapGateway(
                 [],
                 new Dictionary<string, IReadOnlyList<RemoteMessageSummary>>(),
                 new Dictionary<string, RemoteMessage>()),
             new FakeSmtpGateway(),
-            new FakePop3Gateway([popMessage]));
+            new FakePop3Gateway());
 
-        var result = await service.SyncAsync(
-            fixture.Settings,
-            new ImapSmtpSyncOptions(DownloadBodies: true, BodyDownloadLimitPerFolder: 10, UseIdleWhenAvailable: false),
+        var syncFailure = await Assert.ThrowsAsync<ProviderSyncFailedException>(() =>
+            unboundService.SyncAsync(
+                fixture.Settings,
+                new ImapSmtpSyncOptions(DownloadBodies: true, BodyDownloadLimitPerFolder: 10, UseIdleWhenAvailable: false),
+                CancellationToken.None));
+        Assert.IsType<NotSupportedException>(syncFailure.InnerException);
+
+        var searchFailure = await Assert.ThrowsAsync<ProviderSyncFailedException>(() =>
+            unboundService.SyncSearchAsync(
+                fixture.Settings,
+                new ImapSmtpSyncOptions(DownloadBodies: false, BodyDownloadLimitPerFolder: 10, UseIdleWhenAvailable: false),
+                new MailSearchQuery(
+                    Query: "legacy",
+                    AccountIds: [fixture.Settings.AccountId],
+                    FolderId: null,
+                    LabelId: null,
+                    After: null,
+                    Before: null,
+                    UnreadOnly: false,
+                    FlaggedOnly: false),
+                CancellationToken.None));
+        Assert.IsType<NotSupportedException>(searchFailure.InnerException);
+
+        var descriptor = new Tapal.Data.Store.Pop3MaildropDescriptor(
+            fixture.Settings.Pop3!.Host,
+            fixture.Settings.Pop3.Port,
+            Tapal.Data.Store.Pop3ScopeTransportSecurity.SslTls,
+            fixture.Settings.Credential.Kind,
+            fixture.Settings.Credential.UserName);
+        const string scopeToken = "0123456789abcdef0123456789abcdef";
+
+        var popFailure = await Assert.ThrowsAsync<ProviderSyncFailedException>(() =>
+            unboundService.SyncPop3Async(
+                new Tapal.Providers.ImapSmtp.Sync.Pop3ContentSyncRequest(
+                    fixture.Settings,
+                    scopeToken,
+                    ExpectedAccountLifecycleVersion: 1,
+                    descriptor,
+                    InitialFolderId: "INBOX",
+                    DownloadBodies: false),
+                CancellationToken.None));
+        Assert.IsType<NotSupportedException>(popFailure.InnerException);
+
+        var rawService = fixture.CreateService(
+            new FakeImapGateway(
+                [],
+                new Dictionary<string, IReadOnlyList<RemoteMessageSummary>>(),
+                new Dictionary<string, RemoteMessage>()),
+            new FakeSmtpGateway(),
+            new Tapal.Providers.ImapSmtp.Protocol.MailKitPop3Gateway());
+
+        var unenrolledFailure = await Assert.ThrowsAsync<ProviderSyncFailedException>(() =>
+            rawService.SyncPop3Async(
+                new Tapal.Providers.ImapSmtp.Sync.Pop3ContentSyncRequest(
+                    fixture.Settings,
+                    scopeToken,
+                    ExpectedAccountLifecycleVersion: 1,
+                    descriptor,
+                    InitialFolderId: "INBOX",
+                    DownloadBodies: false),
+                CancellationToken.None));
+        Assert.IsType<InvalidOperationException>(unenrolledFailure.InnerException);
+
+        await fixture.Store.UpsertAccountAsync(
+            new MailAccount(
+                fixture.Settings.AccountId,
+                fixture.Settings.DisplayName,
+                fixture.Settings.EmailAddress,
+                MailProviderKind.Pop3,
+                IsEnabled: true),
+            CancellationToken.None);
+        var state = await fixture.Store.ReadPop3ScopeStateAsync(fixture.Settings.AccountId, CancellationToken.None);
+        Assert.NotNull(state.AccountLifecycleVersion);
+        var enrolled = await fixture.Store.EnrollPop3ScopeAsync(
+            new Tapal.Data.Store.Pop3ScopeEnrollmentRequest(
+                fixture.Settings.AccountId,
+                state.AccountLifecycleVersion!.Value,
+                ExpectedPredecessorScopeToken: null,
+                scopeToken,
+                descriptor),
+            CancellationToken.None);
+        Assert.Equal(Tapal.Data.Store.Pop3ScopeEnrollmentKind.Enrolled, enrolled.Kind);
+
+        var summary = await rawService.SyncPop3Async(
+            new Tapal.Providers.ImapSmtp.Sync.Pop3ContentSyncRequest(
+                fixture.Settings,
+                scopeToken,
+                state.AccountLifecycleVersion.Value,
+                descriptor,
+                InitialFolderId: "INBOX",
+                DownloadBodies: false),
             CancellationToken.None);
         var search = await fixture.Store.SearchAsync(
             new MailSearchQuery(
-                Query: "legacy",
+                Query: string.Empty,
                 AccountIds: [fixture.Settings.AccountId],
                 FolderId: null,
                 LabelId: null,
@@ -211,32 +326,39 @@ public sealed class ImapSmtpProviderTests
             new PageRequest(0, 10),
             CancellationToken.None);
 
-        Assert.Equal(1, result.FoldersDiscovered);
-        Assert.Equal(1, result.MessagesImported);
-        Assert.Single(search.Items);
+        Assert.Equal(0, summary.FoldersDiscovered);
+        Assert.Equal(0, summary.MessagesImported);
+        Assert.Empty(search.Items);
     }
 
     [Fact]
     public async Task Queued_provider_operations_replay_and_leave_failures_pending_for_retry()
     {
         using var fixture = ProviderStoreFixture.Create();
+        await fixture.SeedLocalMessagesAsync(
+            ("INBOX", WellKnownFolder.Inbox, "local-42", "42"),
+            ("Archive", WellKnownFolder.Archive, "local-43", "43"),
+            ("Archive", WellKnownFolder.Archive, "local-44", "44"));
         var imap = new FakeImapGateway(
             [],
             new Dictionary<string, IReadOnlyList<RemoteMessageSummary>>(),
             new Dictionary<string, RemoteMessage>());
         var smtp = new FakeSmtpGateway();
         var service = fixture.CreateService(imap, smtp, new FakePop3Gateway());
-        var location = new RemoteMessageLocation("INBOX", "42");
+        var location42 = new RemoteMessageLocation("INBOX", "42", 1);
+        var location43 = new RemoteMessageLocation("Archive", "43", 1);
+        var location44 = new RemoteMessageLocation("Archive", "44", 1);
         var request = SendRequest("hello@example.com", "Phase 3 send");
 
         await service.QueueSendAsync(fixture.Settings, request, CancellationToken.None);
         await service.QueueDraftAsync(fixture.Settings, request, "Drafts", CancellationToken.None);
-        await service.QueueMoveAsync(fixture.Settings, location, "Archive", "local-42", CancellationToken.None);
-        await service.QueueFlagAsync(fixture.Settings, location, true, "local-42", CancellationToken.None);
-        await service.QueueMarkReadAsync(fixture.Settings, location, true, "local-42", CancellationToken.None);
-        await service.QueueArchiveAsync(fixture.Settings, location, "Archive", "local-42", CancellationToken.None);
-        await service.QueueDeleteAsync(fixture.Settings, location, permanent: false, "local-42", CancellationToken.None);
-        await service.QueueRestoreAsync(fixture.Settings, location, "INBOX", "local-42", CancellationToken.None);
+        await service.QueueMoveAsync(fixture.Settings, location42, "Archive", "local-42", CancellationToken.None);
+        await service.QueueFlagAsync(fixture.Settings, location42, true, "local-42", CancellationToken.None);
+        await service.QueueMarkReadAsync(fixture.Settings, location42, true, "local-42", CancellationToken.None);
+        await service.QueueArchiveAsync(fixture.Settings, location43, "Archive", "local-43", CancellationToken.None);
+        // Soft deletion is covered by the Trash move/restore regressions; this case exercises permanent deletion.
+        await service.QueueDeleteAsync(fixture.Settings, location42, permanent: true, "local-42", CancellationToken.None);
+        await service.QueueRestoreAsync(fixture.Settings, location44, "INBOX", "local-44", CancellationToken.None);
 
         var replay = await service.ReplayQueuedOperationsAsync(fixture.Settings, 20, CancellationToken.None);
         var pendingAfterSuccess = await fixture.Store.GetPendingOperationsAsync(20, CancellationToken.None);
@@ -246,7 +368,8 @@ public sealed class ImapSmtpProviderTests
         Assert.Empty(pendingAfterSuccess);
         Assert.Single(smtp.Sent);
         Assert.Single(imap.Drafts);
-        Assert.Equal(3, imap.Moves.Count);
+        // Archive is already the confirmed destination after Move, so the repeated Archive is a no-op.
+        Assert.Equal(2, imap.Moves.Count);
         Assert.Single(imap.Deletes);
         Assert.Equal(2, imap.FlagSets.Count);
 
@@ -266,13 +389,15 @@ public sealed class ImapSmtpProviderTests
         Assert.Equal(1, scheduled.AttemptCount);
         Assert.NotNull(scheduled.AvailableAt);
         Assert.True(scheduled.AvailableAt > DateTimeOffset.UtcNow);
-        Assert.Contains("SMTP failed", scheduled.LastError, StringComparison.Ordinal);
+        Assert.Contains("IMAP/SMTP operation failed", scheduled.LastError, StringComparison.Ordinal);
+        Assert.DoesNotContain("SMTP failed", scheduled.LastError, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Imap_remote_deletion_conflicts_fresh_action_but_satisfies_idempotent_delete()
     {
         using var fixture = ProviderStoreFixture.Create();
+        await fixture.SeedLocalMessagesAsync(("INBOX", WellKnownFolder.Inbox, "local-42", "42"));
         var imap = new FakeImapGateway(
             [],
             new Dictionary<string, IReadOnlyList<RemoteMessageSummary>>(),
@@ -289,7 +414,7 @@ public sealed class ImapSmtpProviderTests
         await service.QueueDeleteAsync(
             fixture.Settings,
             location,
-            permanent: false,
+            permanent: true,
             localMessageId: "local-42",
             CancellationToken.None);
 
@@ -313,6 +438,7 @@ public sealed class ImapSmtpProviderTests
     public async Task Imap_removed_destination_conflicts_move_without_retrying_provider_mutation()
     {
         using var fixture = ProviderStoreFixture.Create();
+        await fixture.SeedLocalMessagesAsync(("INBOX", WellKnownFolder.Inbox, "local-42", "42"));
         var imap = new FakeImapGateway(
             [],
             new Dictionary<string, IReadOnlyList<RemoteMessageSummary>>(),
@@ -395,7 +521,12 @@ public sealed class ImapSmtpProviderTests
             20,
             CancellationToken.None);
         Assert.Equal(0, reconciliationReplay.Processed);
-        Assert.Empty(await fixture.Store.ListQueuedOperationsAsync(20, CancellationToken.None));
+        Assert.True(reconciliationReplay.HasHeldReview);
+        Assert.False(await fixture.Store.MarkOperationReconciledAsync(queued.Id, DateTimeOffset.UtcNow, CancellationToken.None));
+        var stillHeld = Assert.Single(await fixture.Store.ListQueuedOperationsAsync(20, CancellationToken.None));
+        Assert.True(stillHeld.RequiresReview);
+        Assert.Equal(queued.Id, stillHeld.Id);
+        Assert.Single(smtp.Sent);
     }
 
     [Fact]
@@ -415,21 +546,27 @@ public sealed class ImapSmtpProviderTests
 
         Assert.Equal(1, (await service.ReplayQueuedOperationsAsync(fixture.Settings, 20, CancellationToken.None)).Failed);
         imap.FallbackExactMatchCount = 2;
-        await service.ReplayQueuedOperationsAsync(fixture.Settings, 20, CancellationToken.None);
+        var ambiguousReplay = await service.ReplayQueuedOperationsAsync(fixture.Settings, 20, CancellationToken.None);
+        Assert.Equal(0, ambiguousReplay.Processed);
         Assert.True(Assert.Single(await fixture.Store.ListQueuedOperationsAsync(20, CancellationToken.None)).RequiresReview);
 
         imap.FallbackExactMatchCount = 1;
-        await service.ReplayQueuedOperationsAsync(fixture.Settings, 20, CancellationToken.None);
+        var heldReplay = await service.ReplayQueuedOperationsAsync(fixture.Settings, 20, CancellationToken.None);
 
-        Assert.NotNull(imap.LastFallbackCriteria);
+        Assert.Equal(0, heldReplay.Processed);
+        Assert.True(heldReplay.HasHeldReview);
+        Assert.Null(imap.LastFallbackCriteria);
         Assert.Single(smtp.Sent);
-        Assert.Empty(await fixture.Store.ListQueuedOperationsAsync(20, CancellationToken.None));
+        Assert.True(Assert.Single(await fixture.Store.ListQueuedOperationsAsync(20, CancellationToken.None)).RequiresReview);
     }
 
     [Fact]
     public async Task Imap_recovered_read_and_delete_actions_complete_from_provider_state_without_repeating_mutation()
     {
         using var fixture = ProviderStoreFixture.Create();
+        await fixture.SeedLocalMessagesAsync(
+            ("INBOX", WellKnownFolder.Inbox, "local-17", "17"),
+            ("INBOX", WellKnownFolder.Inbox, "local-18", "18"));
         var folder = new RemoteMailFolder("INBOX", "Inbox", "INBOX", WellKnownFolder.Inbox, 1, 0, true);
         var summary = RemoteSummary("17", "Already read", "sender@example.com") with { IsRead = true };
         var imap = new FakeImapGateway(
@@ -439,12 +576,14 @@ public sealed class ImapSmtpProviderTests
             {
                 [summary.ProviderMessageId] = RemoteMessage(folder, summary, "Already read", [])
             });
-        await fixture.Store.EnqueueOperationAsync(
+        await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            fixture.ConfigStore,
+            fixture.Store,
             new QueuedMailOperation(
                 "markread-recovered-imap",
                 MessageOperationKind.MarkRead,
                 fixture.Settings.AccountId,
-                null,
+                "local-17",
                 DateTimeOffset.UtcNow,
                 ProviderNeutralMailOperationPayloads.Serialize(
                     MessageOperationKind.MarkRead,
@@ -453,12 +592,14 @@ public sealed class ImapSmtpProviderTests
                         IsRead: true)),
                 AttemptCount: 1),
             CancellationToken.None);
-        await fixture.Store.EnqueueOperationAsync(
+        await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            fixture.ConfigStore,
+            fixture.Store,
             new QueuedMailOperation(
                 "delete-recovered-imap",
                 MessageOperationKind.Delete,
                 fixture.Settings.AccountId,
-                null,
+                "local-18",
                 DateTimeOffset.UtcNow,
                 ProviderNeutralMailOperationPayloads.Serialize(
                     MessageOperationKind.Delete,
@@ -489,7 +630,8 @@ public sealed class ImapSmtpProviderTests
             Date: DateTimeOffset.Parse("2026-05-22T10:00:00Z"),
             IsRead: false,
             IsFlagged: false,
-            HasAttachments: false);
+            HasAttachments: false,
+            UidValidity: 1u);
 
     private static RemoteMessage RemoteMessage(
         RemoteMailFolder folder,
@@ -519,21 +661,25 @@ public sealed class ImapSmtpProviderTests
     {
         private ProviderStoreFixture(
             string root,
+            LocalDevelopmentPlatformServices platform,
             SqliteLocalMailStore store,
-            InMemorySecretStore secretStore,
+            AccountConfigurationStore configStore,
             ImapSmtpAccountSettings settings)
         {
             Root = root;
+            Platform = platform;
             Store = store;
-            SecretStore = secretStore;
+            ConfigStore = configStore;
             Settings = settings;
         }
 
         public string Root { get; }
 
+        public LocalDevelopmentPlatformServices Platform { get; }
+
         public SqliteLocalMailStore Store { get; }
 
-        public InMemorySecretStore SecretStore { get; }
+        public AccountConfigurationStore ConfigStore { get; }
 
         public ImapSmtpAccountSettings Settings { get; }
 
@@ -541,9 +687,9 @@ public sealed class ImapSmtpProviderTests
             Func<ImapSmtpAccountSettings, ImapSmtpAccountSettings>? configure = null)
         {
             var root = Directory.CreateTempSubdirectory("tapal-provider-tests-").FullName;
-            var secretStore = new InMemorySecretStore();
+            var platform = new LocalDevelopmentPlatformServices(root);
             var settings = configure?.Invoke(DefaultSettings()) ?? DefaultSettings();
-            secretStore.SaveAsync(settings.Credential.SecretName, "secret", CancellationToken.None)
+            platform.SecretStore.SaveAsync(settings.Credential.SecretName, "secret", CancellationToken.None)
                 .GetAwaiter()
                 .GetResult();
             var store = new SqliteLocalMailStore(
@@ -552,16 +698,68 @@ public sealed class ImapSmtpProviderTests
                     BlobRoot: Path.Combine(root, "blobs"),
                     EncryptAtRest: false,
                     EnableFullTextSearch: true),
-                secretStore);
+                platform.SecretStore);
+            var configStore = new AccountConfigurationStore(platform, store);
+            if (!settings.PreferPop3Import && settings.Pop3 is null)
+            {
+                (configStore, settings) = IntegrationAccountAdmissionHelper.ProvisionImapAccountAsync(
+                        platform, store, settings, "secret", configStore, cancellationToken: CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            else
+            {
+                store.InitializeAsync(CancellationToken.None).GetAwaiter().GetResult();
+            }
 
-            return new ProviderStoreFixture(root, store, secretStore, settings);
+            return new ProviderStoreFixture(root, platform, store, configStore, settings);
         }
 
         public ImapSmtpSyncService CreateService(
             IImapGateway imap,
             ISmtpGateway smtp,
             IPop3Gateway pop3) =>
-            new(imap, smtp, pop3, Store, SecretStore);
+            new(imap, smtp, pop3, Store, Platform.SecretStore, accountWriterAdmission: ConfigStore);
+
+        public async Task SeedLocalMessagesAsync(
+            params (string FolderPath, WellKnownFolder Kind, string LocalId, string ProviderId)[] items)
+        {
+            var folders = items
+                .Select(item => (item.FolderPath, item.Kind))
+                .Distinct()
+                .Select(pair => new MailFolder(
+                    $"folder-{pair.FolderPath}",
+                    Settings.AccountId,
+                    pair.FolderPath,
+                    pair.Kind,
+                    pair.FolderPath,
+                    0,
+                    0))
+                .ToArray();
+            await Store.UpsertFoldersAsync(folders, CancellationToken.None);
+
+            var snapshots = items
+                .Select(item => new ProviderMessageSnapshot(
+                    new MailMessageSummary(
+                        Id: item.LocalId,
+                        AccountId: Settings.AccountId,
+                        FolderId: $"folder-{item.FolderPath}",
+                        From: "sender@example.com",
+                        To: [Settings.EmailAddress],
+                        Cc: [],
+                        Subject: $"Subject {item.ProviderId}",
+                        BodyPreview: $"Preview {item.ProviderId}",
+                        Date: DateTimeOffset.Parse("2026-05-22T10:00:00Z"),
+                        IsRead: false,
+                        IsFlagged: false,
+                        HasAttachments: false,
+                        ThreadId: null,
+                        ProviderMessageId: item.ProviderId),
+                    new RemoteMessageLocation(item.FolderPath, item.ProviderId, 1u)))
+                .ToArray();
+            var ingest = await Store.UpsertProviderMessageSummariesAsync(snapshots, CancellationToken.None);
+            Assert.Equal(items.Length, ingest.Applied);
+        }
 
         public void Dispose()
         {
@@ -584,7 +782,7 @@ public sealed class ImapSmtpProviderTests
                 EmailAddress: "reader@example.com",
                 Imap: new MailServerEndpoint("imap.example.com", 993, MailTransportSecurity.SslTls),
                 Smtp: new MailServerEndpoint("smtp.example.com", 587, MailTransportSecurity.StartTls),
-                Pop3: new MailServerEndpoint("pop.example.com", 995, MailTransportSecurity.SslTls),
+                Pop3: null,
                 Credential: new MailCredentialReference(
                     MailAuthenticationKind.AppPassword,
                     "reader@example.com",
@@ -593,7 +791,7 @@ public sealed class ImapSmtpProviderTests
                 MaxMessagesPerFolder: 50);
     }
 
-    private sealed class FakeImapGateway : IImapGateway, IImapOperationReconciliationGateway, IImapOperationStateGateway
+    private sealed class FakeImapGateway : IImapGateway, IImapRawMimeGateway, IImapOperationReconciliationGateway, IImapOperationStateGateway
     {
         private readonly IReadOnlyList<RemoteMailFolder> folders;
         private readonly IReadOnlyDictionary<string, IReadOnlyList<RemoteMessageSummary>> summariesByFolder;
@@ -678,6 +876,38 @@ public sealed class ImapSmtpProviderTests
             CancellationToken cancellationToken) =>
             Task.FromResult(messagesByProviderId.GetValueOrDefault(providerMessageId));
 
+        public Task<ImapRawMimeContent> FetchRawMimeAsync(
+            ImapSmtpAccountSettings settings,
+            string secret,
+            RemoteMessageLocation expected,
+            CancellationToken cancellationToken)
+        {
+            if (!messagesByProviderId.TryGetValue(expected.ProviderMessageId, out var remote))
+            {
+                throw new ProviderMessageNotFoundException("imap-smtp", "The mail server");
+            }
+
+            if (expected.UidValidity is { } epoch &&
+                remote.Summary.UidValidity is { } remoteEpoch &&
+                epoch != remoteEpoch)
+            {
+                throw new ProviderMessageIdentityChangedException("imap-smtp", "The mail server");
+            }
+
+            var from = string.IsNullOrWhiteSpace(remote.Summary.From) ? "sender@example.com" : remote.Summary.From;
+            var to = remote.Summary.To.FirstOrDefault() ?? "reader@example.com";
+            var attachments = remote.Attachments
+                .Select(attachment => (attachment.FileName, attachment.ContentType, attachment.Content))
+                .ToArray();
+            var rawBytes = IntegrationAccountAdmissionHelper.BuildRawMimeBytes(
+                from,
+                to,
+                remote.Summary.Subject,
+                remote.PlainTextBody,
+                attachments);
+            return Task.FromResult(new ImapRawMimeContent(expected, rawBytes));
+        }
+
         public Task<RemoteMessageState> GetMessageStateAsync(
             ImapSmtpAccountSettings settings,
             string secret,
@@ -740,7 +970,7 @@ public sealed class ImapSmtpProviderTests
             return Task.CompletedTask;
         }
 
-        public Task MoveMessageAsync(
+        public Task<RemoteMessageMoveResult> MoveMessageAsync(
             ImapSmtpAccountSettings settings,
             string secret,
             RemoteMessageLocation message,
@@ -758,7 +988,10 @@ public sealed class ImapSmtpProviderTests
             }
 
             Moves.Add(new MoveMailOperation(message, destinationFolderProviderPath));
-            return Task.CompletedTask;
+            return Task.FromResult(new RemoteMessageMoveResult(
+                new RemoteMessageLocation(destinationFolderProviderPath, message.ProviderMessageId, 1),
+                message.UidValidity ?? 1,
+                1));
         }
 
         public Task DeleteMessageAsync(

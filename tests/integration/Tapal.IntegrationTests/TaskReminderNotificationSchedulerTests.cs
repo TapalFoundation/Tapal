@@ -51,9 +51,30 @@ public sealed class TaskReminderNotificationSchedulerTests
             Assert.Equal(Now.AddHours(2), persisted.NativeReminderScheduledForUtc);
             var receiptJson = await File.ReadAllTextAsync(
                 Path.Combine(fixture.Platform.Paths.ConfigDirectory, "notification-receipts.json"));
+            var receipts = await fixture.Receipts.ListRecentAsync(10, CancellationToken.None);
+            Assert.Equal(4, receipts.Count);
+            Assert.All(receipts, receipt => Assert.Equal("tasks", receipt.Route));
             Assert.Equal(
-                "tasks",
-                Assert.Single(await fixture.Receipts.ListRecentAsync(10, CancellationToken.None)).Route);
+                [
+                    NotificationReceiptStatus.Scheduled,
+                    NotificationReceiptStatus.Scheduled,
+                    NotificationReceiptStatus.Uncertain,
+                    NotificationReceiptStatus.Uncertain
+                ],
+                receipts.Select(receipt => receipt.Status));
+            Assert.Equal(
+                2,
+                receipts.Where(receipt => receipt.Status == NotificationReceiptStatus.Scheduled)
+                    .Select(receipt => receipt.ScheduleGeneration)
+                    .Distinct(StringComparer.Ordinal)
+                    .Count());
+            Assert.Equal(
+                receipts.Where(receipt => receipt.Status == NotificationReceiptStatus.Scheduled)
+                    .Select(receipt => receipt.ScheduleGeneration)
+                    .Order(StringComparer.Ordinal),
+                receipts.Where(receipt => receipt.Status == NotificationReceiptStatus.Uncertain)
+                    .Select(receipt => receipt.ScheduleGeneration)
+                    .Order(StringComparer.Ordinal));
             Assert.DoesNotContain(task.Title, receiptJson, StringComparison.Ordinal);
             Assert.DoesNotContain(task.Notes, receiptJson, StringComparison.Ordinal);
 

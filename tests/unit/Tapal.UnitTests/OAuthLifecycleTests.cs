@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Tapal.Core.Contracts;
@@ -53,6 +54,10 @@ public sealed class OAuthLifecycleTests
         Assert.Equal("access-value", await secretStore.ReadAsync("mail.account.test.oauth", CancellationToken.None));
         Assert.Equal("refresh-value", await secretStore.ReadAsync("mail.account.test.oauth.refresh", CancellationToken.None));
         Assert.NotNull(await secretStore.ReadAsync("mail.account.test.oauth.metadata", CancellationToken.None));
+        var observedScopes = await tokenProvider.ObserveAccessTokenScopesAsync(
+            "gmail", "mail.account.test.oauth", "access-value", CancellationToken.None);
+        Assert.True(observedScopes.IsProviderReportedForExactToken);
+        Assert.Equal(GmailScopes.Order(StringComparer.Ordinal), observedScopes.ReportedScopes);
 
         Assert.NotNull(browser.AuthorizationUri);
         var authorizationUri = browser.AuthorizationUri!;
@@ -75,6 +80,66 @@ public sealed class OAuthLifecycleTests
         Assert.DoesNotContain("client_secret", tokenForm.Keys);
         Assert.DoesNotContain("access-value", tokenRequest.Body, StringComparison.Ordinal);
         Assert.DoesNotContain("refresh-value", tokenRequest.Body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    [InlineData(4, true)]
+    public async Task Same_name_reconsent_with_identical_token_never_reuses_old_report_after_tuple_reload(
+        int failWrite, bool persistBeforeFailure)
+    {
+        var secrets = new OAuthScopeWriteFaultStore();
+        await SaveCredentialAsync(secrets, "credential", "old-token", "old-refresh", Now.AddHours(1));
+        var previous = JsonSerializer.Deserialize<OAuthTokenMetadata>(
+            (await secrets.ReadAsync("credential.metadata", CancellationToken.None))!)!;
+        await secrets.SaveAsync("credential.metadata", JsonSerializer.Serialize(previous with
+        {
+            ReportedScopeAccessTokenSha256 = Convert.ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes("old-token"))).ToLowerInvariant()
+        }), CancellationToken.None);
+        secrets.Arm(failWrite, persistBeforeFailure);
+        var registrations = new FakeRegistrationSource(GmailRegistration());
+        using var handler = new RecordingHandler(async (_, _) =>
+        {
+            var atEntry = JsonSerializer.Deserialize<OAuthTokenMetadata>(
+                (await secrets.ReadAsync("credential.metadata", CancellationToken.None))!);
+            Assert.Null(atEntry!.ReportedScopeAccessTokenSha256);
+            return JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(new
+            {
+                access_token = "old-token", refresh_token = "new-refresh", expires_in = 3600,
+                token_type = "Bearer", scope = GmailScopes[1]
+            }));
+        });
+        using var http = new HttpClient(handler);
+        var browser = new FakeBrowserLauncher();
+        var receiver = new FakeLoopbackReceiver(browser,
+            state => new OAuthCallbackResult("authorization-code", state, null, null));
+        var owner = new OAuthAccessTokenProvider(http, secrets, registrations, new FixedTimeProvider(Now));
+        var service = new OAuthAuthorizationService(http, registrations, browser, receiver, owner);
+        var failure = await Assert.ThrowsAsync<IOException>(() => service.AuthorizeAsync(
+            new OAuthAuthorizationRequest("gmail", "reader@gmail.com", GmailScopes, "credential"),
+            CancellationToken.None));
+        Assert.Same(secrets.OriginalFailure, failure);
+        Assert.Equal(failWrite == 1 ? 0 : 1, handler.Requests.Count);
+        Assert.Equal("credential.metadata", secrets.AttemptedWrites[0]);
+
+        var freshOwner = new OAuthAccessTokenProvider(http, await secrets.ReloadAsync(),
+            registrations, new FixedTimeProvider(Now));
+        Assert.Equal("old-token", await freshOwner.GetAccessTokenAsync("gmail", "credential", CancellationToken.None));
+        var observed = await freshOwner.ObserveAccessTokenScopesAsync(
+            "gmail", "credential", "old-token", CancellationToken.None);
+        var retainedOldReport = failWrite == 1 && !persistBeforeFailure;
+        var storedNewReport = failWrite == 4 && persistBeforeFailure;
+        Assert.Equal(retainedOldReport || storedNewReport, observed.IsProviderReportedForExactToken);
+        string[] expectedScopes = retainedOldReport ? GmailScopes : storedNewReport ? [GmailScopes[1]] : [];
+        Assert.Equal(expectedScopes, observed.ReportedScopes);
+        Assert.Equal(failWrite == 1 ? 0 : 1, handler.Requests.Count);
     }
 
     [Fact]
@@ -253,32 +318,27 @@ public sealed class OAuthLifecycleTests
     }
 
     [Fact]
-    public async Task Google_revocation_requires_remote_success_before_local_secret_deletion()
+    public async Task Google_revocation_requires_exclusive_ownership_and_retains_local_secrets()
     {
         var secretStore = new InMemorySecretStore();
         await SaveExpiredCredentialAsync(secretStore, "credential", "access", "refresh");
-        var handler = new RecordingHandler(_ => JsonResponse(HttpStatusCode.ServiceUnavailable, "{}"));
+        var handler = new RecordingHandler(_ => JsonResponse(HttpStatusCode.OK, "{}"));
         var provider = new OAuthAccessTokenProvider(
             new HttpClient(handler),
             secretStore,
             new FakeRegistrationSource(GmailRegistration()),
             new FixedTimeProvider(Now));
 
-        var failed = await provider.RevokeAsync("gmail", "credential", CancellationToken.None);
+        var result = await provider.RevokeAsync("gmail", "credential", CancellationToken.None);
 
-        Assert.False(failed.Succeeded);
-        Assert.True(failed.RemoteRevocationSupported);
+        Assert.False(result.Succeeded);
+        Assert.True(result.RemoteRevocationSupported);
+        Assert.False(result.RemoteRevocationCompleted);
+        Assert.Contains("exclusive ownership", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("retained", result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("access", await secretStore.ReadAsync("credential", CancellationToken.None));
         Assert.Equal("refresh", await secretStore.ReadAsync("credential.refresh", CancellationToken.None));
-
-        handler.ResponseFactory = _ => JsonResponse(HttpStatusCode.OK, "{}");
-        var succeeded = await provider.RevokeAsync("gmail", "credential", CancellationToken.None);
-
-        Assert.True(succeeded.Succeeded);
-        Assert.True(succeeded.RemoteRevocationCompleted);
-        Assert.Null(await secretStore.ReadAsync("credential", CancellationToken.None));
-        Assert.Null(await secretStore.ReadAsync("credential.refresh", CancellationToken.None));
-        Assert.Null(await secretStore.ReadAsync("credential.metadata", CancellationToken.None));
+        Assert.NotNull(await secretStore.ReadAsync("credential.metadata", CancellationToken.None));
     }
 
     [Fact]
@@ -287,7 +347,7 @@ public sealed class OAuthLifecycleTests
         var receiver = new TcpOAuthLoopbackReceiver();
         await using var session = await receiver.StartAsync(CancellationToken.None);
         var callbackTask = session.WaitForCallbackAsync(CancellationToken.None);
-        using var client = new HttpClient();
+        using var client = new HttpClient(new System.Net.Http.SocketsHttpHandler { UseProxy = false });
 
         var response = await client.GetAsync(
             new Uri(session.RedirectUri, "?code=provider-code&state=expected-state"));

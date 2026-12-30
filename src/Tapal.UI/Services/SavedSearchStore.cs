@@ -1,106 +1,82 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Tapal.Application.Features.Mail.SavedSearches;
+using Tapal.Application.Persistence;
+using Tapal.Data.Store.Documents;
 using Tapal.Platform;
 
 namespace Tapal.App.Services;
 
-public sealed record SavedSearchDefinition(
-    string Id,
-    string Name,
-    string SearchText,
-    string From,
-    string To,
-    string After,
-    string Before,
-    string? FolderId,
-    string? FolderName,
-    string? LabelId,
-    string? LabelName,
-    bool UnreadOnly,
-    bool FlaggedOnly,
-    bool HasAttachments,
-    bool HasOpenReminder = false,
-    bool IsCleanupCandidate = false,
-    bool ImportedOnly = false);
-
-public sealed record SavedSearchDocument(
-    int SchemaVersion,
-    DateTimeOffset ExportedAtUtc,
-    IReadOnlyList<SavedSearchDefinition> Searches);
-
-public sealed class SavedSearchStore
+public sealed class SavedSearchStore : ISavedSearchService
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = SavedSearchService.CurrentSchemaVersion;
+
+    public static PreferenceContract<SavedSearchDefinition[]> Contract { get; } =
+        new(
+            "saved-smart-mailboxes",
+            [],
+            PreferenceScope.Workspace,
+            PreferenceCommitMode.ExplicitApply,
+            PreferencePersistenceKind.EncryptedLocal,
+            PreferenceSynchronization.LocalOnly,
+            PreferenceTransferPolicy.NotAvailable,
+            PreferenceAuditPolicy.Redacted,
+            PreferencePlatformAvailability.AllDeclaredHosts,
+            PreferenceLifecycleCapability.CurrentValue |
+            PreferenceLifecycleCapability.Apply |
+            PreferenceLifecycleCapability.Restart |
+            PreferenceLifecycleCapability.Audit |
+            PreferenceLifecycleCapability.RedactedSupport,
+            "Saved smart mailboxes changed",
+            PreferenceDataKind.UserAuthoredCollection);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true
     };
 
-    private readonly EncryptedPrivateJsonFileStore fileStore;
+    private readonly SavedSearchService service;
 
     public SavedSearchStore(IPlatformServices platformServices)
+        : this(platformServices, static (storage, jsonTypeInfo) =>
+            PrivateJsonDocumentStore<SavedSearchDocument>.Create(
+                storage, jsonTypeInfo, SavedSearchService.ValidateRawDocument))
     {
-        DefaultPath = Path.Combine(platformServices.Paths.ConfigDirectory, "tapal-saved-searches.json");
-        fileStore = new EncryptedPrivateJsonFileStore(
+    }
+
+    public SavedSearchStore(
+        IPlatformServices platformServices,
+        Func<EncryptedPrivateJsonStorage, JsonTypeInfo<SavedSearchDocument>,
+            IPrivateJsonDocumentStore<SavedSearchDocument>> createDocumentStore)
+    {
+        ArgumentNullException.ThrowIfNull(createDocumentStore);
+        DefaultPath = Path.Combine(platformServices.Paths.ConfigDirectory, SavedSearchService.DocumentFileName);
+        var fileStore = new EncryptedPrivateJsonFileStore(
             platformServices,
             DefaultPath,
-            "tapal.saved-searches.key.v1",
-            "Tapal.SavedSearches.v1");
+            SavedSearchService.EncryptionKeyName,
+            SavedSearchService.EncryptionPurpose,
+            actualProfileOwner: this);
+        service = new SavedSearchService(
+            createDocumentStore(fileStore.Storage, AppJsonSerializer.TypeInfo<SavedSearchDocument>(JsonOptions)),
+            SaveAsync);
     }
 
     public string DefaultPath { get; }
 
-    public async Task<IReadOnlyList<SavedSearchDefinition>> LoadAsync(CancellationToken cancellationToken)
-    {
-        var document = await fileStore.LoadAsync<SavedSearchDocument>(
-            AppJsonSerializer.TypeInfo<SavedSearchDocument>(JsonOptions),
-            value =>
-                (value.SchemaVersion is 1 or CurrentSchemaVersion) &&
-                value.Searches is not null,
-            cancellationToken);
-        if (document is null)
-        {
-            return [];
-        }
+    public Task<IReadOnlyList<SavedSearchDefinition>> LoadAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => service.LoadAsync(cancellationToken), cancellationToken);
 
-        var searches = Normalize(document.Searches);
-        if (document.SchemaVersion != CurrentSchemaVersion)
-        {
-            await SaveAsync(searches, cancellationToken);
-        }
-
-        return searches;
-    }
-
-    public async Task SaveAsync(
+    public Task SaveAsync(
         IReadOnlyList<SavedSearchDefinition> searches,
         CancellationToken cancellationToken)
     {
-        var document = new SavedSearchDocument(
-            CurrentSchemaVersion,
-            DateTimeOffset.UtcNow,
-            Normalize(searches));
-        await fileStore.SaveAsync(
-            document,
-            AppJsonSerializer.TypeInfo<SavedSearchDocument>(JsonOptions),
-            cancellationToken);
+        ArgumentNullException.ThrowIfNull(searches);
+        var snapshot = Array.AsReadOnly(searches.ToArray());
+        return ProfileDocumentMutationOwnership.RunAsync(this,
+            () => service.SaveAsync(snapshot, cancellationToken), cancellationToken);
     }
 
     public static IReadOnlyList<SavedSearchDefinition> Normalize(
-        IEnumerable<SavedSearchDefinition> searches) =>
-        searches
-            .Where(search => !string.IsNullOrWhiteSpace(search.Name))
-            .Select(search => search with
-            {
-                Id = string.IsNullOrWhiteSpace(search.Id) ? $"saved-search-{Guid.NewGuid():N}" : search.Id,
-                Name = search.Name.Trim(),
-                SearchText = search.SearchText.Trim(),
-                From = search.From.Trim(),
-                To = search.To.Trim(),
-                After = search.After.Trim(),
-                Before = search.Before.Trim()
-            })
-            .GroupBy(search => search.Id, StringComparer.Ordinal)
-            .Select(group => group.First())
-            .ToArray();
+        IEnumerable<SavedSearchDefinition> searches) => SavedSearchService.Normalize(searches);
 }

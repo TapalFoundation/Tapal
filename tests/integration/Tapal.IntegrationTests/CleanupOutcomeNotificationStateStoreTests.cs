@@ -132,6 +132,7 @@ public sealed class CleanupOutcomeNotificationStateStoreTests
     public async Task Corrupt_state_recovers_as_a_private_bounded_baseline()
     {
         var root = Directory.CreateTempSubdirectory("tapal-cleanup-outcome-corrupt-").FullName;
+        var boundedRoot = Directory.CreateTempSubdirectory("tapal-cleanup-outcome-bounded-").FullName;
         try
         {
             var platform = new LocalDevelopmentPlatformServices(root);
@@ -141,6 +142,21 @@ public sealed class CleanupOutcomeNotificationStateStoreTests
             var store = new CleanupOutcomeNotificationStateStore(platform);
             var now = DateTimeOffset.UtcNow;
 
+            var observeException = await Assert.ThrowsAsync<InvalidDataException>(() => store.ObserveAsync(
+                [Candidate("private-cleanup-0-0", CleanupOutcomeNotificationKind.Completed)],
+                isCompleteSnapshot: false,
+                suppressNotifications: true,
+                now,
+                CancellationToken.None));
+            Assert.Contains("Private notification state is unavailable", observeException.Message, StringComparison.Ordinal);
+
+            var listException = await Assert.ThrowsAsync<InvalidDataException>(() => store.ListAsync(CancellationToken.None));
+            Assert.Contains("Private notification state is unavailable", listException.Message, StringComparison.Ordinal);
+            Assert.Equal("{broken-json", await File.ReadAllTextAsync(path));
+
+            var boundedPlatform = new LocalDevelopmentPlatformServices(boundedRoot);
+            var boundedPath = Path.Combine(boundedPlatform.Paths.ConfigDirectory, "cleanup-outcome-notifications.json");
+            var boundedStore = new CleanupOutcomeNotificationStateStore(boundedPlatform);
             for (var batch = 0; batch < 5; batch++)
             {
                 var candidates = Enumerable.Range(0, CleanupOutcomeNotificationStateStore.MaxCandidates)
@@ -149,7 +165,7 @@ public sealed class CleanupOutcomeNotificationStateStoreTests
                         CleanupOutcomeNotificationKind.Completed,
                         $"Private cleanup group {batch}-{index}"))
                     .ToArray();
-                await store.ObserveAsync(
+                await boundedStore.ObserveAsync(
                     candidates,
                     isCompleteSnapshot: false,
                     suppressNotifications: true,
@@ -159,8 +175,8 @@ public sealed class CleanupOutcomeNotificationStateStoreTests
 
             Assert.Equal(
                 CleanupOutcomeNotificationStateStore.MaxStates,
-                (await store.ListAsync(CancellationToken.None)).Count);
-            var json = await File.ReadAllTextAsync(path);
+                (await boundedStore.ListAsync(CancellationToken.None)).Count);
+            var json = await File.ReadAllTextAsync(boundedPath);
             Assert.DoesNotContain("private-cleanup-", json, StringComparison.Ordinal);
             Assert.DoesNotContain("Private cleanup group", json, StringComparison.Ordinal);
             Assert.DoesNotContain("Private cleanup action", json, StringComparison.Ordinal);
@@ -169,6 +185,7 @@ public sealed class CleanupOutcomeNotificationStateStoreTests
         finally
         {
             DeleteTemporaryRoot(root);
+            DeleteTemporaryRoot(boundedRoot);
         }
     }
 

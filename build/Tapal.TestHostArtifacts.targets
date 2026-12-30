@@ -1,0 +1,25 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Tapal contributors. -->
+<Project>
+  <!-- OutputItemType is populated by the real ProjectReference build/GetTargetPath
+       protocol, including ReferenceOutputAssembly=false. No output-path formula. -->
+  <Target Name="TapalWriteIntegrationHostArtifacts" AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(MSBuildProjectName)' == 'Tapal.IntegrationTests' And '$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true'">
+    <Error Condition="'@(_TapalReplayTestHostOutput->Count())' != '1'" Text="Expected exactly one evaluated ReplayCrashHost project output for this integration build." />
+    <Error Condition="'@(_TapalDesktopTestHostOutput->Count())' != '1'" Text="Expected exactly one evaluated Desktop project output for this integration build." />
+    <ItemGroup>
+      <_TapalTestHostArtifact Include="@(_TapalReplayTestHostOutput)">
+        <Sidecar>$(TargetDir)tapal-test-artifact-replay.path</Sidecar>
+      </_TapalTestHostArtifact>
+      <_TapalTestHostArtifact Include="@(_TapalDesktopTestHostOutput)">
+        <Sidecar>$(TargetDir)tapal-test-artifact-desktop.path</Sidecar>
+      </_TapalTestHostArtifact>
+    </ItemGroup>
+    <Error Condition="!Exists('%(_TapalTestHostArtifact.FullPath)')" Text="The evaluated test host output is missing: %(_TapalTestHostArtifact.FullPath). Build the matching project references before executing integration tests." />
+    <WriteLinesToFile File="%(_TapalTestHostArtifact.Sidecar)" Lines="%(_TapalTestHostArtifact.FullPath)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+    <ItemGroup>
+      <FileWrites Include="@(_TapalTestHostArtifact->'%(Sidecar)')" />
+    </ItemGroup>
+  </Target>
+</Project>

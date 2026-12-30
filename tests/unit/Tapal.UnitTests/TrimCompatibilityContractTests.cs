@@ -55,7 +55,7 @@ public sealed class TrimCompatibilityContractTests
             StringComparison.Ordinal);
         Assert.Equal(2, CountOccurrences(iosProject, "Remove=\"@(ManagedAssemblyToLink)\""));
         Assert.Equal(2, CountOccurrences(iosProject, "TrimMode=\"copy\""));
-        Assert.Equal(2, CountOccurrences(iosProject, "Update=\"@(ManagedAssemblyToLink)\""));
+        Assert.DoesNotContain("<ManagedAssemblyToLink\n        Include=", iosProject, StringComparison.Ordinal);
         Assert.Contains(
             "<WarningsNotAsErrors>$(WarningsNotAsErrors);IL2104</WarningsNotAsErrors>",
             iosProject,
@@ -63,7 +63,7 @@ public sealed class TrimCompatibilityContractTests
         Assert.DoesNotContain("SuppressTrimAnalysisWarnings", iosProject, StringComparison.Ordinal);
         Assert.DoesNotContain("<NoWarn>", iosProject, StringComparison.Ordinal);
         Assert.Contains(
-            "scripts/check-ios-trim-diagnostics.sh artifacts/ios-release-build.log",
+            "bash scripts/check-ios-trim-diagnostics.sh \"$log\"",
             appleWorkflow,
             StringComparison.Ordinal);
         Assert.Contains("BouncyCastle.Cryptography", diagnosticGate, StringComparison.Ordinal);

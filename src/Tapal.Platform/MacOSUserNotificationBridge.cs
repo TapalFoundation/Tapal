@@ -8,8 +8,11 @@ internal static class MacOSUserNotificationBridge
     private const string LibraryName = "libTapalNotifications.dylib";
     private static readonly NativeActivationCallback ActivationCallback = OnNativeActivation;
     private static readonly Lazy<bool> IsInitialized = new(TryInitialize);
+    private static readonly Lazy<bool> HasSoundEntries = new(TryFindSoundEntries);
 
     public static bool IsAvailable => IsInitialized.Value;
+
+    public static bool IsSoundSelectionAvailable => IsAvailable && HasSoundEntries.Value;
 
     public static event Action<NotificationActivationTarget>? Activated;
 
@@ -49,19 +52,30 @@ internal static class MacOSUserNotificationBridge
                             : "macOS notification permission is required.");
                 }
 
+                var sound = request.Sound ?? NotificationSoundSelection.System;
+                if (!SoundIsReady(sound))
+                    return NotificationDeliveryResult.NotDelivered(
+                        authorizationStatus, "The selected notification sound is unavailable on this device.");
                 var identifier = string.IsNullOrWhiteSpace(request.ActionId)
                     ? $"tapal-{Guid.NewGuid():N}"
                     : request.ActionId.Trim();
-                var result = DeliverNative(
+                var result = DeliverWithSoundNative(
                     identifier,
                     request.Title,
                     request.Body,
-                    ActivationTargetToWireValue(request.ActivationTarget));
-                return result == 0
-                    ? NotificationDeliveryResult.Delivered(authorizationStatus)
-                    : NotificationDeliveryResult.NotDelivered(
+                    ActivationTargetToWireValue(request.ActivationTarget),
+                    (int)sound.Mode,
+                    sound.AssetName);
+                return result switch
+                {
+                    0 => NotificationDeliveryResult.Delivered(authorizationStatus),
+                    -2 => NotificationDeliveryResult.Indeterminate(
                         authorizationStatus,
-                        "macOS did not accept the notification request.");
+                        "macOS may have accepted the notification request; its delivery status is uncertain."),
+                    _ => NotificationDeliveryResult.NotDelivered(
+                        authorizationStatus,
+                        "macOS did not accept the notification request.")
+                };
             },
             NotificationDeliveryResult.NotDelivered(
                 NotificationAuthorizationStatus.Unavailable,
@@ -92,22 +106,84 @@ internal static class MacOSUserNotificationBridge
                         "A future scheduled notification with a stable identifier is required.");
                 }
 
-                var result = ScheduleNative(
-                    identifier,
-                    request.Notification.Title,
-                    request.Notification.Body,
-                    ActivationTargetToWireValue(request.Notification.ActivationTarget),
-                    request.DeliverAtUtc.ToUnixTimeMilliseconds());
-                return result == 0
-                    ? NotificationDeliveryResult.Delivered(authorizationStatus)
-                    : NotificationDeliveryResult.NotDelivered(
+                var attemptId = request.AttemptId;
+                if (attemptId is not null &&
+                    (!NativeNotificationContract.IsSafeScheduleAttemptId(attemptId) ||
+                     !NativeNotificationContract.IsSafeScheduledIdentifier(
+                         request.Notification.ActionId)))
+                {
+                    return NotificationDeliveryResult.NotDelivered(
                         authorizationStatus,
-                        "macOS did not accept the scheduled notification request.");
+                        "The scheduled notification attempt or identifier is invalid.");
+                }
+
+                var sound = request.Notification.Sound ?? NotificationSoundSelection.System;
+                if (!SoundIsReady(sound))
+                    return NotificationDeliveryResult.NotDelivered(
+                        authorizationStatus, "The selected notification sound is unavailable on this device.");
+                var result = attemptId is null
+                    ? ScheduleWithSoundNative(
+                        identifier,
+                        request.Notification.Title,
+                        request.Notification.Body,
+                        ActivationTargetToWireValue(request.Notification.ActivationTarget),
+                        request.DeliverAtUtc.ToUnixTimeMilliseconds(),
+                        (int)sound.Mode,
+                        sound.AssetName)
+                    : ScheduleWithAttemptAndSoundNative(
+                        identifier,
+                        attemptId,
+                        request.Notification.Title,
+                        request.Notification.Body,
+                        ActivationTargetToWireValue(request.Notification.ActivationTarget),
+                        request.DeliverAtUtc.ToUnixTimeMilliseconds(),
+                        (int)sound.Mode,
+                        sound.AssetName);
+                return result switch
+                {
+                    0 when attemptId is not null =>
+                        NotificationDeliveryResult.Scheduled(authorizationStatus, attemptId),
+                    0 => NotificationDeliveryResult.Delivered(authorizationStatus),
+                    -2 => NotificationDeliveryResult.Indeterminate(
+                        authorizationStatus,
+                        "macOS may have accepted the scheduled notification; its ownership is uncertain.",
+                        attemptId),
+                    _ => NotificationDeliveryResult.NotDelivered(
+                        authorizationStatus,
+                        "macOS did not accept the scheduled notification request.")
+                };
             },
             NotificationDeliveryResult.NotDelivered(
                 NotificationAuthorizationStatus.Unavailable,
                 "The native macOS notification bridge is unavailable."),
             cancellationToken);
+
+    public static Task<NotificationScheduleStatus> ProbeScheduledAsync(
+        string identifier,
+        string? attemptId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
+        var unresolved = new NotificationScheduleStatus(
+            NotificationScheduleOutcome.Indeterminate, identifier, attemptId);
+        if (attemptId is null || !NativeNotificationContract.IsSafeScheduleAttemptId(attemptId))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(unresolved);
+        }
+
+        return RunAsync(
+            () => ProbeScheduledWithAttemptNative(identifier, attemptId) switch
+            {
+                1 => new NotificationScheduleStatus(
+                    NotificationScheduleOutcome.Accepted, identifier, attemptId),
+                2 => new NotificationScheduleStatus(
+                    NotificationScheduleOutcome.Completed, identifier, attemptId),
+                _ => unresolved
+            },
+            unresolved,
+            cancellationToken);
+    }
 
     public static Task<NotificationDeliveryResult> CancelScheduledAsync(
         string identifierPrefix,
@@ -124,11 +200,16 @@ internal static class MacOSUserNotificationBridge
 
                 var authorizationStatus = MapAuthorizationStatus(GetAuthorizationStatusNative());
                 var result = RemovePendingWithPrefixNative(identifierPrefix.Trim());
-                return result >= 0
-                    ? NotificationDeliveryResult.Delivered(authorizationStatus)
-                    : NotificationDeliveryResult.NotDelivered(
+                return result switch
+                {
+                    >= 0 => NotificationDeliveryResult.Delivered(authorizationStatus),
+                    -2 => NotificationDeliveryResult.Indeterminate(
                         authorizationStatus,
-                        "macOS did not reconcile pending notification requests.");
+                        "macOS has not confirmed whether pending notification requests were reconciled."),
+                    _ => NotificationDeliveryResult.NotDelivered(
+                        authorizationStatus,
+                        "macOS did not reconcile pending notification requests.")
+                };
             },
             NotificationDeliveryResult.NotDelivered(
                 NotificationAuthorizationStatus.Unavailable,
@@ -149,11 +230,16 @@ internal static class MacOSUserNotificationBridge
                         "macOS badge permission is not available.");
                 }
 
-                return SetBadgeCountNative(Math.Max(0, count)) == 0
-                    ? NotificationDeliveryResult.Delivered(authorizationStatus)
-                    : NotificationDeliveryResult.NotDelivered(
+                return SetBadgeCountNative(Math.Max(0, count)) switch
+                {
+                    0 => NotificationDeliveryResult.Delivered(authorizationStatus),
+                    -2 => NotificationDeliveryResult.Indeterminate(
                         authorizationStatus,
-                        "macOS did not accept the badge update.");
+                        "macOS has not confirmed whether the badge was updated."),
+                    _ => NotificationDeliveryResult.NotDelivered(
+                        authorizationStatus,
+                        "macOS did not accept the badge update.")
+                };
             },
             NotificationDeliveryResult.NotDelivered(
                 NotificationAuthorizationStatus.Unavailable,
@@ -226,6 +312,34 @@ internal static class MacOSUserNotificationBridge
         {
             return unavailableResult;
         }
+    }
+
+    private static bool TryFindSoundEntries()
+    {
+        if (!NativeLibrary.TryLoad(
+                LibraryName,
+                Assembly.GetExecutingAssembly(),
+                DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories,
+                out var handle)) return false;
+        try
+        {
+            return NativeLibrary.TryGetExport(handle, "tapal_notifications_deliver_with_sound_v1", out _) &&
+                NativeLibrary.TryGetExport(handle, "tapal_notifications_schedule_with_sound_v1", out _) &&
+                NativeLibrary.TryGetExport(handle, "tapal_notifications_schedule_with_attempt_and_sound_v1", out _);
+        }
+        finally
+        {
+            NativeLibrary.Free(handle);
+        }
+    }
+
+    private static bool SoundIsReady(NotificationSoundSelection sound)
+    {
+        if (!sound.IsValid) return false;
+        if (sound.Mode != NotificationSoundMode.Imported) return true;
+        // The current desktop package is unsandboxed. Its user Library/Sounds
+        // is shared with other same-UID apps, so imported names are not admitted.
+        return false;
     }
 
     private static bool IsAuthorized(NotificationAuthorizationStatus status) =>
@@ -315,6 +429,50 @@ internal static class MacOSUserNotificationBridge
         [MarshalAs(UnmanagedType.LPUTF8Str)] string body,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string activationTarget,
         long deliverAtUnixMilliseconds);
+
+    [DllImport(LibraryName, EntryPoint = "tapal_notifications_schedule_with_attempt")]
+    private static extern int ScheduleWithAttemptNative(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string identifier,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string attemptId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string title,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string body,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string activationTarget,
+        long deliverAtUnixMilliseconds);
+
+    [DllImport(LibraryName, EntryPoint = "tapal_notifications_deliver_with_sound_v1")]
+    private static extern int DeliverWithSoundNative(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string identifier,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string title,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string body,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string activationTarget,
+        int soundMode,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? soundName);
+
+    [DllImport(LibraryName, EntryPoint = "tapal_notifications_schedule_with_sound_v1")]
+    private static extern int ScheduleWithSoundNative(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string identifier,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string title,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string body,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string activationTarget,
+        long deliverAtUnixMilliseconds,
+        int soundMode,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? soundName);
+
+    [DllImport(LibraryName, EntryPoint = "tapal_notifications_schedule_with_attempt_and_sound_v1")]
+    private static extern int ScheduleWithAttemptAndSoundNative(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string identifier,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string attemptId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string title,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string body,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string activationTarget,
+        long deliverAtUnixMilliseconds,
+        int soundMode,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? soundName);
+
+    [DllImport(LibraryName, EntryPoint = "tapal_notifications_probe_schedule_with_attempt")]
+    private static extern int ProbeScheduledWithAttemptNative(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string identifier,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string attemptId);
 
     [DllImport(LibraryName, EntryPoint = "tapal_notifications_remove_pending_with_prefix")]
     private static extern int RemovePendingWithPrefixNative(

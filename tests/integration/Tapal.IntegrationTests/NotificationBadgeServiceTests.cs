@@ -21,9 +21,9 @@ public sealed class NotificationBadgeServiceTests
         {
             var platform = new LocalDevelopmentPlatformServices(root);
             var store = CreateStore(platform, enableFullTextSearch: false);
-            var accountStore = new AccountConfigurationStore(platform);
+            var accountStore = new AccountConfigurationStore(platform, store);
             var reminders = new MailReminderService(platform);
-            await SeedBadgeFixtureAsync(store, accountStore, reminders);
+            await SeedBadgeFixtureAsync(platform, store, accountStore, reminders);
             var service = CreateService(store, reminders, accountStore, platform);
 
             var allUnread = await service.RefreshAsync("All unread", CancellationToken.None);
@@ -47,15 +47,18 @@ public sealed class NotificationBadgeServiceTests
             var reopened = CreateService(
                 reopenedStore,
                 new MailReminderService(platform),
-                new AccountConfigurationStore(platform),
+                new AccountConfigurationStore(platform, reopenedStore),
                 platform);
             var afterRestart = await reopened.RefreshAsync("Needs Attention", CancellationToken.None);
 
             Assert.Equal(5, afterRestart.AppliedCount);
             Assert.Equal(5, platform.LastBadgeCount);
 
+            var priority = (await reopenedStore.ReadMessageAsync("active-priority", CancellationToken.None))!.Summary;
             await reopenedStore.UpdateMessageStateAsync(
+                "active",
                 "active-priority",
+                priority.LocalIncarnationToken!,
                 isRead: true,
                 isFlagged: null,
                 CancellationToken.None);
@@ -185,13 +188,35 @@ public sealed class NotificationBadgeServiceTests
     }
 
     private static async Task SeedBadgeFixtureAsync(
+        IPlatformServices platform,
         SqliteLocalMailStore store,
         AccountConfigurationStore accountStore,
         MailReminderService reminders)
     {
-        await store.UpsertAccountAsync(
-            new MailAccount("active", "Active", "active@example.com", MailProviderKind.ImapSmtp, true),
-            CancellationToken.None);
+        await IntegrationAccountAdmissionHelper.ProvisionImapAccountAsync(
+            platform,
+            store,
+            new ImapSmtpAccountSettings(
+                AccountId: "active",
+                DisplayName: "Active",
+                EmailAddress: "active@example.com",
+                Imap: new MailServerEndpoint("imap.example.com", 993, MailTransportSecurity.SslTls),
+                Smtp: new MailServerEndpoint("smtp.example.com", 465, MailTransportSecurity.SslTls),
+                Pop3: null,
+                Credential: new MailCredentialReference(
+                    MailAuthenticationKind.AppPassword,
+                    "active@example.com",
+                    "secret-active"),
+                MaxMessagesPerFolder: 500),
+            secretValue: "secret-value-active",
+            existingConfigStore: accountStore,
+            health: new SyncHealth(
+                SyncHealthState.AuthExpired,
+                LastSuccessfulSync: null,
+                LastAttemptAt: Now,
+                UserAction: "Review account",
+                LastError: null),
+            cancellationToken: CancellationToken.None);
         await store.UpsertAccountAsync(
             new MailAccount("disabled", "Disabled", "disabled@example.com", MailProviderKind.ImapSmtp, false),
             CancellationToken.None);
@@ -251,10 +276,17 @@ public sealed class NotificationBadgeServiceTests
             "Do not count",
             CancellationToken.None);
 
-        await accountStore.SaveAsync(CreateConfiguredAccount("active", SyncHealthState.AuthExpired), CancellationToken.None);
-        await accountStore.SaveAsync(CreateConfiguredAccount("disabled", SyncHealthState.Faulted), CancellationToken.None);
+        await using (var disabledOwner = await accountStore.AcquireAccountSyncLeaseAsync("disabled", CancellationToken.None))
+        {
+            await accountStore.SaveAsync(
+                CreateConfiguredAccount("disabled", SyncHealthState.Faulted),
+                CancellationToken.None,
+                disabledOwner);
+        }
 
-        var operation = await store.EnqueueOperationAsync(
+        var operation = await IntegrationAccountAdmissionHelper.EnqueueAdmittedAsync(
+            accountStore,
+            store,
             new QueuedMailOperation(
                 "attention-conflict",
                 MessageOperationKind.MarkRead,

@@ -1,4 +1,5 @@
 using Tapal.Core.Domain;
+using Tapal.Core.Contracts;
 
 namespace Tapal.Providers.Gmail;
 
@@ -8,7 +9,14 @@ public sealed record GmailAccountSettings(
     string EmailAddress,
     string CredentialSecretName,
     int MaxMessagesPerLabel = 250,
-    string? SearchQuery = null);
+    string? SearchQuery = null)
+{
+    public string? AccountIncarnationId { get; init; }
+    public MailSpecialFolderViewPolicy? InitialSpecialFolderPolicy { get; init; }
+    public bool? InitialSpecialFolderBaselineNewInstall { get; init; }
+    public GoogleOAuthPrincipal? GooglePrincipal { get; init; }
+    public string? WriterGeneration { get; init; }
+}
 
 public sealed record GmailSyncOptions(
     bool DownloadBodies,
@@ -34,6 +42,24 @@ public sealed record GmailMessageSummary(
     bool IsStarred,
     bool HasAttachments);
 
+/// <summary>
+/// One bounded Gmail messages.list page. Null continuation means an injected
+/// client did not establish page coverage; it must not be treated as complete.
+/// </summary>
+public sealed record GmailMessageSummaryWindow(
+    IReadOnlyList<GmailMessageSummary> Summaries,
+    bool? HasContinuation);
+
+/// <summary>
+/// One bounded messages.list page with its opaque continuation and the JSON bytes
+/// read for the list and metadata responses. A terminal page is an observation
+/// of this traversal, not a durable mailbox snapshot or exact provider total.
+/// </summary>
+public sealed record GmailMessageSummaryPage(
+    IReadOnlyList<GmailMessageSummary> Summaries,
+    string? NextPageToken,
+    int JsonBytes);
+
 public sealed record GmailAttachment(
     string Id,
     string FileName,
@@ -50,7 +76,13 @@ public sealed record GmailMessage(
 
 public sealed record GmailMessageState(
     bool Exists,
-    IReadOnlyList<string> LabelIds);
+    IReadOnlyList<string> LabelIds)
+{
+    // Descriptive positive observation from the original bounded state reader.
+    // Historical constructors/defaults do not manufacture this observation.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasPositiveReadObservation { get; init; }
+}
 
 public sealed record GmailDraftRequest(
     string From,

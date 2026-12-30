@@ -1,12 +1,15 @@
 using Avalonia;
 using System;
 using System.Linq;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using Tapal.App.Composition;
 using Tapal.App.Diagnostics;
 using Tapal.Bootstrap;
-using Tapal.Data.Store.Sqlite;
+using Tapal.Core.Domain;
+using Innvt.Framework.Avalonia.Desktop;
+using Innvt.Framework.Platform.Desktop.Presentation;
 using TapalApplication = global::Tapal.App.App;
 
 namespace Tapal.Platform.Desktop;
@@ -19,48 +22,218 @@ sealed class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        SqliteRuntime.ConfigureProvider(SQLitePCL.Batteries_V2.Init);
-        TapalApplication.ServiceProviderFactory = rootDirectory => AppCompositionRoot.Build(rootDirectory);
-
-        if (args.Any(arg => string.Equals(arg, "--mcp-stdio", StringComparison.Ordinal)))
-        {
-            return RunMcpStdioAsync().GetAwaiter().GetResult();
-        }
-
-        AppStartupTrace.Initialize(Environment.GetEnvironmentVariable("TAPAL_HOME"));
-        AppStartupTrace.Write("Program.Main: starting desktop lifetime.");
-        if (string.Equals(Environment.GetEnvironmentVariable("TAPAL_ENABLE_MANAGED_RENDER_TIMER"), "1", StringComparison.Ordinal))
-        {
-            ConfigureMacOSManagedRenderTimerFallback();
-        }
-        else
-        {
-            AppStartupTrace.Write("Render timer fallback: disabled.");
-        }
-
+        var mcpStdioRequested = false;
         try
         {
+            mcpStdioRequested = args.Any(arg => string.Equals(arg, "--mcp-stdio", StringComparison.Ordinal));
+            var applicationExtent = CaptureDesktopApplicationExtent(args);
+            if (mcpStdioRequested && applicationExtent.IsMailReceivePreview)
+                throw new InvalidOperationException("Helpers are unavailable in the receive and local-work preview.");
+            if (!TryCaptureDesktopLaunchRoot(out var launchRootDirectory)) return 1;
+            if (applicationExtent.IsTaskJournalPreview)
+            {
+                if (launchRootDirectory is null)
+                {
+                    Console.Error.WriteLine("The synthetic Task/Journal preview requires an explicit existing isolated TAPAL_HOME.");
+                    return 1;
+                }
+                global::Tapal.Platform.LocalDevelopmentPlatformServices.RequireExistingIsolatedRootDirectory(launchRootDirectory);
+            }
+            var explicitProfileSelectionRequested = args.Any(arg =>
+                string.Equals(arg, "--select-profile", StringComparison.Ordinal));
+            TapalApplication.ExplicitProfileSelectorRequested = explicitProfileSelectionRequested;
+            var profileRequest = RuleProfileStartupRequest.Parse(args);
+            if (launchRootDirectory is not null && profileRequest is not null)
+            {
+                Console.Error.WriteLine("Explicit production profiles cannot use TAPAL_HOME. Use a Release desktop launch without TAPAL_HOME to create or select an installed profile.");
+                return 1;
+            }
+            DesktopSqliteProvider.Configure();
+            if (mcpStdioRequested && profileRequest?.CreateNew == true)
+                throw new ArgumentException("Create a new profile from an explicit desktop launch before selecting it for MCP.");
+            var selectedProfile = profileRequest is null ? null :
+                RuleProfileStartup.PrepareAsync(profileRequest, CancellationToken.None).GetAwaiter().GetResult();
+            // Pre-composition creation/native/SQL/file producers and all cleanup
+            // are joined before Main/services start. No live-provider swap.
+            ConfigureDesktopLaunchFactories(launchRootDirectory, applicationExtent, selectedProfile, mcpStdioRequested);
+            if (profileRequest?.CreateNew == true)
+                Console.Error.WriteLine("Created and selected a distinct Tapal profile. To select it on a later launch, use --profile " + selectedProfile!.Binding.ProfileFingerprint + ". Existing mailbox data was preserved.");
+
+            if (mcpStdioRequested)
+            {
+                return RunMcpStdioAsync(launchRootDirectory, selectedProfile).GetAwaiter().GetResult();
+            }
+
+            AppStartupTrace.Initialize(launchRootDirectory);
+            AppStartupTrace.Write("Program.Main: starting desktop lifetime.");
+            if (string.Equals(Environment.GetEnvironmentVariable("TAPAL_ENABLE_MANAGED_RENDER_TIMER"), "1", StringComparison.Ordinal))
+            {
+                ConfigureMacOSManagedRenderTimerFallback();
+            }
+            else
+            {
+                AppStartupTrace.Write("Render timer fallback: disabled.");
+            }
+
             return BuildAvaloniaApp()
                 .StartWithClassicDesktopLifetime(args);
         }
         catch (Exception exception)
         {
-            AppStartupTrace.WriteException("Program.Main: desktop lifetime failed", exception);
-            Console.Error.WriteLine(exception);
+            var surface = mcpStdioRequested ? "MCP stdio" : "desktop";
+            AppStartupTrace.WriteException($"Program.Main: {surface} lifetime failed", exception);
+            Console.Error.WriteLine($"Tapal {surface} startup failed ({exception.GetType().Name}). Check the local app setup and retry.");
             return 1;
+        }
+    }
+
+    private static TapalApplicationExtent CaptureDesktopApplicationExtent(string[] args)
+    {
+        var requestedPreview = args.Any(arg => string.Equals(arg, "--mail-receive-preview", StringComparison.Ordinal));
+        var requestedTaskJournal = args.Any(arg => string.Equals(arg, "--task-journal-preview", StringComparison.Ordinal));
+        if (requestedPreview && requestedTaskJournal || args.Any(arg =>
+            arg.StartsWith("--task-journal-preview", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(arg, "--task-journal-preview", StringComparison.Ordinal)))
+            throw new ArgumentException("Conflicting or unsupported Task/Journal preview selection.");
+        var path = Path.Combine(AppContext.BaseDirectory, "tapal-application-extent.txt");
+        byte[] actual;
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("The packaged application selection must be a regular file.");
+            using var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (reader.Length is < 1 or > 32) throw new InvalidDataException("Unsupported packaged application selection.");
+            actual = new byte[(int)reader.Length];
+            reader.ReadExactly(actual);
+            if (reader.ReadByte() != -1) throw new InvalidDataException("The packaged application selection changed.");
+        }
+        catch (FileNotFoundException)
+        {
+            // Existing unstamped development/Full installations keep their
+            // ordinary behavior. A verified preview package requires its stamp.
+            if (requestedTaskJournal)
+                throw new InvalidDataException("The Task/Journal preview requires its matching package selection.");
+            return requestedPreview ? TapalApplicationExtent.MailReceivePreview : TapalApplicationExtent.Full;
+        }
+        if (actual.AsSpan().SequenceEqual("task-journal-preview\n"u8))
+        {
+            if (requestedPreview) throw new InvalidDataException("The package and preview selection conflict.");
+            return TapalApplicationExtent.TaskJournalPreview;
+        }
+        if (requestedTaskJournal)
+            throw new InvalidDataException("The Task/Journal preview requires its matching package selection.");
+        if (actual.AsSpan().SequenceEqual("mail-receive-preview\n"u8))
+            return TapalApplicationExtent.MailReceivePreview;
+        if (actual.AsSpan().SequenceEqual("full\n"u8))
+            return requestedPreview ? TapalApplicationExtent.MailReceivePreview : TapalApplicationExtent.Full;
+        throw new InvalidDataException("Unsupported packaged application selection.");
+    }
+
+    internal static void ConfigureDesktopLaunchFactories(
+        string? launchRootDirectory,
+        TapalApplicationExtent applicationExtent,
+        Tapal.Data.Store.RuleDesktopProfileSelection? selectedProfile,
+        bool mcpStdioRequested)
+    {
+        TapalApplication.ServiceProviderFactory = rootDirectory =>
+        {
+            rootDirectory = RequireCapturedDesktopLaunchRoot(rootDirectory, launchRootDirectory);
+            return selectedProfile is null
+                ? BuildUiServices(rootDirectory, applicationExtent)
+                : throw new InvalidOperationException(rootDirectory is null
+                    ? "Selected profiles require the owned asynchronous startup route."
+                    : "Selected production profiles cannot use a development home.");
+        };
+        TapalApplication.ProfileStartupFactory = !mcpStdioRequested &&
+            (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows())
+            ? rootDirectory =>
+            {
+                rootDirectory = RequireCapturedDesktopLaunchRoot(rootDirectory, launchRootDirectory);
+                if (rootDirectory is not null)
+                {
+                    if (selectedProfile is not null)
+                        throw new InvalidOperationException("Selected production profiles cannot use a development home.");
+                    return null;
+                }
+                var actualPlatform = CreateUiPlatform();
+                try { return new ExplicitProfileStartupSession(actualPlatform, actualPlatform.Paths.DataDirectory,
+                    creator => new global::Tapal.Platform.DesktopRuleContinuityNativeBacking(creator), selectedProfile, applicationExtent); }
+                catch (Exception original)
+                {
+                    try { actualPlatform.Dispose(); } catch { /* Retain the original constructor failure. */ }
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(original).Throw(); throw;
+                }
+            } : null;
+    }
+
+    internal static bool TryCaptureDesktopLaunchRoot(out string? rootDirectory)
+    {
+        rootDirectory = Environment.GetEnvironmentVariable("TAPAL_HOME");
+#if DEBUG
+        if (string.IsNullOrWhiteSpace(rootDirectory))
+        {
+            Console.Error.WriteLine("Tapal Debug startup requires TAPAL_HOME. Set an explicit isolated absolute development directory; the default installed profile will not be opened.");
+            return false;
+        }
+#endif
+        if (rootDirectory is not null &&
+            (string.IsNullOrWhiteSpace(rootDirectory) || !System.IO.Path.IsPathFullyQualified(rootDirectory)))
+        {
+            Console.Error.WriteLine("TAPAL_HOME must be a nonblank absolute development directory. Tapal will not substitute the installed profile.");
+            return false;
+        }
+        if (rootDirectory is not null)
+        {
+            try { global::Tapal.Platform.LocalDevelopmentPlatformServices.RequireIsolatedRootDirectory(rootDirectory); }
+            catch (ArgumentException)
+            {
+                Console.Error.WriteLine("TAPAL_HOME must be a separate absolute development directory outside Tapal's default installed storage.");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static string? RequireCapturedDesktopLaunchRoot(string? observedRootDirectory, string? capturedRootDirectory)
+    {
+        if (!string.Equals(observedRootDirectory, capturedRootDirectory, StringComparison.Ordinal))
+            throw new InvalidOperationException("The Tapal data directory changed during startup. Restart with one explicit launch configuration.");
+        return capturedRootDirectory;
+    }
+
+    private static global::Tapal.Platform.DesktopPlatformServices CreateUiPlatform()
+    {
+        // Pure canonical source construction; native Refresh is admitted by the later UI presenter.
+        var source = new DesktopSystemPresentationPreferencesSource();
+        try { return new global::Tapal.Platform.DesktopPlatformServices(presentationPreferencesSource: source); }
+        catch (Exception original)
+        {
+            try { source.Dispose(); }
+            catch (Exception cleanup) { throw new AggregateException(original, cleanup); }
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(original).Throw(); throw;
+        }
+    }
+
+    private static Microsoft.Extensions.DependencyInjection.ServiceProvider BuildUiServices(string? rootDirectory, TapalApplicationExtent applicationExtent)
+    {
+        var diagnosticRootFactory = new Innvt.Framework.Platform.Desktop.Storage.ExistingOnlyPrivateDiagnosticRootFactory();
+        if (rootDirectory is not null)
+            return AppCompositionRoot.Build(rootDirectory, liveUiPresentationActor: true, applicationExtent: applicationExtent, existingDiagnosticRootFactory: diagnosticRootFactory);
+        var platform = CreateUiPlatform();
+        try { return AppCompositionRoot.Build(platformServices: platform, liveUiPresentationActor: true, applicationExtent: applicationExtent, existingDiagnosticRootFactory: diagnosticRootFactory); }
+        catch (Exception original)
+        {
+            try { platform.Dispose(); }
+            catch (Exception cleanup) { throw new AggregateException(original, cleanup); }
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(original).Throw(); throw;
         }
     }
 
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<TapalApplication>()
-            .UsePlatformDetect()
-            .With(new MacOSPlatformOptions
-            {
-                ShowInDock = true
-            })
-            .WithInterFont()
-            .LogToTrace();
+        => InnvtDesktopBootstrap.Build<TapalApplication>(
+            TapalDesktopIdentity.AppIdentity,
+            options: TapalDesktopIdentity.BootstrapOptions);
 
     private static void ConfigureMacOSManagedRenderTimerFallback()
     {
@@ -138,12 +311,12 @@ sealed class Program
         toConstantMethod?.MakeGenericMethod(implementationType).Invoke(registration, [implementation]);
     }
 
-    private static async Task<int> RunMcpStdioAsync()
+    private static async Task<int> RunMcpStdioAsync(string? rootDirectory, Tapal.Data.Store.RuleDesktopProfileSelection? selectedProfile)
     {
         return await TapalRuntime.RunMcpStdioAsync(
-            Environment.GetEnvironmentVariable("TAPAL_HOME"),
+            rootDirectory,
             Environment.GetEnvironmentVariable("TAPAL_MCP_TOKEN"),
-            CancellationToken.None);
+            CancellationToken.None, selectedProfile);
     }
 
 }

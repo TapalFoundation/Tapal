@@ -55,9 +55,9 @@ public sealed class NotificationReceiptStoreTests
             Assert.Contains("Quiet hours held this notification", json, StringComparison.Ordinal);
 
             await File.WriteAllTextAsync(receiptPath, "{broken-json");
-            Assert.Empty(await store.ListRecentAsync(10, CancellationToken.None));
-            Assert.True(await store.RecordAsync(held, CancellationToken.None));
-            Assert.Single(await store.ListRecentAsync(10, CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.ListRecentAsync(10, CancellationToken.None));
+            Assert.False(await store.RecordAsync(held, CancellationToken.None));
+            Assert.Equal("{broken-json", await File.ReadAllTextAsync(receiptPath));
         }
         finally
         {

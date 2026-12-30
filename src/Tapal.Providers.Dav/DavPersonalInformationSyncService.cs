@@ -16,6 +16,31 @@ public sealed class DavPersonalInformationSyncService
     private readonly ISecretStore secretStore;
     private readonly IcsCalendarService icsCalendarService = new();
 
+    // The HTTP client bounds each response, but a caller can also supply an
+    // in-memory client. Admit every returned object and the combined input
+    // before any local event or contact is published.
+    private const int MaximumObjectCharacters = 8 * 1024 * 1024;
+    private const int MaximumAggregateInputCharacters = 24 * 1024 * 1024;
+    private const int MaximumCalendarObjects = 500;
+    private const int MaximumAddressBookObjects = 1_000;
+    private const int MaximumPreparedEvents = 2_000;
+    private const int MaximumPreparedContacts = 2_000;
+    private static readonly IcsParseLimits CalendarParseLimits = IcsParseLimits.LocalFileDefault with
+    {
+        MaximumInputCharacters = MaximumObjectCharacters,
+        MaximumCalendars = 1,
+        MaximumEvents = 256,
+        MaximumRetainedCharacters = 16 * 1024 * 1024,
+        MaximumWorkUnits = 64L * 1024 * 1024
+    };
+    private static readonly VCardParseLimits ContactParseLimits = VCardParseLimits.LocalFileDefault with
+    {
+        MaximumInputCharacters = MaximumObjectCharacters,
+        MaximumCards = 16,
+        MaximumProjectedCharacters = MaximumObjectCharacters,
+        MaximumWorkUnits = 32L * 1024 * 1024
+    };
+
     public DavPersonalInformationSyncService(
         IDavPersonalInformationClient client,
         IPersonalInformationService store,
@@ -31,63 +56,101 @@ public sealed class DavPersonalInformationSyncService
         DavSyncOptions options,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(options);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (options.MaxCalendarObjects is < 0 or > MaximumCalendarObjects ||
+            options.MaxContacts is < 0 or > MaximumAddressBookObjects)
+            throw new InvalidDataException("DAV sync object limit is unavailable.");
+
         var secret = await ReadSecretAsync(settings, cancellationToken);
-        var calendarObjects = settings.CalendarEndpoint is null
+        IReadOnlyList<DavCalendarObject> calendarObjects = settings.CalendarEndpoint is null
             ? []
             : await client.ListCalendarObjectsAsync(settings, secret, options, cancellationToken);
-        var addressBookObjects = settings.ContactsEndpoint is null
+        IReadOnlyList<DavAddressBookObject> addressBookObjects = settings.ContactsEndpoint is null
             ? []
             : await client.ListAddressBookObjectsAsync(settings, secret, options, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (calendarObjects is null || calendarObjects.Count > options.MaxCalendarObjects ||
+            addressBookObjects is null || addressBookObjects.Count > options.MaxContacts)
+            throw new InvalidDataException("DAV sync returned too many or unavailable objects.");
 
-        var events = calendarObjects
-            .SelectMany(item => icsCalendarService.ParseInvites(item.RawIcs))
-            .Select(invite => invite.Event with
+        var remainingInputCharacters = MaximumAggregateInputCharacters;
+        var events = new List<CalendarEvent>();
+        foreach (var item in calendarObjects)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var raw = AdmitObject(item?.RawIcs, ref remainingInputCharacters);
+            var parsed = icsCalendarService.ParseInvites(raw, CalendarParseLimits, cancellationToken);
+            if (parsed.Count == 0 || parsed.Count > MaximumPreparedEvents - events.Count ||
+                parsed.Any(invite => invite.ProjectionGaps.Count != 0))
+                throw new InvalidDataException("DAV calendar source cannot be safely projected.");
+            foreach (var invite in parsed)
             {
-                Id = StableId(settings.AccountId, "dav-event", invite.Event.ExternalUid ?? invite.Event.Id),
-                ExternalUid = invite.Event.ExternalUid ?? invite.Event.Id,
-                SourceAccountId = settings.AccountId
-            })
-            .ToArray();
-        var contacts = addressBookObjects
-            .SelectMany(item => VCardContactParser.Parse(item.RawVCard))
-            .Select(contact => contact with
-            {
-                Id = StableId(settings.AccountId, "dav-contact", contact.Id),
-                SourceAccountId = settings.AccountId
-            })
-            .ToArray();
+                cancellationToken.ThrowIfCancellationRequested();
+                events.Add(invite.Event with
+                {
+                    Id = StableId(settings.AccountId, "dav-event", invite.Event.ExternalUid ?? invite.Event.Id),
+                    ExternalUid = invite.Event.ExternalUid ?? invite.Event.Id,
+                    SourceAccountId = settings.AccountId
+                });
+            }
+        }
 
-        await store.UpsertCalendarEventsAsync(events, cancellationToken);
-        await store.UpsertContactsAsync(contacts, cancellationToken);
+        var contacts = new List<Contact>();
+        foreach (var item in addressBookObjects)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var raw = AdmitObject(item?.RawVCard, ref remainingInputCharacters);
+            var parsed = VCardContactParser.Parse(raw, ContactParseLimits, cancellationToken);
+            if (parsed.Count > MaximumPreparedContacts - contacts.Count)
+                throw new InvalidDataException("DAV contact count exceeds the import limit.");
+            foreach (var contact in parsed)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                contacts.Add(contact with
+                {
+                    Id = StableId(settings.AccountId, "dav-contact", contact.Id),
+                    SourceAccountId = settings.AccountId
+                });
+            }
+        }
+
+        // No local write begins until both complete returned object sets have
+        // passed admission and projection. The two store calls are not atomic.
+        cancellationToken.ThrowIfCancellationRequested();
+        await store.UpsertCalendarEventsAsync(events.ToArray(), cancellationToken);
+        await store.UpsertContactsAsync(contacts.ToArray(), cancellationToken);
 
         return new DavSyncSummary(
             settings.AccountId,
-            events.Length,
-            contacts.Length,
+            events.Count,
+            contacts.Count,
             DateTimeOffset.UtcNow);
     }
 
-    public async Task CreateOrUpdateEventAsync(
-        DavAccountSettings settings,
-        CalendarEvent eventToSave,
-        CancellationToken cancellationToken)
+    private static string AdmitObject(string? raw, ref int remainingCharacters)
     {
-        var secret = await ReadSecretAsync(settings, cancellationToken);
-        await client.PutCalendarEventAsync(settings, secret, eventToSave, cancellationToken);
-        await store.UpsertCalendarEventsAsync(
-            [eventToSave with { SourceAccountId = settings.AccountId }],
-            cancellationToken);
+        if (raw is null || raw.Length == 0 ||
+            raw.Length > MaximumObjectCharacters || raw.Length > remainingCharacters)
+            throw new InvalidDataException("DAV response contains an unavailable or oversized object.");
+        remainingCharacters -= raw.Length;
+        return raw;
     }
 
-    public async Task DeleteEventAsync(
+    public Task CreateOrUpdateEventAsync(
+        DavAccountSettings settings,
+        CalendarEvent eventToSave,
+        CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException(
+            "Calendar server changes are paused until this account can safely confirm them. The event was not sent."));
+
+    public Task DeleteEventAsync(
         DavAccountSettings settings,
         string eventId,
-        CancellationToken cancellationToken)
-    {
-        var secret = await ReadSecretAsync(settings, cancellationToken);
-        await client.DeleteCalendarEventAsync(settings, secret, eventId, cancellationToken);
-        await store.DeleteCalendarEventAsync(eventId, cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException(
+            "Calendar server changes are paused until this account can safely confirm them. The deletion was not sent."));
 
     private async Task<string> ReadSecretAsync(
         DavAccountSettings settings,
@@ -96,7 +159,7 @@ public sealed class DavPersonalInformationSyncService
         var secret = await secretStore.ReadAsync(settings.CredentialSecretName, cancellationToken);
         if (string.IsNullOrWhiteSpace(secret))
         {
-            throw new InvalidOperationException($"Missing DAV credential '{settings.CredentialSecretName}' for {settings.DisplayName}.");
+            throw new InvalidOperationException("DAV credential is unavailable. Reconnect the account and retry.");
         }
 
         return secret;

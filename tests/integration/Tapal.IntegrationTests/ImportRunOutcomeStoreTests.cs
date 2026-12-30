@@ -165,18 +165,23 @@ public sealed class ImportRunOutcomeStoreTests
     public async Task Corrupt_state_recovers_and_stale_delivery_is_rejected()
     {
         var root = Directory.CreateTempSubdirectory("tapal-import-corrupt-").FullName;
+        var cleanRoot = Directory.CreateTempSubdirectory("tapal-import-stale-").FullName;
         try
         {
             var platform = new LocalDevelopmentPlatformServices(root);
             Directory.CreateDirectory(platform.Paths.ConfigDirectory);
-            await File.WriteAllTextAsync(
-                Path.Combine(platform.Paths.ConfigDirectory, "import-run-outcomes.json"),
-                "{broken-json");
+            var path = Path.Combine(platform.Paths.ConfigDirectory, "import-run-outcomes.json");
+            await File.WriteAllTextAsync(path, "{broken-json");
             var store = new ImportRunOutcomeStore(platform);
             var now = DateTimeOffset.UtcNow;
+
+            Assert.Null(await store.StartAsync(ImportRunKind.Eml, now, CancellationToken.None));
+            Assert.Equal("{broken-json", await File.ReadAllTextAsync(path));
+
+            var cleanStore = new ImportRunOutcomeStore(new LocalDevelopmentPlatformServices(cleanRoot));
             var handle = Assert.IsType<ImportRunHandle>(
-                await store.StartAsync(ImportRunKind.Eml, now, CancellationToken.None));
-            Assert.True(await store.CompleteAsync(
+                await cleanStore.StartAsync(ImportRunKind.Eml, now, CancellationToken.None));
+            Assert.True(await cleanStore.CompleteAsync(
                 handle,
                 ImportRunOutcome.Failed,
                 0,
@@ -184,15 +189,16 @@ public sealed class ImportRunOutcomeStoreTests
                 1,
                 now.AddMinutes(1),
                 CancellationToken.None));
-            var pending = Assert.Single(await store.ListPendingAsync(CancellationToken.None));
+            var pending = Assert.Single(await cleanStore.ListPendingAsync(CancellationToken.None));
             var stale = pending with { Outcome = ImportRunOutcome.Completed };
 
-            Assert.False(await store.MarkDeliveredAsync([stale], now.AddMinutes(2), CancellationToken.None));
-            Assert.Single(await store.ListPendingAsync(CancellationToken.None));
+            Assert.False(await cleanStore.MarkDeliveredAsync([stale], now.AddMinutes(2), CancellationToken.None));
+            Assert.Single(await cleanStore.ListPendingAsync(CancellationToken.None));
         }
         finally
         {
             DeleteTemporaryRoot(root);
+            DeleteTemporaryRoot(cleanRoot);
         }
     }
 

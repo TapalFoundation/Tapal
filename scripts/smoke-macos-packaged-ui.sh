@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Human preview is one scoped child of the existing shared process owner.
+# Keep the old automated certification route separate; it still has its own
+# source/runtime obligations and is not a prerequisite to this bounded route.
+if [[ "${1:-}" == "--human-preview" ]]; then
+  shift
+  exec "${TAPAL_PYTHON:-python3}" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/macos-human-preview.py" "$@"
+fi
+
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 app_path="${1:-$root/artifacts/alpha/osx-arm64/Tapal.app}"
 if [[ "$app_path" != /* ]]; then
@@ -96,8 +104,8 @@ while [[ ! -f "$startup_log" && "$SECONDS" -lt "$deadline" ]]; do
 done
 
 if [[ ! -f "$startup_log" ]]; then
-  echo "Startup log was not created at $startup_log" >&2
-  exit 1
+  echo "Startup log was not created at $startup_log. Built-in pre-bootstrap startup.log writes remain disabled until TAPAL_STARTUP_TRACE=1 is paired with an admitted private DiagnosticSink writer." >&2
+  exit 2
 fi
 
 pid="$(sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' "$startup_log" | head -1)"
@@ -129,10 +137,23 @@ if [[ "$seed_mailbox" == "1" ]] && ! grep -q "Smoke mailbox seed: completed." "$
   exit 1
 fi
 
-if [[ -n "$workspace_sequence" ]] && ! grep -q "Smoke workspace sequence: completed;" "$startup_log"; then
-  echo "Tapal did not complete the requested smoke workspace sequence." >&2
-  sed -n '1,260p' "$startup_log" >&2
-  exit 1
+if [[ -n "$workspace_sequence" ]]; then
+  workspace_timeout_seconds=$((30 + (workspace_step_count * 3)))
+  deadline=$((SECONDS + workspace_timeout_seconds))
+  while ! grep -q "Smoke workspace sequence: completed;" "$startup_log" && [[ "$SECONDS" -lt "$deadline" ]]; do
+    if ! ps -p "$pid" >/dev/null 2>&1; then
+      echo "Tapal exited before completing the requested smoke workspace sequence." >&2
+      sed -n '1,260p' "$startup_log" >&2
+      exit 1
+    fi
+    sleep 0.5
+  done
+
+  if ! grep -q "Smoke workspace sequence: completed;" "$startup_log"; then
+    echo "Tapal did not complete the requested smoke workspace sequence." >&2
+    sed -n '1,260p' "$startup_log" >&2
+    exit 1
+  fi
 fi
 
 if ! grep -q "Render timer fallback: disabled." "$startup_log"; then
@@ -215,7 +236,9 @@ print("CoreGraphics window: \(window[kCGWindowName as String] ?? "untitled") \(w
 ax_output=""
 ax_status=4
 ax_stable_samples=0
-for _ in {1..16}; do
+# AppKit can take several seconds to invalidate a pre-bridge AX window cache.
+# Keep the gate bounded, but allow enough samples to observe two stable results.
+for _ in {1..32}; do
   current_ax_output="$(swift -e '
 import ApplicationServices
 import Foundation

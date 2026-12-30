@@ -1,5 +1,11 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tapal.Mime" />
+    <InternalsVisibleTo Include="Tapal.UnitTests" />
+    <InternalsVisibleTo Include="Tapal.IntegrationTests" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -7,4 +13,9 @@
     <RootNamespace>Tapal.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Chat.Abstractions/Innvt.Framework.Chat.Abstractions.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Core/Innvt.Framework.Core.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Calendar.Core/Innvt.Framework.Calendar.Core.csproj" />
+  </ItemGroup>
 </Project>

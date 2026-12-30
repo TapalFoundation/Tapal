@@ -10,15 +10,16 @@ public sealed class MobileOnboardingLayoutTests
         var codeBehind = File.ReadAllText(Path.Combine(repositoryRoot, "src/Tapal.UI/Views/MainWindow.axaml.cs"));
         var theme = File.ReadAllText(Path.Combine(repositoryRoot, "src/Tapal.UI/Styles/TapalTheme.axaml"));
 
-        Assert.Contains("Classes=\"OnboardingArchitectureGrid\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Classes=\"OnboardingWelcomeActions\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("<ScrollViewer Padding=\"0,0,12,0\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Name=\"TapalOnboardingFlowHost\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("innvt:InnvtOnboardingFlowHost", xaml, StringComparison.Ordinal);
+        Assert.Contains("Name=\"TapalWhatsNewDialog\"", xaml, StringComparison.Ordinal);
         Assert.Contains("CompactOnboardingBreakpoint = 720", codeBehind, StringComparison.Ordinal);
         Assert.Contains("SizeChanged += OnMainWindowSizeChanged", codeBehind, StringComparison.Ordinal);
         Assert.Contains("RefreshResponsiveLayouts(Bounds.Size)", codeBehind, StringComparison.Ordinal);
         Assert.Contains("workspace.Classes.Add(\"CompactViewport\")", codeBehind, StringComparison.Ordinal);
-        Assert.Contains("new ColumnDefinitions(useCompactLayout ? \"*,*\"", codeBehind, StringComparison.Ordinal);
-        Assert.Contains("Grid.SetColumn(actionPane, useCompactLayout ? 0 : 2)", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("new ColumnDefinitions(\"*\")", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("ApplyOnboardingServerGridLayout(", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("MaxWidth=\"780\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Grid.OnboardingWorkspace.CompactViewport Border.OnboardingIllustrationPane", theme, StringComparison.Ordinal);
         Assert.Contains("Grid.OnboardingWorkspace.CompactViewport StackPanel.OnboardingWelcomeActions", theme, StringComparison.Ordinal);
         Assert.Contains("<Style Selector=\"TextBlock.SetupHeroTitle\">", theme, StringComparison.Ordinal);

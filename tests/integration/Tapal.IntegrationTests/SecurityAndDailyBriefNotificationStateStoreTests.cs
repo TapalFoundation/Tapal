@@ -65,15 +65,40 @@ public sealed class SecurityAndDailyBriefNotificationStateStoreTests
     }
 
     [Fact]
-    public async Task Security_state_recovers_privately_and_remains_bounded()
+    public async Task Security_state_corrupt_fails_closed_and_clean_state_is_private_and_bounded()
     {
         var root = Directory.CreateTempSubdirectory("tapal-security-private-").FullName;
         try
         {
+            var corruptRoot = Directory.CreateTempSubdirectory("tapal-security-corrupt-").FullName;
+            try
+            {
+                var corruptPlatform = new LocalDevelopmentPlatformServices(corruptRoot);
+                Directory.CreateDirectory(corruptPlatform.Paths.ConfigDirectory);
+                var corruptPath = Path.Combine(corruptPlatform.Paths.ConfigDirectory, "security-attention-notifications.json");
+                await File.WriteAllTextAsync(corruptPath, "{broken-json");
+                var corruptStore = new SecurityAttentionNotificationStateStore(corruptPlatform);
+                var corruptNow = DateTimeOffset.UtcNow;
+
+                await Assert.ThrowsAsync<InvalidDataException>(() => corruptStore.ListAsync(CancellationToken.None));
+                await Assert.ThrowsAsync<InvalidDataException>(() => corruptStore.ObserveAsync(
+                    [SecurityCandidate("corrupt-security", corruptNow)],
+                    isCompleteSnapshot: false,
+                    suppressNewCandidates: true,
+                    corruptNow,
+                    CancellationToken.None));
+                Assert.Equal("{broken-json", await File.ReadAllTextAsync(corruptPath));
+            }
+            finally
+            {
+                if (Directory.Exists(corruptRoot))
+                {
+                    Directory.Delete(corruptRoot, recursive: true);
+                }
+            }
+
             var platform = new LocalDevelopmentPlatformServices(root);
-            Directory.CreateDirectory(platform.Paths.ConfigDirectory);
             var path = Path.Combine(platform.Paths.ConfigDirectory, "security-attention-notifications.json");
-            await File.WriteAllTextAsync(path, "{broken-json");
             var store = new SecurityAttentionNotificationStateStore(platform);
             var now = DateTimeOffset.UtcNow;
 
@@ -210,15 +235,38 @@ public sealed class SecurityAndDailyBriefNotificationStateStoreTests
     }
 
     [Fact]
-    public async Task Daily_brief_corrupt_state_recovers_and_retains_only_31_private_count_snapshots()
+    public async Task Daily_brief_corrupt_state_fails_closed_and_clean_state_retains_31_private_count_snapshots()
     {
         var root = Directory.CreateTempSubdirectory("tapal-daily-private-").FullName;
         try
         {
+            var corruptRoot = Directory.CreateTempSubdirectory("tapal-daily-corrupt-").FullName;
+            try
+            {
+                var corruptPlatform = new LocalDevelopmentPlatformServices(corruptRoot);
+                Directory.CreateDirectory(corruptPlatform.Paths.ConfigDirectory);
+                var corruptPath = Path.Combine(corruptPlatform.Paths.ConfigDirectory, "daily-brief-notifications.json");
+                await File.WriteAllTextAsync(corruptPath, "{broken-json");
+                var corruptStore = new DailyBriefNotificationStateStore(corruptPlatform);
+
+                await Assert.ThrowsAsync<InvalidDataException>(() => corruptStore.ListAsync(CancellationToken.None));
+                await Assert.ThrowsAsync<InvalidDataException>(() => corruptStore.ObserveAsync(
+                    BriefCandidate("2026-01-01", unread: 1),
+                    suppressNewCandidate: true,
+                    DateTimeOffset.UtcNow,
+                    CancellationToken.None));
+                Assert.Equal("{broken-json", await File.ReadAllTextAsync(corruptPath));
+            }
+            finally
+            {
+                if (Directory.Exists(corruptRoot))
+                {
+                    Directory.Delete(corruptRoot, recursive: true);
+                }
+            }
+
             var platform = new LocalDevelopmentPlatformServices(root);
-            Directory.CreateDirectory(platform.Paths.ConfigDirectory);
             var path = Path.Combine(platform.Paths.ConfigDirectory, "daily-brief-notifications.json");
-            await File.WriteAllTextAsync(path, "{broken-json");
             var store = new DailyBriefNotificationStateStore(platform);
             var now = DateTimeOffset.UtcNow;
 

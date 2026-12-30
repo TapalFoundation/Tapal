@@ -1,17 +1,20 @@
 using System.Diagnostics;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using Innvt.Framework.Abstractions.Presentation;
 
 namespace Tapal.Platform;
 
-public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
+public sealed class DesktopPlatformServices : IPlatformServices, IPlatformPresentationPreferences, IDisposable
 {
     private static readonly TimeSpan PlatformPreferencePollInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ResumeDetectionThreshold = TimeSpan.FromSeconds(10);
     private readonly object preferenceLock = new();
     private readonly System.Threading.Timer? platformPreferenceTimer;
     private readonly MacOSWorkspaceLifecycleObserver? workspaceLifecycleObserver;
+    private readonly OwnedPlatformPresentationPreferences? presentationPreferences;
     private readonly object notificationActivationLock = new();
     private bool prefersReducedMotion;
     private bool prefersDarkTheme;
@@ -21,7 +24,9 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
     private bool disposed;
     private NotificationActivationTarget? pendingNotificationActivation;
 
-    public DesktopPlatformServices(string appName = "Tapal")
+    internal const string DefaultAppName = "Tapal";
+
+    internal static AppDataPaths GetDefaultDataPaths(string appName)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var root = RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
@@ -34,34 +39,76 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
             ? Path.Combine(home, "Library", "Logs", appName)
             : Path.Combine(root, "logs");
 
-        Paths = new AppDataPaths(
+        return new AppDataPaths(
             ConfigDirectory: Path.Combine(root, "config"),
             DataDirectory: Path.Combine(root, "data"),
             CacheDirectory: cache,
             LogsDirectory: logs);
-        SecretStore = CreateProductionSecretStore(appName);
-        prefersReducedMotion = MacOSAccessibilityPreferences.DetectPrefersReducedMotion();
-        prefersDarkTheme = MacOSAccessibilityPreferences.DetectPrefersDarkTheme();
-        isNetworkAvailable = NetworkInterface.GetIsNetworkAvailable();
-        lastLifecycleCheckUtc = DateTimeOffset.UtcNow;
-        lastLifecycleTimestamp = Stopwatch.GetTimestamp();
-        NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-        {
-            MacOSUserNotificationBridge.Activated += OnNativeNotificationActivated;
-            _ = MacOSUserNotificationBridge.IsAvailable;
-            workspaceLifecycleObserver = MacOSWorkspaceLifecycleObserver.TryCreate();
-            if (workspaceLifecycleObserver is not null)
-            {
-                workspaceLifecycleObserver.SystemSuspending += OnSystemSuspending;
-                workspaceLifecycleObserver.SystemResumed += OnNativeSystemResumed;
-            }
+    }
 
-            platformPreferenceTimer = new System.Threading.Timer(
-                CheckPlatformPreferences,
-                null,
-                PlatformPreferencePollInterval,
-                PlatformPreferencePollInterval);
+    public DesktopPlatformServices(string appName = DefaultAppName) : this(appName, null) { }
+
+    public DesktopPlatformServices(ISystemPresentationPreferencesSource presentationPreferencesSource,
+        string appName = DefaultAppName) : this(appName,
+            presentationPreferencesSource ?? throw new ArgumentNullException(nameof(presentationPreferencesSource))) { }
+
+    private DesktopPlatformServices(string appName,
+        ISystemPresentationPreferencesSource? presentationPreferencesSource)
+    {
+        Paths = GetDefaultDataPaths(appName);
+        LocalFileHandoffStaging.PruneExistingCopies(Paths.CacheDirectory);
+        if (presentationPreferencesSource is not null)
+            presentationPreferences = new(presentationPreferencesSource, PublishReducedMotionPreference);
+        ISecretStore? acquiredSecretStore = null;
+        bool networkAttempted = false, notificationAttempted = false;
+        bool suspendingAttempted = false, resumedAttempted = false;
+        try
+        {
+            SecretStore = acquiredSecretStore = CreateProductionSecretStore(appName, Paths.ConfigDirectory);
+            // No native preference query before the UI exists. Unknown motion uses the conservative compatibility value.
+            prefersReducedMotion = presentationPreferencesSource?.Snapshot.ReducedMotion ?? true;
+            prefersDarkTheme = MacOSAccessibilityPreferences.DetectPrefersDarkTheme();
+            isNetworkAvailable = NetworkInterface.GetIsNetworkAvailable();
+            lastLifecycleCheckUtc = DateTimeOffset.UtcNow;
+            lastLifecycleTimestamp = Stopwatch.GetTimestamp();
+            networkAttempted = true;
+            NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                notificationAttempted = true;
+                MacOSUserNotificationBridge.Activated += OnNativeNotificationActivated;
+                _ = MacOSUserNotificationBridge.IsAvailable;
+                workspaceLifecycleObserver = MacOSWorkspaceLifecycleObserver.TryCreate();
+                if (workspaceLifecycleObserver is not null)
+                {
+                    suspendingAttempted = true;
+                    workspaceLifecycleObserver.SystemSuspending += OnSystemSuspending;
+                    resumedAttempted = true;
+                    workspaceLifecycleObserver.SystemResumed += OnNativeSystemResumed;
+                }
+
+                platformPreferenceTimer = new System.Threading.Timer(
+                    CheckPlatformPreferences,
+                    null,
+                    PlatformPreferencePollInterval,
+                    PlatformPreferencePollInterval);
+            }
+            presentationPreferences?.Start();
+        }
+        catch (Exception original) when (presentationPreferences is not null)
+        {
+            lock (preferenceLock) disposed = true;
+            presentationPreferences.DisposeAfter(original,
+            [
+                () => { if (notificationAttempted) MacOSUserNotificationBridge.Activated -= OnNativeNotificationActivated; },
+                () => { if (networkAttempted) NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged; },
+                () => { if (suspendingAttempted) workspaceLifecycleObserver!.SystemSuspending -= OnSystemSuspending; },
+                () => { if (resumedAttempted) workspaceLifecycleObserver!.SystemResumed -= OnNativeSystemResumed; },
+                () => workspaceLifecycleObserver?.Dispose(),
+                () => platformPreferenceTimer?.Dispose(),
+                () => { if (acquiredSecretStore is IDisposable actual) actual.Dispose(); }
+            ]);
+            throw;
         }
     }
 
@@ -70,6 +117,9 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
     public ISecretStore SecretStore { get; }
 
     public bool UsesNativeSystemLifecycleNotifications => workspaceLifecycleObserver is not null;
+
+    public ISystemPresentationPreferencesSource? PresentationPreferencesSource => presentationPreferences?.Source;
+    public event EventHandler? PresentationPreferencesRefreshRequested;
 
     public bool PrefersReducedMotion
     {
@@ -138,6 +188,37 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
             ? MacOSUserNotificationBridge.RequestAuthorizationAsync(cancellationToken)
             : Task.FromResult(NotificationAuthorizationStatus.Unavailable);
 
+    public async Task<NotificationSoundStatus> GetNotificationSoundStatusAsync(
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ||
+            !MacOSUserNotificationBridge.IsSoundSelectionAvailable)
+            return new NotificationSoundStatus(
+                NotificationSoundControl.Unavailable,
+                "Native notification delivery and sound samples are unavailable in this desktop build.");
+        var authorization = await GetNotificationAuthorizationStatusAsync(cancellationToken);
+        return new NotificationSoundStatus(
+            NotificationSoundControl.AppSelected,
+            authorization is NotificationAuthorizationStatus.Authorized or
+                NotificationAuthorizationStatus.Provisional or NotificationAuthorizationStatus.Ephemeral
+                ? "macOS accepts System, Tapal Soft, and Silent choices; Focus or system settings can silence them. Imported sounds need an isolated app container that this desktop package does not yet provide."
+                : "Tapal can save a built-in sound choice after macOS permission. Imported sounds need an isolated app container that this desktop package does not yet provide.",
+            CanPreview: authorization is NotificationAuthorizationStatus.Authorized or
+                NotificationAuthorizationStatus.Provisional or NotificationAuthorizationStatus.Ephemeral,
+            CanImport: false);
+    }
+
+    public Task<NotificationSoundImportResult> ImportNotificationSoundAsync(
+        Stream source,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(new NotificationSoundImportResult(
+            false, null,
+            "Imported sounds are unavailable in this macOS desktop package until its Library/Sounds custody is isolated."));
+    }
+
     public Task<NotificationDeliveryResult> ShowNotificationAsync(
         NotificationRequest request,
         CancellationToken cancellationToken)
@@ -154,7 +235,6 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
             return MacOSUserNotificationBridge.DeliverAsync(request, cancellationToken);
         }
 
-        Debug.WriteLine($"Tapal notification: {request.Title} - {request.Body}");
         return Task.FromResult(NotificationDeliveryResult.NotDelivered(
             NotificationAuthorizationStatus.Unavailable,
             "Native notifications are unavailable on this platform."));
@@ -179,6 +259,18 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
         return Task.FromResult(NotificationDeliveryResult.NotDelivered(
             NotificationAuthorizationStatus.Unavailable,
             "Scheduled native notifications are unavailable on this platform."));
+    }
+
+    public Task<NotificationScheduleStatus> ProbeScheduledNotificationAsync(
+        string identifier,
+        string? generation,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+            ? MacOSUserNotificationBridge.ProbeScheduledAsync(identifier, generation, cancellationToken)
+            : Task.FromResult(new NotificationScheduleStatus(
+                NotificationScheduleOutcome.Indeterminate, identifier, generation));
     }
 
     public Task<NotificationDeliveryResult> CancelScheduledNotificationsAsync(
@@ -235,50 +327,85 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             return Task.FromResult(ExternalUriLaunchResult.NotOpened(
-                $"The operating system could not open the address: {exception.Message}"));
+                "The operating system could not open the address."));
         }
     }
 
-    public Task<LocalFileLaunchResult> OpenLocalFileAsync(
+    public async Task<LocalFileLaunchResult> OpenLocalFileAsync(
         string path,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var validation = ValidateLocalFileForHandoff(path);
-        if (validation.Error is not null)
-        {
-            return Task.FromResult(LocalFileLaunchResult.NotOpened(validation.Error));
-        }
-
+        LocalFileHandoffStage? stage = null;
         try
         {
+            stage = await LocalFileHandoffStaging.StageAsync(
+                path, Paths.CacheDirectory, cancellationToken);
+            var validation = LocalFileHandoffPolicy.Inspect(stage.FullPath);
+            if (!validation.Succeeded)
+            {
+                stage.Discard();
+                return LocalFileLaunchResult.NotOpened(validation.Error!);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
             Process.Start(new ProcessStartInfo(validation.FullPath!)
             {
                 UseShellExecute = true
             });
-            return Task.FromResult(LocalFileLaunchResult.Opened());
+            return LocalFileLaunchResult.Opened();
         }
-        catch (Exception exception) when (
-            exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (OperationCanceledException)
         {
-            return Task.FromResult(LocalFileLaunchResult.NotOpened(
-                $"The operating system could not open the inspected file: {exception.Message}"));
+            stage?.Discard();
+            throw;
+        }
+        catch (SourceAdmissionException exception) when (exception.Reason == SourceAdmissionFailureReason.TooLarge)
+        {
+            stage?.Discard();
+            return LocalFileLaunchResult.NotOpened(
+                "This file exceeds Tapal's 64 MiB external-open limit. Save it locally instead.");
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or
+            System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or
+            ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            stage?.Discard();
+            return LocalFileLaunchResult.NotOpened(
+                "The operating system could not open the inspected file.");
         }
     }
 
     public void Dispose()
     {
-        disposed = true;
-        MacOSUserNotificationBridge.Activated -= OnNativeNotificationActivated;
-        NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
-        if (workspaceLifecycleObserver is not null)
+        // Preserve the original explicit retry of notification/network/workspace/timer cleanup.
+        lock (preferenceLock) disposed = true;
+        Exception? original = null;
+        try
         {
-            workspaceLifecycleObserver.SystemSuspending -= OnSystemSuspending;
-            workspaceLifecycleObserver.SystemResumed -= OnNativeSystemResumed;
-            workspaceLifecycleObserver.Dispose();
-        }
+            if (SecretStore is MacOSKeychainSecretStore macKeychain)
+            {
+                macKeychain.BeginShutdown();
+            }
 
-        platformPreferenceTimer?.Dispose();
+            if (SecretStore is IDisposable secretDisposable)
+            {
+                secretDisposable.Dispose();
+            }
+
+            MacOSUserNotificationBridge.Activated -= OnNativeNotificationActivated;
+            NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+            if (workspaceLifecycleObserver is not null)
+            {
+                workspaceLifecycleObserver.SystemSuspending -= OnSystemSuspending;
+                workspaceLifecycleObserver.SystemResumed -= OnNativeSystemResumed;
+                workspaceLifecycleObserver.Dispose();
+            }
+            platformPreferenceTimer?.Dispose();
+        }
+        catch (Exception error) { original = error; }
+        if (presentationPreferences is not null) presentationPreferences.DisposeAfter(original);
+        else if (original is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(original).Throw();
     }
 
     private void CheckPlatformPreferences(object? state)
@@ -290,8 +417,8 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
 
         try
         {
-            var current = MacOSAccessibilityPreferences.DetectPrefersReducedMotion();
-            PublishReducedMotionPreference(current);
+            // The UI presenter performs the native refresh on its admitted native/UI thread.
+            PresentationPreferencesRefreshRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception exception)
         {
@@ -312,46 +439,6 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
         {
             DetectSystemResume();
         }
-    }
-
-    private static (string? FullPath, string? Error) ValidateLocalFileForHandoff(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return (null, "A local file path is required.");
-        }
-
-        string fullPath;
-        try
-        {
-            fullPath = Path.GetFullPath(path);
-        }
-        catch (Exception exception) when (
-            exception is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return (null, $"The local file path is invalid: {exception.Message}");
-        }
-
-        if (!File.Exists(fullPath))
-        {
-            return (null, "The inspected local file no longer exists.");
-        }
-
-        try
-        {
-            var attributes = File.GetAttributes(fullPath);
-            if ((attributes & FileAttributes.ReparsePoint) != 0 ||
-                new FileInfo(fullPath).LinkTarget is not null)
-            {
-                return (null, "Tapal will not hand a symbolic link or reparse point to another application.");
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return (null, $"Tapal could not verify the inspected local file: {exception.Message}");
-        }
-
-        return (fullPath, null);
     }
 
     private void OnSystemSuspending(object? sender, EventArgs args) =>
@@ -418,7 +505,7 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
         EventHandler<ReducedMotionPreferenceChangedEventArgs>? handler;
         lock (preferenceLock)
         {
-            if (current == prefersReducedMotion)
+            if (disposed || current == prefersReducedMotion)
             {
                 return;
             }
@@ -447,11 +534,13 @@ public sealed class DesktopPlatformServices : IPlatformServices, IDisposable
         handler?.Invoke(this, new DarkThemePreferenceChangedEventArgs(current));
     }
 
-    private static ISecretStore CreateProductionSecretStore(string appName)
+    private static ISecretStore CreateProductionSecretStore(string appName, string? configDirectory = null)
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
         {
-            return new MacOSKeychainSecretStore(appName);
+            return configDirectory is null
+                ? new MacOSKeychainSecretStore(appName)
+                : new MacOSKeychainSecretStore(appName, configDirectory);
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -488,6 +577,7 @@ public sealed class LocalDevelopmentPlatformServices : IPlatformServices
         bool? prefersReducedMotion = null,
         bool? prefersDarkTheme = null)
     {
+        RequireIsolatedRootDirectory(rootDirectory);
         var configDirectory = Path.Combine(rootDirectory, "config");
         Paths = new AppDataPaths(
             ConfigDirectory: configDirectory,
@@ -495,9 +585,68 @@ public sealed class LocalDevelopmentPlatformServices : IPlatformServices
             CacheDirectory: Path.Combine(rootDirectory, "cache"),
             LogsDirectory: Path.Combine(rootDirectory, "logs"));
         SecretStore = new FileDevelopmentSecretStore(Path.Combine(configDirectory, "secrets"));
-        this.prefersReducedMotion = prefersReducedMotion ?? MacOSAccessibilityPreferences.DetectPrefersReducedMotion();
+        // Explicit development/test state has no native observer; unset motion is deterministic.
+        this.prefersReducedMotion = prefersReducedMotion ?? false;
         this.prefersDarkTheme = prefersDarkTheme ?? MacOSAccessibilityPreferences.DetectPrefersDarkTheme();
     }
+
+    public static void RequireIsolatedRootDirectory(string rootDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
+        var developmentPath = NormalizeAbsoluteDirectory(rootDirectory);
+        var defaults = DesktopPlatformServices.GetDefaultDataPaths(DesktopPlatformServices.DefaultAppName);
+        string[] protectedPaths =
+        [
+            Path.GetDirectoryName(defaults.ConfigDirectory) ??
+                throw new InvalidOperationException("Tapal's default installed storage root is unavailable."),
+            defaults.ConfigDirectory,
+            defaults.DataDirectory,
+            defaults.CacheDirectory,
+            defaults.LogsDirectory
+        ];
+        // Conservative lexical refusal only; physical aliases require separate native admission.
+        var comparison = RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ||
+            RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+        foreach (var protectedPath in protectedPaths)
+        {
+            var installedPath = NormalizeAbsoluteDirectory(protectedPath);
+            if (IsSameOrParentDirectory(developmentPath, installedPath, comparison) ||
+                IsSameOrParentDirectory(installedPath, developmentPath, comparison))
+                throw new ArgumentException("The development directory must be outside Tapal's default installed storage.",
+                    nameof(rootDirectory));
+        }
+    }
+
+    public static void RequireExistingIsolatedRootDirectory(string rootDirectory)
+    {
+        RequireIsolatedRootDirectory(rootDirectory);
+        var acceptedPath = NormalizeAbsoluteDirectory(rootDirectory);
+        if (!string.Equals(rootDirectory, acceptedPath, StringComparison.Ordinal))
+            throw new ArgumentException("The synthetic preview home requires its canonical absolute directory spelling.", nameof(rootDirectory));
+        // Conservative managed screen for this product's synthetic home only.
+        // It grants no native alias/race, physical identity or key authority.
+        for (DirectoryInfo? directory = new(acceptedPath);
+             directory is not null; directory = directory.Parent)
+        {
+            var attributes = File.GetAttributes(directory.FullName);
+            if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0)
+                throw new ArgumentException("The synthetic preview home requires existing non-reparse directory components.", nameof(rootDirectory));
+        }
+    }
+
+    private static string NormalizeAbsoluteDirectory(string path)
+    {
+        if (!Path.IsPathFullyQualified(path))
+            throw new ArgumentException("Tapal storage paths must be absolute.", nameof(path));
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    }
+
+    private static bool IsSameOrParentDirectory(string parent, string path, StringComparison comparison) =>
+        string.Equals(parent, path, comparison) ||
+        path.StartsWith(Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar,
+            comparison);
 
     public AppDataPaths Paths { get; }
 
@@ -644,6 +793,14 @@ public sealed class LocalDevelopmentPlatformServices : IPlatformServices
                 notificationAuthorizationStatus,
                 "A future scheduled notification with a stable identifier is required."));
         }
+        if (request.AttemptId is not null &&
+            (!NativeNotificationContract.IsSafeScheduleAttemptId(request.AttemptId) ||
+             !NativeNotificationContract.IsSafeScheduledIdentifier(request.Notification.ActionId)))
+        {
+            return Task.FromResult(NotificationDeliveryResult.NotDelivered(
+                notificationAuthorizationStatus,
+                "The scheduled notification attempt or identifier is invalid."));
+        }
 
         lock (notificationLock)
         {
@@ -654,7 +811,9 @@ public sealed class LocalDevelopmentPlatformServices : IPlatformServices
             scheduledNotifications.Add(request with { DeliverAtUtc = request.DeliverAtUtc.ToUniversalTime() });
         }
 
-        return Task.FromResult(NotificationDeliveryResult.Delivered(notificationAuthorizationStatus));
+        return Task.FromResult(request.AttemptId is null
+            ? NotificationDeliveryResult.Delivered(notificationAuthorizationStatus)
+            : NotificationDeliveryResult.Scheduled(notificationAuthorizationStatus, request.AttemptId));
     }
 
     public Task<NotificationDeliveryResult> CancelScheduledNotificationsAsync(
@@ -725,49 +884,15 @@ public sealed class LocalDevelopmentPlatformServices : IPlatformServices
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(path))
+        var validation = LocalFileHandoffPolicy.Inspect(path);
+        if (validation.Error is not null)
         {
-            return Task.FromResult(LocalFileLaunchResult.NotOpened(
-                "A local file path is required."));
-        }
-
-        string fullPath;
-        try
-        {
-            fullPath = Path.GetFullPath(path);
-        }
-        catch (Exception exception) when (
-            exception is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return Task.FromResult(LocalFileLaunchResult.NotOpened(
-                $"The local file path is invalid: {exception.Message}"));
-        }
-
-        if (!File.Exists(fullPath))
-        {
-            return Task.FromResult(LocalFileLaunchResult.NotOpened(
-                "The inspected local file no longer exists."));
-        }
-
-        try
-        {
-            var attributes = File.GetAttributes(fullPath);
-            if ((attributes & FileAttributes.ReparsePoint) != 0 ||
-                new FileInfo(fullPath).LinkTarget is not null)
-            {
-                return Task.FromResult(LocalFileLaunchResult.NotOpened(
-                    "Tapal will not hand a symbolic link or reparse point to another application."));
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return Task.FromResult(LocalFileLaunchResult.NotOpened(
-                $"Tapal could not verify the inspected local file: {exception.Message}"));
+            return Task.FromResult(LocalFileLaunchResult.NotOpened(validation.Error));
         }
 
         lock (notificationLock)
         {
-            openedLocalFiles.Add(fullPath);
+            openedLocalFiles.Add(validation.FullPath!);
         }
 
         return Task.FromResult(LocalFileLaunchResult.Opened());
@@ -837,28 +962,6 @@ internal static class MacOSAccessibilityPreferences
 {
     private const string CoreFoundationPath = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     private const uint CfStringEncodingUtf8 = 0x08000100;
-    private const int CfNumberIntType = 9;
-
-    public static bool DetectPrefersReducedMotion()
-    {
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-        {
-            return false;
-        }
-
-        try
-        {
-            return ReadBooleanPreference("reduceMotion", "com.apple.universalaccess");
-        }
-        catch (DllNotFoundException)
-        {
-            return false;
-        }
-        catch (EntryPointNotFoundException)
-        {
-            return false;
-        }
-    }
 
     public static bool DetectPrefersDarkTheme()
     {
@@ -879,53 +982,6 @@ internal static class MacOSAccessibilityPreferences
         catch (EntryPointNotFoundException)
         {
             return false;
-        }
-    }
-
-    private static bool ReadBooleanPreference(string key, string domain)
-    {
-        var keyRef = CreateString(key);
-        var domainRef = CreateString(domain);
-        if (keyRef == IntPtr.Zero || domainRef == IntPtr.Zero)
-        {
-            ReleaseIfNeeded(keyRef);
-            ReleaseIfNeeded(domainRef);
-            return false;
-        }
-
-        try
-        {
-            var valueRef = CFPreferencesCopyAppValue(keyRef, domainRef);
-            if (valueRef == IntPtr.Zero)
-            {
-                return false;
-            }
-
-            try
-            {
-                var typeId = CFGetTypeID(valueRef);
-                if (typeId == CFBooleanGetTypeID())
-                {
-                    return CFBooleanGetValue(valueRef);
-                }
-
-                if (typeId == CFNumberGetTypeID() &&
-                    CFNumberGetValue(valueRef, CfNumberIntType, out var intValue))
-                {
-                    return intValue != 0;
-                }
-
-                return false;
-            }
-            finally
-            {
-                CFRelease(valueRef);
-            }
-        }
-        finally
-        {
-            CFRelease(keyRef);
-            CFRelease(domainRef);
         }
     }
 
@@ -1005,20 +1061,6 @@ internal static class MacOSAccessibilityPreferences
     private static extern ulong CFGetTypeID(IntPtr cf);
 
     [DllImport(CoreFoundationPath)]
-    private static extern ulong CFBooleanGetTypeID();
-
-    [DllImport(CoreFoundationPath)]
-    [return: MarshalAs(UnmanagedType.I1)]
-    private static extern bool CFBooleanGetValue(IntPtr boolean);
-
-    [DllImport(CoreFoundationPath)]
-    private static extern ulong CFNumberGetTypeID();
-
-    [DllImport(CoreFoundationPath)]
-    [return: MarshalAs(UnmanagedType.I1)]
-    private static extern bool CFNumberGetValue(IntPtr number, int type, out int value);
-
-    [DllImport(CoreFoundationPath)]
     private static extern ulong CFStringGetTypeID();
 
     [DllImport(CoreFoundationPath)]
@@ -1029,43 +1071,72 @@ internal static class MacOSAccessibilityPreferences
     private static extern void CFRelease(IntPtr cf);
 }
 
-public sealed class FileDevelopmentSecretStore : ISecretStore
+public sealed partial class FileDevelopmentSecretStore : ISecretStore, ISecretRegistryTransactionProvider
 {
     private readonly string rootDirectory;
 
     public FileDevelopmentSecretStore(string rootDirectory)
     {
-        this.rootDirectory = rootDirectory;
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
+        this.rootDirectory = Path.GetFullPath(rootDirectory);
     }
 
-    public async Task SaveAsync(string name, string secret, CancellationToken cancellationToken)
+    public Task SaveAsync(string name, string secret, CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(rootDirectory);
-        if (!OperatingSystem.IsWindows())
+        RejectRegistryMutation(name);
+        return WriteAsync(name, secret, overwrite: true, cancellationToken);
+    }
+
+    public async Task<string> GetOrCreateAsync(string name, string candidate, CancellationToken cancellationToken)
+    {
+        RejectRegistryMutation(name);
+        ArgumentNullException.ThrowIfNull(candidate);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var ownership = await DesktopSecretCreationLock.AcquireAsync(
+            "file", string.Empty, name, Path.Combine(rootDirectory, ".creation-locks"), cancellationToken);
+        var existing = await ReadAsync(name, cancellationToken);
+        if (existing is not null)
         {
-            File.SetUnixFileMode(
-                rootDirectory,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return existing;
         }
 
+        // File.Move(overwrite:false) is not itself a portable atomic compare-and-set.
+        // Retain the cooperating-process lock through publication of the flushed file.
+        await WriteAsync(name, candidate, overwrite: false, cancellationToken);
+        return candidate;
+    }
+
+    private async Task WriteAsync(string name, string secret, bool overwrite, CancellationToken cancellationToken,
+        bool requireRoot = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(secret);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Registry acquisition has already established its root and retained lock.
+        // Never recreate a removed ownership domain from inside that transaction.
+        if (!requireRoot) EnsurePrivateDirectory();
         var path = PathFor(name);
         var temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
+        var published = false;
         try
         {
-            await using (var stream = new FileStream(
-                             temporaryPath,
-                             FileMode.CreateNew,
-                             FileAccess.Write,
-                             FileShare.None,
-                             bufferSize: 4 * 1024,
-                             FileOptions.Asynchronous | FileOptions.WriteThrough))
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = 4 * 1024,
+                Options = FileOptions.Asynchronous | FileOptions.WriteThrough
+            };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            await using (var stream = new FileStream(temporaryPath, options))
             await using (var writer = new StreamWriter(
                              stream,
                              new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
                              bufferSize: 4 * 1024,
                              leaveOpen: true))
             {
-                RestrictSecretPermissions(temporaryPath);
                 await writer.WriteAsync(secret.AsMemory(), cancellationToken);
                 await writer.FlushAsync(cancellationToken);
                 await stream.FlushAsync(cancellationToken);
@@ -1073,14 +1144,16 @@ public sealed class FileDevelopmentSecretStore : ISecretStore
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporaryPath, path, overwrite: true);
-            RestrictSecretPermissions(path);
+            File.Move(temporaryPath, path, overwrite);
+            // The adjacent temporary file already has private permissions. Rename
+            // carries them; no fallible chmod/cancellation follows publication.
+            published = true;
         }
         finally
         {
             try
             {
-                File.Delete(temporaryPath);
+                if (!published) File.Delete(temporaryPath);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -1090,77 +1163,236 @@ public sealed class FileDevelopmentSecretStore : ISecretStore
 
     public async Task<string?> ReadAsync(string name, CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (string.Equals(name, SecretRegistryStorage.Name, StringComparison.Ordinal))
+        {
+            await using var transaction = await AcquireRegistryAsync(cancellationToken).ConfigureAwait(false);
+            return await transaction.ReadAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ReadCoreAsync(name, requireRoot: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string?> ReadCoreAsync(string name, bool requireRoot, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var path = PathFor(name);
-        return File.Exists(path)
-            ? await File.ReadAllTextAsync(path, cancellationToken)
-            : null;
+        try
+        {
+            return await File.ReadAllTextAsync(path,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) when (!requireRoot) { return null; }
     }
 
     public Task DeleteAsync(string name, CancellationToken cancellationToken)
     {
+        RejectRegistryMutation(name);
+        cancellationToken.ThrowIfCancellationRequested();
         var path = PathFor(name);
-        if (File.Exists(path))
-        {
-            File.Delete(path);
-        }
+        // An ordinary absent namespace is also an idempotent deletion. Access and
+        // other I/O failures must surface rather than being hidden by File.Exists.
+        try { File.Delete(path); }
+        catch (DirectoryNotFoundException) { }
 
         return Task.CompletedTask;
     }
 
-    private string PathFor(string name)
+    private string PathFor(string name) =>
+        PathForUtf8Bytes(Encoding.UTF8.GetBytes(name));
+
+    private string PathForUtf8Bytes(ReadOnlySpan<byte> nameBytes)
     {
-        var safeName = Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(name));
-        return Path.Combine(rootDirectory, $"{safeName}.secret");
+        if (nameBytes.Length <= 100)
+        {
+            return Path.Combine(rootDirectory, $"{Convert.ToHexString(nameBytes)}.secret");
+        }
+
+        Span<byte> hash = stackalloc byte[32];
+        try
+        {
+            SHA256.HashData(nameBytes, hash);
+            return Path.Combine(rootDirectory, $"sha256-{Convert.ToHexString(hash)}.secret");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(hash);
+        }
     }
 
-    private static void RestrictSecretPermissions(string path)
+    private void EnsurePrivateDirectory()
     {
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Directory.CreateDirectory(rootDirectory);
+        }
+        else
+        {
+            const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+            Directory.CreateDirectory(rootDirectory, mode);
+            File.SetUnixFileMode(rootDirectory, mode);
         }
     }
 }
 
-public sealed class MacOSKeychainSecretStore : ISecretStore
+public sealed partial class MacOSKeychainSecretStore : ISecretStore, IDisposable
 {
+    private const int ItemNotFound = -25300;
+    private const int DuplicateItem = -25299;
     private readonly string serviceName;
+    private readonly MacOSEnvelopeSecretVault? envelopeVault;
+    private readonly Func<string, string, DesktopSecretLookupResult> lookup;
+    private readonly Func<string, string, byte[], int> add;
+    private readonly IMacOSKeychainSaveNative saveNative;
+    private readonly IMacOSKeychainDeleteNative deleteNative;
 
     public MacOSKeychainSecretStore(string serviceName)
+        : this(serviceName, DesktopPlatformServices.GetDefaultDataPaths(serviceName).ConfigDirectory)
     {
-        this.serviceName = serviceName;
     }
 
-    public async Task SaveAsync(string name, string secret, CancellationToken cancellationToken)
+    public MacOSKeychainSecretStore(string serviceName, string configDirectory)
+        : this(
+            serviceName,
+            Path.Combine(configDirectory, "vault"),
+            MacOSCodeSigningModeDetector.DetectCurrentProcess(),
+            MacOSDataProtectionKeychainKekClient.Instance)
+    {
+    }
+
+    internal MacOSKeychainSecretStore(
+        string serviceName,
+        string vaultDirectory,
+        MacOSCodeSigningInspection signingInspection,
+        IMacOSDataProtectionKeychainClient? keychainClient = null)
+    {
+        this.serviceName = serviceName;
+        envelopeVault = new MacOSEnvelopeSecretVault(serviceName, vaultDirectory, signingInspection, keychainClient);
+        lookup = LookupSecret;
+        add = AddSecret;
+        saveNative = MacOSKeychainSaveNative.Instance;
+        deleteNative = MacOSKeychainSaveNative.Instance;
+    }
+
+    internal MacOSKeychainSecretStore(
+        string serviceName,
+        Func<string, string, DesktopSecretLookupResult> lookup,
+        Func<string, string, byte[], int>? add = null,
+        IMacOSKeychainSaveNative? saveNative = null,
+        IMacOSKeychainDeleteNative? deleteNative = null)
+    {
+        this.serviceName = serviceName;
+        envelopeVault = null;
+        this.lookup = lookup;
+        this.add = add ?? AddSecret;
+        this.saveNative = saveNative ?? MacOSKeychainSaveNative.Instance;
+        this.deleteNative = deleteNative ?? MacOSKeychainSaveNative.Instance;
+    }
+
+    public MacOSSecretCustodyMode CustodyMode =>
+        envelopeVault?.CustodyMode ?? MacOSSecretCustodyMode.InjectedTestSeam;
+
+    public bool IsKeychainAccessDenied => envelopeVault?.IsKeychainAccessDenied ?? false;
+
+    internal int KeychainCallCount => envelopeVault?.KeychainCallCount ?? 0;
+
+    public void BeginShutdown() => envelopeVault?.BeginShutdown();
+
+    internal void CancelPendingKeychainWait() => envelopeVault?.CancelPendingKeychainWait();
+
+    public void Dispose() => envelopeVault?.Dispose();
+
+    public async Task<string> GetOrCreateAsync(string name, string candidate, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await DeleteAsync(name, cancellationToken);
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (IsFixedRegistryName(name)) RequireRegistryTextBounds(candidate);
+        if (envelopeVault is not null)
+        {
+            var created = await envelopeVault.GetOrCreateAsync(name, candidate, cancellationToken).ConfigureAwait(false);
+            if (IsFixedRegistryName(name)) RequireRegistryTextBounds(created);
+            return created;
+        }
+        var bytes = Encoding.UTF8.GetBytes(candidate);
+        int status;
+        try
+        {
+            status = add(serviceName, name, bytes);
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+        }
+
+        if (status == 0)
+        {
+            return candidate;
+        }
+
+        if (status == DuplicateItem)
+        {
+            return await ReadAsync(name, cancellationToken)
+                ?? throw new InvalidOperationException("The existing macOS Keychain secret became unavailable during creation. Retry without replacing it.");
+        }
+
+        throw new InvalidOperationException($"Could not create secret in macOS Keychain. OSStatus: {status}.");
+    }
+
+    private static int AddSecret(string serviceName, string name, byte[] secretBytes)
+    {
         var serviceBytes = Encoding.UTF8.GetBytes(serviceName);
         var accountBytes = Encoding.UTF8.GetBytes(name);
-        var secretBytes = Encoding.UTF8.GetBytes(secret);
         var status = SecKeychainAddGenericPassword(
-            IntPtr.Zero,
-            (uint)serviceBytes.Length,
-            serviceBytes,
-            (uint)accountBytes.Length,
-            accountBytes,
-            (uint)secretBytes.Length,
-            secretBytes,
+            IntPtr.Zero, (uint)serviceBytes.Length, serviceBytes,
+            (uint)accountBytes.Length, accountBytes, (uint)secretBytes.Length, secretBytes,
             out var itemRef);
         if (itemRef != IntPtr.Zero)
         {
             CFRelease(itemRef);
         }
 
-        if (status != 0)
-        {
-            throw new InvalidOperationException($"Could not save secret to macOS Keychain. OSStatus: {status}.");
-        }
+        return status;
     }
 
-    public Task<string?> ReadAsync(string name, CancellationToken cancellationToken)
+    public async Task SaveAsync(string name, string secret, CancellationToken cancellationToken)
+    {
+        // Preserve the asynchronous fault/cancellation contract of the existing Save API.
+        await Task.CompletedTask;
+        if (IsFixedRegistryName(name))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RequireRegistryTextBounds(secret);
+        }
+        if (envelopeVault is not null)
+        {
+            await envelopeVault.SaveAsync(name, secret, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        MacOSKeychainSecretWriter.Save(saveNative, serviceName, name, secret, cancellationToken);
+    }
+
+    public async Task<string?> ReadAsync(string name, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (envelopeVault is not null)
+        {
+            var value = await envelopeVault.ReadAsync(name, cancellationToken).ConfigureAwait(false);
+            if (value is not null && IsFixedRegistryName(name))
+            {
+                RequireRegistryTextBounds(value);
+            }
+            return value;
+        }
+        var result = lookup(serviceName, name);
+        return IsFixedRegistryName(name)
+            ? DecodeRegistryLookupResult(result)
+            : result.Decode(ItemNotFound, Encoding.UTF8, "macOS Keychain", "OSStatus");
+    }
+
+    private static DesktopSecretLookupResult LookupSecret(string serviceName, string name)
+    {
         var serviceBytes = Encoding.UTF8.GetBytes(serviceName);
         var accountBytes = Encoding.UTF8.GetBytes(name);
         var status = SecKeychainFindGenericPassword(
@@ -1172,54 +1404,54 @@ public sealed class MacOSKeychainSecretStore : ISecretStore
             out var passwordLength,
             out var passwordData,
             out var itemRef);
-        if (itemRef != IntPtr.Zero)
-        {
-            CFRelease(itemRef);
-        }
-
-        if (status != 0)
-        {
-            return Task.FromResult<string?>(null);
-        }
-
+        byte[]? bytes = null;
         try
         {
-            var bytes = new byte[passwordLength];
-            Marshal.Copy(passwordData, bytes, 0, bytes.Length);
-            return Task.FromResult<string?>(Encoding.UTF8.GetString(bytes));
+            if (status != 0)
+            {
+                return new DesktopSecretLookupResult(status, null);
+            }
+
+            if (IsFixedRegistryName(name) && passwordLength > MaximumRegistryWireBytes)
+                throw RegistryLimitFailure();
+            bytes = new byte[passwordLength];
+            if (bytes.Length > 0)
+            {
+                Marshal.Copy(passwordData, bytes, 0, bytes.Length);
+            }
+            return new DesktopSecretLookupResult(status, bytes);
+        }
+        catch
+        {
+            if (bytes is not null)
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+            }
+
+            throw;
         }
         finally
         {
-            SecKeychainItemFreeContent(IntPtr.Zero, passwordData);
+            if (passwordData != IntPtr.Zero)
+            {
+                SecKeychainItemFreeContent(IntPtr.Zero, passwordData);
+            }
+
+            if (itemRef != IntPtr.Zero)
+            {
+                CFRelease(itemRef);
+            }
         }
     }
 
-    public Task DeleteAsync(string name, CancellationToken cancellationToken)
+    public async Task DeleteAsync(string name, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var serviceBytes = Encoding.UTF8.GetBytes(serviceName);
-        var accountBytes = Encoding.UTF8.GetBytes(name);
-        var status = SecKeychainFindGenericPassword(
-            IntPtr.Zero,
-            (uint)serviceBytes.Length,
-            serviceBytes,
-            (uint)accountBytes.Length,
-            accountBytes,
-            out _,
-            out var passwordData,
-            out var itemRef);
-        if (passwordData != IntPtr.Zero)
+        if (envelopeVault is not null)
         {
-            SecKeychainItemFreeContent(IntPtr.Zero, passwordData);
+            await envelopeVault.DeleteAsync(name, cancellationToken).ConfigureAwait(false);
+            return;
         }
-
-        if (status == 0 && itemRef != IntPtr.Zero)
-        {
-            SecKeychainItemDelete(itemRef);
-            CFRelease(itemRef);
-        }
-
-        return Task.CompletedTask;
+        MacOSKeychainSecretDeleter.Delete(deleteNative, serviceName, name, cancellationToken);
     }
 
     [DllImport("/System/Library/Frameworks/Security.framework/Security")]
@@ -1247,42 +1479,105 @@ public sealed class MacOSKeychainSecretStore : ISecretStore
     [DllImport("/System/Library/Frameworks/Security.framework/Security")]
     private static extern int SecKeychainItemFreeContent(IntPtr attrList, IntPtr data);
 
-    [DllImport("/System/Library/Frameworks/Security.framework/Security")]
-    private static extern int SecKeychainItemDelete(IntPtr itemRef);
-
     [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
     private static extern void CFRelease(IntPtr cf);
 }
 
-public sealed class WindowsCredentialManagerSecretStore : ISecretStore
+public sealed partial class WindowsCredentialManagerSecretStore : ISecretStore
 {
     private const uint CredentialTypeGeneric = 1;
     private const uint CredentialPersistLocalMachine = 2;
+    private const int ErrorNotFound = 1168;
+    private const int MaximumTargetCharacters = 32767;
+    private const int MaximumCredentialBlobBytes = 5 * 512;
     private readonly string serviceName;
+    private readonly Func<string, DesktopSecretLookupResult> lookup;
+    private readonly Action<string, string> write;
+    private readonly Action<string> delete;
+    private readonly string? creationLockDirectory;
 
     public WindowsCredentialManagerSecretStore(string serviceName)
+        : this(serviceName, LookupSecret)
     {
+    }
+
+    internal WindowsCredentialManagerSecretStore(
+        string serviceName,
+        Func<string, DesktopSecretLookupResult> lookup,
+        Action<string, string>? write = null,
+        string? creationLockDirectory = null,
+        Action<string>? delete = null)
+    {
+        ArgumentNullException.ThrowIfNull(serviceName);
+        ArgumentNullException.ThrowIfNull(lookup);
+        // Leave room for the separator and at least one account-name character.
+        if (serviceName.Length == 0 || serviceName.Length > MaximumTargetCharacters - 2 ||
+            serviceName.Contains('\0'))
+            throw new ArgumentException("The credential service name is invalid.", nameof(serviceName));
         this.serviceName = serviceName;
+        this.lookup = lookup;
+        this.write = write ?? WriteSecret;
+        this.creationLockDirectory = creationLockDirectory;
+        this.delete = delete ?? DeleteSecret;
+    }
+
+    public async Task<string> GetOrCreateAsync(string name, string candidate, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(candidate);
+        var targetName = TargetName(name);
+        await using var creationLock = await DesktopSecretCreationLock.AcquireAsync(
+            "windows-credential-manager", "", targetName.ToUpperInvariant(), creationLockDirectory, cancellationToken);
+        var existing = await ReadAsync(name, cancellationToken);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        // An unused candidate need not fit when the established value exists.
+        ValidatePublication(candidate);
+        write(targetName, candidate);
+        return candidate;
     }
 
     public Task SaveAsync(string name, string secret, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var targetName = TargetName(name);
-        var secretBytes = Encoding.Unicode.GetBytes(secret);
-        var credential = new NativeCredential
-        {
-            Type = CredentialTypeGeneric,
-            TargetName = targetName,
-            CredentialBlobSize = (uint)secretBytes.Length,
-            Persist = CredentialPersistLocalMachine,
-            UserName = Environment.UserName
-        };
+        ValidatePublication(secret);
+        write(targetName, secret);
+        return Task.CompletedTask;
+    }
 
-        var blob = Marshal.AllocCoTaskMem(secretBytes.Length);
+    // Side-effect-free preflight for both ordinary writes and the future native
+    // registry adapter, which must call it before recording Pending. The current
+    // UTF-16 blob encoding uses two bytes per code unit, with no terminator.
+    internal static void ValidatePublication(string secret)
+    {
+        ArgumentNullException.ThrowIfNull(secret);
+        if (secret.Length > MaximumCredentialBlobBytes / 2)
+            throw new ArgumentException(
+                "The secret exceeds Windows Credential Manager capacity.", nameof(secret));
+    }
+
+    private static void WriteSecret(string targetName, string secret)
+    {
+        ValidatePublication(secret);
+        var secretBytes = Encoding.Unicode.GetBytes(secret);
+        var blob = IntPtr.Zero;
         try
         {
-            Marshal.Copy(secretBytes, 0, blob, secretBytes.Length);
+            var credential = new NativeCredential
+            {
+                Type = CredentialTypeGeneric,
+                TargetName = targetName,
+                CredentialBlobSize = (uint)secretBytes.Length,
+                Persist = CredentialPersistLocalMachine,
+                UserName = Environment.UserName
+            };
+            blob = Marshal.AllocCoTaskMem(secretBytes.Length);
+            if (secretBytes.Length > 0) Marshal.Copy(secretBytes, 0, blob, secretBytes.Length);
             credential.CredentialBlob = blob;
             if (!CredWrite(ref credential, 0))
             {
@@ -1291,28 +1586,62 @@ public sealed class WindowsCredentialManagerSecretStore : ISecretStore
         }
         finally
         {
-            CryptographicZeroMemory(blob, secretBytes.Length);
-            Marshal.FreeCoTaskMem(blob);
-            Array.Clear(secretBytes);
+            // Reuse the cleared managed bytes to wipe the native allocation. No
+            // uninitialized stack buffer or extra cleanup allocation is involved.
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(secretBytes);
+            try
+            {
+                if (blob != IntPtr.Zero && secretBytes.Length > 0)
+                    Marshal.Copy(secretBytes, 0, blob, secretBytes.Length);
+            }
+            finally { Marshal.FreeCoTaskMem(blob); }
         }
 
-        return Task.CompletedTask;
     }
 
     public Task<string?> ReadAsync(string name, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!CredRead(TargetName(name), CredentialTypeGeneric, 0, out var credentialPointer))
+        var result = lookup(TargetName(name));
+        return Task.FromResult(result.Decode(
+            ErrorNotFound, Encoding.Unicode, "Windows Credential Manager", "Win32 error"));
+    }
+
+    private static DesktopSecretLookupResult LookupSecret(string targetName) =>
+        LookupSecret(targetName, uint.MaxValue);
+
+    // The established helper registry has the same 2,560-byte native capacity as
+    // WriteSecret. Ordinary credential reads keep their historical behavior.
+    private static DesktopSecretLookupResult LookupSecret(string targetName, uint maximumBlobBytes)
+    {
+        if (!CredRead(targetName, CredentialTypeGeneric, 0, out var credentialPointer))
         {
-            return Task.FromResult<string?>(null);
+            // Capture immediately, before any other native call can replace it.
+            return new DesktopSecretLookupResult(Marshal.GetLastWin32Error(), null);
         }
 
+        byte[]? bytes = null;
         try
         {
             var credential = Marshal.PtrToStructure<NativeCredential>(credentialPointer);
-            var bytes = new byte[credential.CredentialBlobSize];
-            Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
-            return Task.FromResult<string?>(Encoding.Unicode.GetString(bytes));
+            if (credential.CredentialBlobSize > maximumBlobBytes)
+                throw new InvalidOperationException(
+                    "Helper registry credential exceeds Windows Credential Manager capacity.");
+            bytes = new byte[credential.CredentialBlobSize];
+            if (bytes.Length > 0)
+            {
+                Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
+            }
+            return new DesktopSecretLookupResult(0, bytes);
+        }
+        catch
+        {
+            if (bytes is not null)
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+            }
+
+            throw;
         }
         finally
         {
@@ -1323,29 +1652,28 @@ public sealed class WindowsCredentialManagerSecretStore : ISecretStore
     public Task DeleteAsync(string name, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        CredDelete(TargetName(name), CredentialTypeGeneric, 0);
+        delete(TargetName(name));
         return Task.CompletedTask;
     }
 
-    private string TargetName(string name) => $"{serviceName}/{name}";
-
-    private static void CryptographicZeroMemory(IntPtr pointer, int length)
+    private string TargetName(string name)
     {
-        if (pointer == IntPtr.Zero || length <= 0)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(name);
+        if (name.Length == 0 || name.Length > MaximumTargetCharacters - serviceName.Length - 1 ||
+            name.Contains('\0'))
+            throw new ArgumentException("The credential account name is invalid.", nameof(name));
+        var target = $"{serviceName}/{name}";
+        WindowsCredentialTargetPolicy.RequireOrdinaryTarget(target);
+        return target;
+    }
 
-        Span<byte> zeros = stackalloc byte[Math.Min(length, 1024)];
-        var remaining = length;
-        var offset = 0;
-        while (remaining > 0)
-        {
-            var chunk = Math.Min(zeros.Length, remaining);
-            Marshal.Copy(zeros[..chunk].ToArray(), 0, pointer + offset, chunk);
-            offset += chunk;
-            remaining -= chunk;
-        }
+    private static void DeleteSecret(string targetName)
+    {
+        if (CredDelete(targetName, CredentialTypeGeneric, 0)) return;
+        var error = Marshal.GetLastWin32Error();
+        if (error != ErrorNotFound)
+            throw new InvalidOperationException(
+                $"Could not delete secret from Windows Credential Manager. Win32 error: {error}.");
     }
 
     [DllImport("Advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -1378,17 +1706,100 @@ public sealed class WindowsCredentialManagerSecretStore : ISecretStore
     }
 }
 
-public sealed class LinuxSecretServiceSecretStore : ISecretStore
+public sealed partial class LinuxSecretServiceSecretStore : ISecretStore
 {
     private readonly string serviceName;
+    private readonly Func<IReadOnlyList<string>, string?, CancellationToken, Task<DesktopSecretToolResult>> run;
+    private readonly bool ownsDefaultSecretToolRunner;
+    private readonly string? creationLockDirectory;
+    private readonly Func<string, string, CancellationToken, Task<LinuxSecretServiceMetadata>> readMetadata;
 
     public LinuxSecretServiceSecretStore(string serviceName)
+        : this(serviceName, RunSecretToolForLookupOrCreationAsync, LinuxSecretServiceMetadataLookup.ReadAsync)
+    {
+        ownsDefaultSecretToolRunner = true;
+    }
+
+    internal LinuxSecretServiceSecretStore(
+        string serviceName,
+        Func<IReadOnlyList<string>, string?, CancellationToken, Task<DesktopSecretToolResult>> run,
+        Func<string, string, CancellationToken, Task<LinuxSecretServiceMetadata>> readMetadata,
+        string? creationLockDirectory = null)
     {
         this.serviceName = serviceName;
+        this.run = run;
+        this.readMetadata = readMetadata ?? throw new ArgumentNullException(nameof(readMetadata));
+        this.creationLockDirectory = creationLockDirectory;
+    }
+
+    public async Task<string> GetOrCreateAsync(string name, string candidate, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (IsFixedRegistryName(name)) RequireRegistryToolAdmission();
+        await using var creationLock = await DesktopSecretCreationLock.AcquireAsync(
+            "linux-secret-service", serviceName, name, creationLockDirectory, cancellationToken);
+        var existing = await ReadAsync(name, cancellationToken);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var registry = IsFixedRegistryName(name);
+        if (registry)
+        {
+            RequireRegistryTextBounds(candidate);
+            RequireRegistryToolAdmission();
+        }
+        // Once publication starts, retain ownership until secret-tool confirms it.
+        // Cancelling its process cannot cancel a write already submitted over D-Bus.
+        DesktopSecretToolResult result;
+        try
+        {
+            result = await run(
+                ["store", "--label", $"{serviceName} secret", "service", serviceName, "account", name],
+                candidate, CancellationToken.None);
+            if (registry) RequireRegistryToolResultBounds(result);
+        }
+        catch when (registry)
+        {
+            Volatile.Write(ref registryToolPoisoned, 1);
+            throw RegistryToolUnconfirmed();
+        }
+        if (registry)
+        {
+            if (result.ExitCode != 0 || result.StandardError.Length != 0)
+            {
+                Volatile.Write(ref registryToolPoisoned, 1);
+                throw RegistryToolUnconfirmed();
+            }
+        }
+        else if (result.ExitCode != 0 || result.StandardError.Length != 0)
+        {
+            throw new InvalidOperationException($"Could not create secret in Linux Secret Service. Exit code: {result.ExitCode}.");
+        }
+
+        return candidate;
     }
 
     public async Task SaveAsync(string name, string secret, CancellationToken cancellationToken)
     {
+        if (IsFixedRegistryName(name))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RequireRegistryTextBounds(secret);
+            var registryResult = await RunBoundedRegistryToolAsync(
+                ["store", "--label", $"{serviceName} secret", "service", serviceName, "account", name],
+                secret, cancellationToken);
+            if (registryResult.ExitCode != 0 || registryResult.StandardError.Length != 0)
+            {
+                Volatile.Write(ref registryToolPoisoned, 1);
+                throw RegistryToolUnconfirmed();
+            }
+            return;
+        }
+
         var result = await RunSecretToolAsync(
             ["store", "--label", $"{serviceName} secret", "service", serviceName, "account", name],
             secret,
@@ -1401,22 +1812,89 @@ public sealed class LinuxSecretServiceSecretStore : ISecretStore
 
     public async Task<string?> ReadAsync(string name, CancellationToken cancellationToken)
     {
-        var result = await RunSecretToolAsync(
+        cancellationToken.ThrowIfCancellationRequested();
+        if (IsFixedRegistryName(name)) RequireRegistryToolAdmission();
+        var result = await run(
             ["lookup", "service", serviceName, "account", name],
-            input: null,
+            null,
             cancellationToken);
-        return result.ExitCode == 0 ? result.StandardOutput.TrimEnd('\r', '\n') : null;
+        if (IsFixedRegistryName(name)) RequireRegistryToolResultBounds(result);
+        if (result.ExitCode == 0 && result.StandardError.Length == 0)
+        {
+            // secret-tool adds a newline only for a TTY; redirected stdout is exact.
+            return result.StandardOutput;
+        }
+
+        // Missing and a dismissed unlock prompt can both yield this tuple.
+        // Only a successful metadata search with no matching items proves absence.
+        if (result.ExitCode == 1 && result.StandardOutput.Length == 0 && result.StandardError.Length == 0)
+        {
+            var metadata = await readMetadata(serviceName, name, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (metadata.MatchingItems == 0 && metadata.LockedItems == 0)
+            {
+                return null;
+            }
+            throw new InvalidOperationException("The Linux secret exists but is unavailable or locked.");
+        }
+
+        throw new InvalidOperationException($"Could not read secret from Linux Secret Service. Exit code: {result.ExitCode}.");
     }
 
     public async Task DeleteAsync(string name, CancellationToken cancellationToken)
     {
-        await RunSecretToolAsync(
-            ["clear", "service", serviceName, "account", name],
-            input: null,
-            cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var registry = IsFixedRegistryName(name);
+        if (registry) RequireRegistryToolAdmission();
+        DesktopSecretToolResult result;
+        try
+        {
+            result = await run(
+                ["clear", "service", serviceName, "account", name],
+                null, cancellationToken);
+            if (registry) RequireRegistryToolResultBounds(result);
+        }
+        catch (RegistryToolNotStartedCancellation) when (registry && ownsDefaultSecretToolRunner)
+        {
+            // Only our owned runner can prove that no child was started. An
+            // injected delegate's cancellation remains effect-unknown.
+            throw;
+        }
+        catch when (registry)
+        {
+            Volatile.Write(ref registryToolPoisoned, 1);
+            throw RegistryToolUnconfirmed();
+        }
+        if ((result.ExitCode is not (0 or 1)) ||
+            result.StandardOutput.Length != 0 || result.StandardError.Length != 0)
+        {
+            if (IsFixedRegistryName(name))
+            {
+                Volatile.Write(ref registryToolPoisoned, 1);
+                throw RegistryToolUnconfirmed();
+            }
+            throw new InvalidOperationException($"Could not delete secret from Linux Secret Service. Exit code: {result.ExitCode}.");
+        }
+
+        // clear can return 1 for no unlocked matching item. Idempotent success
+        // requires verifying that no locked or unlocked matching item remains.
+        try
+        {
+            var metadata = await readMetadata(serviceName, name, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (metadata.MatchingItems != 0 || metadata.LockedItems != 0)
+            {
+                throw new InvalidOperationException("The Linux secret could not be deleted because a matching item remains.");
+            }
+        }
+        catch when (IsFixedRegistryName(name))
+        {
+            Volatile.Write(ref registryToolPoisoned, 1);
+            throw RegistryToolUnconfirmed();
+        }
     }
 
-    private static async Task<SecretToolResult> RunSecretToolAsync(
+    private static async Task<DesktopSecretToolResult> RunSecretToolAsync(
         IReadOnlyList<string> arguments,
         string? input,
         CancellationToken cancellationToken)
@@ -1446,7 +1924,7 @@ public sealed class LinuxSecretServiceSecretStore : ISecretStore
             var stdout = await process.StandardOutput.ReadToEndAsync(cancellationToken);
             var stderr = await process.StandardError.ReadToEndAsync(cancellationToken);
             await process.WaitForExitAsync(cancellationToken);
-            return new SecretToolResult(process.ExitCode, stdout, stderr);
+            return new DesktopSecretToolResult(process.ExitCode, stdout, stderr);
         }
         catch (System.ComponentModel.Win32Exception exception)
         {
@@ -1454,7 +1932,66 @@ public sealed class LinuxSecretServiceSecretStore : ISecretStore
         }
     }
 
-    private sealed record SecretToolResult(int ExitCode, string StandardOutput, string StandardError);
+    private static async Task<DesktopSecretToolResult> RunSecretToolForLookupOrCreationAsync(
+        IReadOnlyList<string> arguments,
+        string? input,
+        CancellationToken cancellationToken)
+    {
+        if (IsFixedRegistryToolCommand(arguments))
+            return await RunBoundedRegistryToolAsync(arguments, input, cancellationToken);
+
+        var startInfo = new ProcessStartInfo("secret-tool")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = input is not null,
+            UseShellExecute = false
+        };
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        try
+        {
+            using var process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("Could not start secret-tool.");
+            try
+            {
+                var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+                var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+                if (input is not null)
+                {
+                    await process.StandardInput.WriteAsync(input.AsMemory(), cancellationToken);
+                    process.StandardInput.Close();
+                }
+
+                await process.WaitForExitAsync(cancellationToken);
+                return new DesktopSecretToolResult(process.ExitCode, await stdout, await stderr);
+            }
+            catch
+            {
+                // Never release a creation lock while a cancelled child can still write.
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                finally
+                {
+                    await process.WaitForExitAsync(CancellationToken.None);
+                }
+                throw;
+            }
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            throw new InvalidOperationException("Linux production secrets require libsecret's secret-tool to be installed and unlocked.", exception);
+        }
+    }
+
 }
 
 public sealed class UnavailableSecretStore : ISecretStore
@@ -1472,29 +2009,145 @@ public sealed class UnavailableSecretStore : ISecretStore
     public Task<string?> ReadAsync(string name, CancellationToken cancellationToken) =>
         throw new InvalidOperationException(message);
 
+    public Task<string> GetOrCreateAsync(string name, string candidate, CancellationToken cancellationToken) =>
+        throw new InvalidOperationException(message);
+
     public Task DeleteAsync(string name, CancellationToken cancellationToken) =>
         throw new InvalidOperationException(message);
 }
 
-public sealed class InMemorySecretStore : ISecretStore
+/// <summary>Explicitly shared backing identity; unrelated default stores remain isolated.</summary>
+public sealed class InMemorySecretStoreState
 {
-    private readonly Dictionary<string, string> secrets = new(StringComparer.Ordinal);
+    internal readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Secrets = new(StringComparer.Ordinal);
+    internal readonly SemaphoreSlim RegistryGate = new(1, 1);
+}
+
+public sealed class InMemorySecretStore : ISecretStore, ISecretRegistryTransactionProvider
+{
+    private readonly InMemorySecretStoreState state;
+
+    public InMemorySecretStore() : this(new InMemorySecretStoreState()) { }
+
+    public InMemorySecretStore(InMemorySecretStoreState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        this.state = state;
+    }
 
     public Task SaveAsync(string name, string secret, CancellationToken cancellationToken)
     {
-        secrets[name] = secret;
+        RejectRegistryMutation(name);
+        ArgumentNullException.ThrowIfNull(secret);
+        cancellationToken.ThrowIfCancellationRequested();
+        state.Secrets[name] = secret;
         return Task.CompletedTask;
     }
 
-    public Task<string?> ReadAsync(string name, CancellationToken cancellationToken)
+    public async Task<string?> ReadAsync(string name, CancellationToken cancellationToken)
     {
-        secrets.TryGetValue(name, out var secret);
-        return Task.FromResult(secret);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.Equals(name, SecretRegistryStorage.Name, StringComparison.Ordinal))
+        {
+            // Diagnostic reads participate in ownership. A transaction must use its
+            // own ReadAsync instead; recursively acquiring this gate would deadlock.
+            await state.RegistryGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                state.Secrets.TryGetValue(name, out var registry);
+                return registry;
+            }
+            finally { state.RegistryGate.Release(); }
+        }
+
+        state.Secrets.TryGetValue(name, out var secret);
+        return secret;
+    }
+
+    public Task<string> GetOrCreateAsync(string name, string candidate, CancellationToken cancellationToken)
+    {
+        RejectRegistryMutation(name);
+        ArgumentNullException.ThrowIfNull(candidate);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(state.Secrets.GetOrAdd(name, candidate));
     }
 
     public Task DeleteAsync(string name, CancellationToken cancellationToken)
     {
-        secrets.Remove(name);
+        RejectRegistryMutation(name);
+        cancellationToken.ThrowIfCancellationRequested();
+        state.Secrets.TryRemove(name, out _);
         return Task.CompletedTask;
+    }
+
+    public async ValueTask<ISecretRegistryTransaction> AcquireRegistryAsync(CancellationToken cancellationToken)
+    {
+        await state.RegistryGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new RegistryTransaction(state);
+        }
+        catch
+        {
+            state.RegistryGate.Release();
+            throw;
+        }
+    }
+
+    private static void RejectRegistryMutation(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (string.Equals(name, SecretRegistryStorage.Name, StringComparison.Ordinal))
+            throw new InvalidOperationException("Helper registry changes require a registry transaction.");
+    }
+
+    // All admitted work here is synchronous dictionary access, with no callbacks,
+    // external writer or pending I/O. The mutex therefore covers complete settlement.
+    // Native asynchronous stores need a different lifetime/settlement implementation.
+    private sealed class RegistryTransaction(InMemorySecretStoreState state) : ISecretRegistryTransaction
+    {
+        private readonly object lifetime = new();
+        private int disposalRequested;
+        private bool released;
+
+        public Task<string?> ReadAsync(CancellationToken cancellationToken)
+        {
+            lock (lifetime)
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref disposalRequested) != 0, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                state.Secrets.TryGetValue(SecretRegistryStorage.Name, out var value);
+                return Task.FromResult(value);
+            }
+        }
+
+        public Task PublishAsync(string value, CancellationToken cancellationToken)
+        {
+            lock (lifetime)
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref disposalRequested) != 0, this);
+                ArgumentNullException.ThrowIfNull(value);
+                cancellationToken.ThrowIfCancellationRequested();
+                state.Secrets[SecretRegistryStorage.Name] = value;
+                return Task.CompletedTask;
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Interlocked.Exchange(ref disposalRequested, 1);
+            lock (lifetime)
+            {
+                if (!released)
+                {
+                    released = true;
+                    state.RegistryGate.Release();
+                }
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }

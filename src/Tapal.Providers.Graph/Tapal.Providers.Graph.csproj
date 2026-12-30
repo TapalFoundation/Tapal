@@ -2,9 +2,18 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
+    <ProjectReference Include="$(_TapalInnvtFrameworkRoot)/src/Innvt.Framework.Core/Innvt.Framework.Core.csproj" />
     <ProjectReference Include="..\Tapal.Data\Tapal.Data.csproj" />
+    <ProjectReference Include="..\Tapal.Mime\Tapal.Mime.csproj" />
     <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
     <ProjectReference Include="..\Tapal.Providers.OAuth\Tapal.Providers.OAuth.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Tapal.Providers.Shared\OutboundQueuePayloadAdmission.cs" Link="OutboundQueuePayloadAdmission.cs" />
+    <Compile Include="..\Tapal.Providers.Shared\ContactPhotoResponseReader.cs" Link="ContactPhotoResponseReader.cs" />
+    <Compile Include="..\Tapal.Providers.Shared\ProviderFallbackJsonResponseReader.cs" Link="ProviderFallbackJsonResponseReader.cs" />
+    <Compile Include="..\Tapal.Providers.Shared\ProviderBearerRequestUriAdmission.cs" Link="ProviderBearerRequestUriAdmission.cs" />
   </ItemGroup>
 
   <PropertyGroup>

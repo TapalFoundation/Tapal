@@ -74,22 +74,24 @@ public sealed record ReleaseGate(
 
 public sealed record ReleaseReadinessReport(
     ReleaseChannel Channel,
-    int ReadyPackageTargets,
-    int BlockedPackageTargets,
+    int PackageTargetsWithSatisfiedPrerequisites,
+    int PackageTargetsWithMissingPrerequisites,
     IReadOnlyList<ReleaseGate> Gates)
 {
     public bool IsReady => Gates.All(gate => gate.Passed);
 
     public string Summary =>
         IsReady
-            ? $"{Channel} release gates are ready across {ReadyPackageTargets} package target(s)."
-            : $"{Channel} release has {BlockedPackageTargets} blocked package target(s) or missing gate(s).";
+            ? $"{Channel} release gates are ready across {PackageTargetsWithSatisfiedPrerequisites} package target(s)."
+            : $"{Channel} release has {Gates.Count(gate => !gate.Passed)} unverified gate(s) and {PackageTargetsWithMissingPrerequisites} missing package prerequisite(s).";
 }
 
 public static class TapalReleasePlan
 {
-    public const string ProductVersion = "0.3.0";
+    public const string ProductVersion = "0.5.1";
 
+    // Current desktop release candidates. Mobile distribution is governed by
+    // the Android and Apple release trains, not this desktop package list.
     public static IReadOnlyList<PackageTarget> PackageTargets { get; } =
     [
         new(
@@ -116,6 +118,20 @@ public static class TapalReleasePlan
             RequiresSigning: true,
             RequiresNotarization: false,
             ["TAPAL_WINDOWS_CERT_PATH", "TAPAL_WINDOWS_CERT_PASSWORD"]),
+        new(
+            "windows-arm64",
+            PackagePlatform.Windows,
+            "win-arm64",
+            "publish directory; signed MSIX or installer wrapper pending",
+            RequiresSigning: true,
+            RequiresNotarization: false,
+            ["TAPAL_WINDOWS_CERT_PATH", "TAPAL_WINDOWS_CERT_PASSWORD"])
+    ];
+
+    // Linux source and local publishing stay available for development. These
+    // targets are not counted by Evaluate or shown as current release targets.
+    public static IReadOnlyList<PackageTarget> DevelopmentPublishTargets { get; } =
+    [
         new(
             "linux-x64",
             PackagePlatform.Linux,
@@ -212,6 +228,8 @@ public static class TapalReleasePlan
         ReleaseChannel channel,
         IReadOnlyDictionary<string, string?> environment)
     {
+        // Environment values can show whether signing is configured, but cannot
+        // prove that any artifact was built, signed, notarized, or certified.
         var gates = new List<ReleaseGate>();
         var readyTargets = 0;
         var blockedTargets = 0;
@@ -230,30 +248,74 @@ public static class TapalReleasePlan
             }
 
             gates.Add(new ReleaseGate(
-                $"Package {target.Id}",
+                $"Packaging prerequisites {target.Id}",
                 passed,
                 passed
-                    ? $"{target.ArtifactKind} via {target.RuntimeIdentifier}; signing status: {signingStatus}."
+                    ? $"Signing configuration: {signingStatus}. Artifact build, signature, and notarization remain unverified."
                     : $"Missing signing credentials: {string.Join(", ", MissingSigningVariables(target, environment))}."));
         }
 
         foreach (var securityItem in SecurityReviewItems.Where(item => item.IsRequiredFor(channel)))
         {
-            gates.Add(new ReleaseGate($"Security: {securityItem.Area}", true, securityItem.Evidence));
+            gates.Add(new ReleaseGate(
+                $"Security review: {securityItem.Area}",
+                false,
+                $"Independent release review is not evidenced by this environment. Plan reference: {securityItem.Evidence}"));
         }
 
         foreach (var guide in MigrationGuides)
         {
-            gates.Add(new ReleaseGate($"Migration: {guide.Source}", true, $"{guide.DocumentPath} - {guide.Acceptance}"));
+            gates.Add(new ReleaseGate(
+                $"Migration acceptance: {guide.Source}",
+                false,
+                $"Acceptance evidence is not supplied. Plan reference: {guide.DocumentPath} - {guide.Acceptance}"));
         }
 
         var updateChannel = AutoUpdateChannels.Single(item => item.Channel == channel);
         gates.Add(new ReleaseGate(
-            "Auto-update channel",
-            !updateChannel.RequiresSignedArtifacts || readyTargets > 0,
-            updateChannel.PromotionRule));
+            "Auto-update promotion",
+            false,
+            $"No verified release artifact or feed evidence is supplied. {updateChannel.PromotionRule}"));
 
         return new ReleaseReadinessReport(channel, readyTargets, blockedTargets, gates);
+    }
+
+    /// <summary>
+    /// Evaluates package prerequisites together with an independent human/stress certification
+    /// bundle (<c>L2446</c>). Fails closed unless every package target, independent certification
+    /// gate, and auto-update promotion requirement is independently verified.
+    /// </summary>
+    public static ReleaseReadinessReport Evaluate(
+        ReleaseChannel channel,
+        IReadOnlyDictionary<string, string?> environment,
+        ReleaseCertificationBundle? certification)
+    {
+        var baseReport = Evaluate(channel, environment);
+        var certResult = ReleaseCertificationVerifier.Verify(certification);
+        var combinedGates = new List<ReleaseGate>(baseReport.Gates.Count + certResult.Gates.Count);
+
+        foreach (var gate in baseReport.Gates)
+        {
+            if (certResult.Passed && gate.Name.StartsWith("Security review:", StringComparison.Ordinal))
+            {
+                combinedGates.Add(gate with
+                {
+                    Passed = true,
+                    Evidence = $"Verified via independent certification bundle by '{certification!.Reviewer.ReviewerId}' at {certification.Reviewer.SignedAtUtc:O}."
+                });
+            }
+            else
+            {
+                combinedGates.Add(gate);
+            }
+        }
+
+        combinedGates.AddRange(certResult.Gates);
+        return new ReleaseReadinessReport(
+            channel,
+            baseReport.PackageTargetsWithSatisfiedPrerequisites,
+            baseReport.PackageTargetsWithMissingPrerequisites,
+            combinedGates);
     }
 
     public static SigningStatus GetSigningStatus(

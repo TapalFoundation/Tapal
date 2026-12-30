@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Headless.XUnit" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="SQLitePCLRaw.provider.e_sqlcipher" />
+    <PackageReference Include="xunit.v3" PrivateAssets="all" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Compile Include="../../helpers/Infrastructure/SqliteTestRuntime.cs" Link="Infrastructure/SqliteTestRuntime.cs" />
+    <ProjectReference Include="../../../src/Tapal.UI/Tapal.UI.csproj" />
+    <ProjectReference Include="../../../src/Tapal.Bootstrap/Tapal.Bootstrap.csproj" />
+  </ItemGroup>
+</Project>

@@ -89,18 +89,32 @@ public static class McpClientPolicies
 
     public static string Describe(AgentAccessPolicy policy)
     {
-        if (policy.DestructiveActions == DestructiveActionMode.ConfirmInApp)
+        ArgumentNullException.ThrowIfNull(policy);
+
+        foreach (var preset in Presets)
         {
-            return "Destructive actions require confirmation";
+            var expected = Create(preset.Preset, policy.ClientId, policy.DisplayName);
+            if (policy.SendActions != expected.SendActions ||
+                policy.DestructiveActions != expected.DestructiveActions ||
+                policy.RequestsPerMinute != expected.RequestsPerMinute ||
+                policy.Permissions is null ||
+                policy.Permissions.Count != expected.Permissions.Count ||
+                !policy.Permissions.All(expected.Permissions.Contains))
+                continue;
+
+            return preset.Preset switch
+            {
+                McpClientPolicyPreset.ReadOnly => "Read-only",
+                McpClientPolicyPreset.DraftOnly => "Draft-only",
+                McpClientPolicyPreset.SendWithConfirmation => "Send requires confirmation",
+                McpClientPolicyPreset.SendAllowed => "Send allowed",
+                McpClientPolicyPreset.DestructiveWithConfirmation =>
+                    "Destructive actions require confirmation",
+                _ => throw new ArgumentOutOfRangeException(nameof(preset))
+            };
         }
 
-        return policy.SendActions switch
-        {
-            SendActionMode.Allow => "Send allowed",
-            SendActionMode.ConfirmInApp => "Send requires confirmation",
-            SendActionMode.DraftOnly => "Draft-only",
-            _ => "Read-only"
-        };
+        return "Custom policy — review permissions";
     }
 
     private static IReadOnlySet<AgentPermission> MailReadPermissions(

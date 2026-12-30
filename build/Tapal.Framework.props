@@ -1,0 +1,79 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Tapal Foundation contributors. -->
+<Project>
+  <PropertyGroup>
+    <InnvtConsumerRepoRoot Condition="'$(InnvtConsumerRepoRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</InnvtConsumerRepoRoot>
+    <InnvtConsumerName Condition="'$(InnvtConsumerName)' == ''">Tapal</InnvtConsumerName>
+    <InnvtBuildScope Condition="'$(InnvtBuildScope)' == ''">Tapal</InnvtBuildScope>
+    <InnvtApplicationDisplayName Condition="'$(InnvtApplicationDisplayName)' == ''">Tapal</InnvtApplicationDisplayName>
+    <InnvtEnforceAppIdentity Condition="'$(InnvtEnforceAppIdentity)' == ''">true</InnvtEnforceAppIdentity>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <_TapalCandidateFrameworkRoot Condition="'$(InnvtFrameworkRoot)' != ''">$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(InnvtConsumerRepoRoot)', '$(InnvtFrameworkRoot)'))))</_TapalCandidateFrameworkRoot>
+    <_TapalCandidateFrameworkRoot Condition="'$(_TapalCandidateFrameworkRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../../Framework'))</_TapalCandidateFrameworkRoot>
+    <_TapalConsumerModeProps>$(_TapalCandidateFrameworkRoot)/eng/Innvt.ConsumerMode.props</_TapalConsumerModeProps>
+    <InnvtFrameworkRoot Condition="'$(InnvtFrameworkRoot)' == '' And '$(GITHUB_ACTIONS)' != 'true' And '$(CI)' != 'true' And ('$(InnvtFrameworkMode)' == '' Or '$(InnvtFrameworkMode)' == 'LocalSource') And Exists('$(_TapalCandidateFrameworkRoot)/eng/Consumer.props')">$(_TapalCandidateFrameworkRoot)</InnvtFrameworkRoot>
+  </PropertyGroup>
+
+  <!-- Canonical 3-mode switch (OpenSource | OfficialPackage | LocalSource) when sibling Framework is present -->
+  <Import Project="$(_TapalConsumerModeProps)"
+          Condition="Exists('$(_TapalConsumerModeProps)')" />
+
+  <!-- Standalone 3-mode switch & boundary validation when building outside a sibling Framework tree -->
+  <PropertyGroup Condition="!Exists('$(_TapalConsumerModeProps)')">
+    <InnvtFrameworkMode Condition="'$(InnvtFrameworkMode)' == '' And ('$(GITHUB_ACTIONS)' == 'true' Or '$(CI)' == 'true')">OpenSource</InnvtFrameworkMode>
+    <InnvtFrameworkMode Condition="'$(InnvtFrameworkMode)' == '' And Exists('$(_TapalCandidateFrameworkRoot)/eng/Consumer.props')">LocalSource</InnvtFrameworkMode>
+    <InnvtFrameworkMode Condition="'$(InnvtFrameworkMode)' == ''">OpenSource</InnvtFrameworkMode>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="!Exists('$(_TapalConsumerModeProps)') And '$(InnvtFrameworkMode)' == 'OpenSource'">
+    <DefineConstants>$(DefineConstants);INNVT_FRAMEWORK_OPENSOURCE</DefineConstants>
+    <InnvtTargetFramework Condition="'$(InnvtTargetFramework)' == ''">net10.0</InnvtTargetFramework>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="!Exists('$(_TapalConsumerModeProps)') And '$(InnvtFrameworkMode)' == 'OfficialPackage'">
+    <DefineConstants>$(DefineConstants);INNVT_FRAMEWORK_OFFICIAL</DefineConstants>
+    <InnvtTargetFramework Condition="'$(InnvtTargetFramework)' == ''">net10.0</InnvtTargetFramework>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="!Exists('$(_TapalConsumerModeProps)') And '$(InnvtFrameworkMode)' == 'LocalSource'">
+    <DefineConstants>$(DefineConstants);INNVT_FRAMEWORK_LOCALSOURCE</DefineConstants>
+    <InnvtFrameworkRoot Condition="'$(InnvtFrameworkRoot)' == ''">$(_TapalCandidateFrameworkRoot)</InnvtFrameworkRoot>
+  </PropertyGroup>
+
+  <!-- Import only consumer composition and version properties in verified non-CI LocalSource mode -->
+  <Import Project="$(_TapalCandidateFrameworkRoot)/eng/Consumer.props"
+          Condition="!Exists('$(_TapalConsumerModeProps)') And '$(InnvtFrameworkMode)' == 'LocalSource' And '$(GITHUB_ACTIONS)' != 'true' And '$(CI)' != 'true' And Exists('$(_TapalCandidateFrameworkRoot)/eng/Consumer.props')" />
+
+  <Target Name="InnvtValidateFrameworkModeBoundary"
+          BeforeTargets="PrepareForBuild"
+          Condition="!Exists('$(_TapalConsumerModeProps)') And '$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true'">
+    <Error Condition="'$(InnvtFrameworkMode)' != 'OpenSource' And '$(InnvtFrameworkMode)' != 'OfficialPackage' And '$(InnvtFrameworkMode)' != 'LocalSource'"
+           Code="INNVT001"
+           Text="Unsupported InnvtFrameworkMode '$(InnvtFrameworkMode)'. Allowed values: OpenSource, OfficialPackage, LocalSource." />
+
+    <Error Condition="('$(GITHUB_ACTIONS)' == 'true' Or '$(CI)' == 'true') And '$(InnvtFrameworkMode)' == 'LocalSource'"
+           Code="INNVT002"
+           Text="LocalSource mode is forbidden inside CI (GITHUB_ACTIONS or CI=true). Public CI must use OpenSource (or gated OfficialPackage for official releases)." />
+
+    <Error Condition="'$(InnvtFrameworkMode)' == 'LocalSource' And !Exists('$(_TapalCandidateFrameworkRoot)/eng/Consumer.props')"
+           Code="INNVT003"
+           Text="LocalSource mode requires sibling private Framework props at $(_TapalCandidateFrameworkRoot)/eng/Consumer.props." />
+
+    <ItemGroup Condition="'$(InnvtFrameworkMode)' == 'OpenSource'">
+      <_InnvtForbiddenOpenSourceBinary Include="$(InnvtConsumerRepoRoot)/**/libava_mobile_ffi.*"
+                                       Exclude="$(InnvtConsumerRepoRoot)/**/.git/**;$(InnvtConsumerRepoRoot)/**/bin/**;$(InnvtConsumerRepoRoot)/**/obj/**;$(InnvtConsumerRepoRoot)/**/.artifacts/**;$(InnvtConsumerRepoRoot)/**/artifacts/**" />
+    </ItemGroup>
+
+    <Error Condition="'$(InnvtFrameworkMode)' == 'OpenSource' And (Exists('$(InnvtConsumerRepoRoot)/Dependencies/InnvtFramework') Or Exists('$(MSBuildProjectDirectory)/Dependencies/InnvtFramework') Or Exists('$(MSBuildProjectDirectory)/../Dependencies/InnvtFramework') Or Exists('$(MSBuildProjectDirectory)/../../Dependencies/InnvtFramework') Or '@(_InnvtForbiddenOpenSourceBinary)' != '')"
+           Code="INNVT004"
+           Text="OpenSource mode detected forbidden private Dependencies/InnvtFramework directory or libava_mobile_ffi.* binary inside the repository tree." />
+  </Target>
+
+  <PropertyGroup>
+    <_TapalInnvtFrameworkRoot Condition="'$(InnvtFrameworkMode)' == 'LocalSource'">$(InnvtFrameworkRoot)</_TapalInnvtFrameworkRoot>
+    <_TapalInnvtFrameworkRoot Condition="'$(InnvtFrameworkMode)' != 'LocalSource'"></_TapalInnvtFrameworkRoot>
+    <_TapalFrameworkCompositionImported>true</_TapalFrameworkCompositionImported>
+  </PropertyGroup>
+</Project>

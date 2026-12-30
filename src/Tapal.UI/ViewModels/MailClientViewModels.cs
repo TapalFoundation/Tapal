@@ -1,16 +1,22 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Media.Imaging;
 using Tapal.Ai;
 using Tapal.App.Services;
+using Tapal.App.Localization;
 using Tapal.Core.Contracts;
+using Tapal.Core.Calendar;
 using Tapal.Core.Domain;
 using Tapal.Core.Security;
+using Tapal.Data.Store;
 using Tapal.Mcp;
+using Tapal.Platform;
 using Tapal.Providers.ImapSmtp.Configuration;
 using Tapal.Release;
 
@@ -127,11 +133,28 @@ public sealed class CompanionRailItemViewModel
     public string Description { get; }
 }
 
-public sealed class LocalTaskItemViewModel
+public sealed class LocalTaskItemViewModel : ViewModelBase
 {
-    public LocalTaskItemViewModel(LocalTaskItem item)
+    private TapalShellLocalizationState? priorityLocalization;
+    public LocalTaskItemViewModel(LocalTaskItem item) : this(item, null) { }
+    public LocalTaskItemViewModel(LocalTaskItem item, TapalShellLocalizationState? localization)
     {
         Item = item;
+        priorityLocalization = localization;
+    }
+
+    public bool HasPriority => Item.Priority != LocalTaskPriority.None;
+    public string PriorityLabel => priorityLocalization?[TapalLocalizationResources.TaskPriorityLabelKey(Item.Priority)].Text ??
+        TapalLocalizationResources.OriginalTaskPriorityLabel(Item.Priority);
+    public string PriorityAccessibilityLabel => priorityLocalization?.Format("tasks.priority.accessibility", [PriorityLabel]).Text ??
+        TapalLocalizationResources.OriginalTaskPriorityAccessibility(Item.Priority);
+    internal void RefreshPriorityLocalization(TapalShellLocalizationState localization, Func<bool> stillOwns)
+    {
+        if (!stillOwns()) return;
+        priorityLocalization = localization;
+        OnPropertyChanged(nameof(PriorityLabel));
+        if (stillOwns()) OnPropertyChanged(nameof(PriorityAccessibilityLabel));
+        if (stillOwns()) OnPropertyChanged(nameof(AccessibilityLabel));
     }
 
     public LocalTaskItem Item { get; }
@@ -161,7 +184,7 @@ public sealed class LocalTaskItemViewModel
         : Item.ReminderNotifiedAtUtc is not null
             ? $"Reminder delivered {Item.ReminderNotifiedAtUtc.Value.ToLocalTime():MMM d, yyyy HH:mm}"
             : Item.NativeReminderScheduledForUtc is not null
-                ? $"Reminder scheduled with macOS for {Item.NativeReminderScheduledForUtc.Value.ToLocalTime():MMM d, yyyy HH:mm}"
+                ? $"Reminder scheduled with the operating system for {Item.NativeReminderScheduledForUtc.Value.ToLocalTime():MMM d, yyyy HH:mm}"
                 : $"Reminder {Item.ReminderAtUtc.Value.ToLocalTime():MMM d, yyyy HH:mm}";
 
     public bool HasSourceMessage => !string.IsNullOrWhiteSpace(Item.SourceMessageId);
@@ -170,9 +193,11 @@ public sealed class LocalTaskItemViewModel
         ? $"From mail: {Item.SourceMessageSubject ?? "Untitled message"}"
         : "No source message";
 
-    public string SourceDetail => HasSourceMessage
-        ? $"{Item.SourceSender ?? "Unknown sender"} · return opens the exact local message"
-        : "This task was created directly in Tapal.";
+    public string SourceDetail => !HasSourceMessage
+        ? "This task was created directly in Tapal."
+        : LocalTaskSourceIdentity.TryGetPersistedClaim(Item, out _)
+            ? $"{Item.SourceSender ?? "Unknown sender"} · Return verifies the original local message before opening it."
+            : $"{Item.SourceSender ?? "Unknown sender"} · this older source link has no verified local identity.";
 
     public string WritebackLabel => Item.WritebackReviewState switch
     {
@@ -184,15 +209,16 @@ public sealed class LocalTaskItemViewModel
     };
 
     public string AccessibilityLabel =>
-        $"{Title}. {StatusLabel}. {DueLabel}. {ReminderLabel}. {SourceLabel}. {WritebackLabel}.";
+        $"{Title}. {StatusLabel}. {PriorityAccessibilityLabel}. {DueLabel}. {ReminderLabel}. {SourceLabel}. {WritebackLabel}.";
 
     public string AccessibilityHelpText =>
-        "Select this task to edit its local title, notes, status, due date, reminder, source-message return, or provider writeback review state.";
+        "Select this task to edit its local title, notes, status, priority, due date, reminder, source-message return, or provider writeback review state.";
 }
 
 public sealed record LocalTaskStatusOptionViewModel(LocalTaskStatus Status, string Label);
+public sealed record LocalTaskPriorityOptionViewModel(LocalTaskPriority? Priority, string Label);
 
-public sealed class AttachmentMemoryItemViewModel : ViewModelBase
+public sealed class AttachmentMemoryItemViewModel : ViewModelBase, IDisposable
 {
     public AttachmentMemoryItemViewModel(
         AttachmentMemoryItem item,
@@ -201,16 +227,22 @@ public sealed class AttachmentMemoryItemViewModel : ViewModelBase
         Func<AttachmentViewModel, Task> openAsync,
         Func<AttachmentViewModel, Task> recoverAsync,
         Func<AttachmentMemoryItemViewModel, Task> openSourceAsync,
-        Func<AttachmentMemoryItemViewModel, Task> useInComposerAsync)
+        Func<AttachmentMemoryItemViewModel, Task> useInComposerAsync,
+        Func<AttachmentMemoryItemViewModel, bool>? canAct = null,
+        Func<AttachmentMemoryItemViewModel, bool>? canOpenSource = null)
     {
         Item = item;
+        sourceLease = canOpenSource ?? (candidate => canAct?.Invoke(candidate) ?? true);
         AttachmentActions = new AttachmentViewModel(
             item.Attachment,
             saveAsync,
             previewAsync,
             openAsync,
-            recoverAsync);
-        OpenSourceCommand = new AsyncRelayCommand(() => openSourceAsync(this));
+            recoverAsync,
+            () => canAct?.Invoke(this) ?? true,
+            requiresFullAccountRecoveryConfirmation: true);
+        OpenSourceCommand = new AsyncRelayCommand(
+            () => openSourceAsync(this), () => CanOpenSource);
         UseInComposerCommand = new AsyncRelayCommand(
             () => useInComposerAsync(this),
             () => CanUseInComposer);
@@ -230,6 +262,33 @@ public sealed class AttachmentMemoryItemViewModel : ViewModelBase
     public AttachmentMemoryItem Item { get; }
 
     public AttachmentViewModel AttachmentActions { get; }
+
+    private readonly Func<AttachmentMemoryItemViewModel, bool> sourceLease;
+    // All row actions share one latest-intent witness because their feedback
+    // and global headline are shared, even when their durable effects differ.
+    private long rowActionIntent;
+
+    private long ReserveRowAction() => Interlocked.Increment(ref rowActionIntent);
+    private bool OwnsRowAction(long intent) => intent == Volatile.Read(ref rowActionIntent);
+
+    internal long ReserveSaveAction() => ReserveRowAction();
+    internal bool OwnsSaveAction(long intent) => OwnsRowAction(intent);
+    internal long ReservePreviewAction() => ReserveRowAction();
+    internal bool OwnsPreviewAction(long intent) => OwnsRowAction(intent);
+    internal long ReserveOpenAction() => ReserveRowAction();
+    internal bool OwnsOpenAction(long intent) => OwnsRowAction(intent);
+    internal long ReserveRecoverAction() => ReserveRowAction();
+    internal bool OwnsRecoverAction(long intent) => OwnsRowAction(intent);
+    internal long ReserveComposerAction() => ReserveRowAction();
+    internal bool OwnsComposerAction(long intent) => OwnsRowAction(intent);
+    internal long ReserveSourceAction() => ReserveRowAction();
+    internal bool OwnsSourceAction(long intent) => OwnsRowAction(intent);
+
+    public void Dispose()
+    {
+        _ = ReserveRowAction();
+        AttachmentActions.Dispose();
+    }
 
     public string Id => Item.Attachment.Id;
 
@@ -251,19 +310,44 @@ public sealed class AttachmentMemoryItemViewModel : ViewModelBase
         ? Item.AccountAddress
         : $"{Item.AccountDisplayName} · {Item.AccountAddress}";
 
-    public string DateLabel => Item.MessageDate.ToLocalTime().ToString("MMM d, yyyy HH:mm", CultureInfo.CurrentCulture);
+    public string DateLabel => Item.HasKnownMessageDate
+        ? Item.MessageDate.ToLocalTime().ToString("MMM d, yyyy HH:mm", CultureInfo.CurrentCulture)
+        : "Unknown date";
 
     public string DuplicateLabel => Item.MatchingContentCount > 1
         ? $"Same file content appears in {Item.MatchingContentCount.ToString(CultureInfo.InvariantCulture)} messages"
         : "One local copy";
 
     public string AvailabilityLabel => Item.IsAvailableLocally
-        ? "Available on this Mac"
+        ? "Available on this device"
         : "Content needs recovery";
 
-    public string AccountStateLabel => Item.IsAccountEnabled ? "Connected account" : "Retained local archive";
+    public string AccountStateLabel => Item.IsAccountEnabled ? "Enabled account · local metadata" : "Retained local archive";
 
-    public bool CanUseInComposer => Item.IsAvailableLocally && !AttachmentActions.IsBlocked;
+    public bool CanAct => AttachmentActions.HasActionLease;
+
+    public bool CanOpenSource => sourceLease(this);
+
+    public bool CanUseInComposer =>
+        CanAct && Item.IsAvailableLocally && !AttachmentActions.IsBlocked;
+
+    internal void NotifyActionEligibilityChanged() => NotifyActionEligibilityChanged(null);
+
+    internal void NotifyActionEligibilityChanged(Func<bool>? continuation)
+    {
+        if (continuation?.Invoke() == false) return;
+        OnPropertyChanged(nameof(CanAct));
+        if (continuation?.Invoke() == false) return;
+        OnPropertyChanged(nameof(CanOpenSource));
+        if (continuation?.Invoke() == false) return;
+        OnPropertyChanged(nameof(CanUseInComposer));
+        if (continuation?.Invoke() == false) return;
+        OpenSourceCommand.NotifyCanExecuteChanged();
+        if (continuation?.Invoke() == false) return;
+        UseInComposerCommand.NotifyCanExecuteChanged();
+        if (continuation?.Invoke() == false) return;
+        AttachmentActions.NotifyActionEligibilityChanged(continuation);
+    }
 
     public IAsyncRelayCommand OpenSourceCommand { get; }
 
@@ -391,10 +475,13 @@ public sealed class MessageLabelViewModel
 
 public sealed class MailRuleViewModel
 {
-    public MailRuleViewModel(MailRuleDefinition rule)
+    private readonly Func<TapalShellLocalizationState>? currentLocalization;
+    public MailRuleViewModel(MailRuleDefinition rule, Func<TapalShellLocalizationState>? currentLocalization = null)
     {
-        Rule = rule;
+        Rule = rule; this.currentLocalization = currentLocalization;
     }
+    private string FutureText(string key) => TapalLocalizationResources.FutureRuleText(currentLocalization?.Invoke(), key);
+    private bool IsFutureIntent => Rule.MatchField == MailRuleMatchField.ExactFutureListId;
 
     public MailRuleDefinition Rule { get; }
 
@@ -406,9 +493,26 @@ public sealed class MailRuleViewModel
 
     public string OrderLabel => $"#{Rule.Order}";
 
-    public string ConditionLabel => $"{Rule.MatchField} contains '{Rule.Pattern}'";
+    public string ConditionLabel => IsFutureIntent
+        ? FutureText("mail.rules.future.condition") + ": " + (Rule.FutureListRoutingScope?.ObservedListId ?? FutureText("mail.rules.future.scope-unavailable"))
+        : $"{Rule.MatchField} contains '{Rule.Pattern}'";
 
-    public string ActionLabel => Rule.ActionKind switch
+    public string ScopeLabel => IsFutureIntent
+        ? Rule.FutureListRoutingScope is { } scope
+            ? scope.AccountId + " · " + scope.SourceFolderProviderPath + " → " + scope.DestinationFolderProviderPath
+            : FutureText("mail.rules.future.scope-unavailable")
+        : Rule.MatchAccountId is null
+        ? "All visible accounts; local Preview/Apply"
+        : Rule.MatchFolderIds is { } folders
+            ? Rule.Id.StartsWith("thunderbird-rule-", StringComparison.Ordinal) &&
+              Rule.ThunderbirdImportRunFingerprint is null
+                ? "Historical Thunderbird folder scope needs review before Preview/Apply"
+                : $"Source account, fixed {folders.Count} imported folder(s)" +
+                  (Rule.ThunderbirdImportRunFingerprint is null ? string.Empty : ", bound to import generation") +
+                  "; new folders excluded; local Preview/Apply"
+            : "Source account only; local Preview/Apply";
+
+    public string ActionLabel => IsFutureIntent ? FutureText("mail.rules.future.action") : Rule.ActionKind switch
     {
         MailRuleActionKind.MarkRead => "Mark read",
         MailRuleActionKind.Flag => "Flag",
@@ -417,9 +521,9 @@ public sealed class MailRuleViewModel
         _ => Rule.ActionKind.ToString()
     };
 
-    public string StopLabel => Rule.StopProcessing ? "Stops next rules" : "Continues";
+    public string StopLabel => IsFutureIntent ? FutureText("mail.rules.future.no-existing-effects") : Rule.StopProcessing ? "Stops next rules" : "Continues";
 
-    public string EnabledLabel => Rule.IsEnabled ? "Enabled" : "Disabled";
+    public string EnabledLabel => IsFutureIntent ? FutureText("mail.rules.future.saved-intent") : Rule.IsEnabled ? "Enabled" : "Disabled";
 }
 
 public sealed class MailRuleMatchFieldOptionViewModel(MailRuleMatchField field, string displayName)
@@ -465,13 +569,15 @@ public sealed class MailImportReviewItemViewModel
         string source,
         string title,
         string detail,
-        string nextStep)
+        string nextStep,
+        string sourceSelectionContext)
     {
         Severity = severity;
         Source = source;
         Title = title;
         Detail = detail;
         NextStep = nextStep;
+        SourceSelectionContext = sourceSelectionContext;
     }
 
     public string Severity { get; }
@@ -484,7 +590,10 @@ public sealed class MailImportReviewItemViewModel
 
     public string NextStep { get; }
 
-    public string AccessibilityLabel => $"{Severity}. {Title}. {Source}. {Detail} {NextStep}";
+    public string SourceSelectionContext { get; }
+
+    public string AccessibilityLabel =>
+        $"{SourceSelectionContext} {Severity}. {Title}. {Source}. {Detail} {NextStep}";
 }
 
 public sealed class MailboxSourceItemViewModel
@@ -626,62 +735,344 @@ public sealed class CoachMarkViewModel
     public bool IsCompleted { get; }
 }
 
+public enum LoadingStateTransitionKind
+{
+    HeldBeforeCommit,
+    CommittedCurrent,
+    CommittedSuperseded,
+    CommittedViewUnconfirmed
+}
+
+/// <summary>
+/// A callback may fail after storage changed. Keep that result distinct from
+/// a refused transition so producers never report a completed read as failed.
+/// </summary>
+public readonly record struct LoadingStateTransitionReceipt(
+    LoadingStateTransitionKind Kind, Exception? NotificationFailure = null)
+{
+    public bool StorageCommitted => Kind != LoadingStateTransitionKind.HeldBeforeCommit;
+    public bool ViewConfirmed => Kind == LoadingStateTransitionKind.CommittedCurrent &&
+        NotificationFailure is null;
+    public bool IsConfirmed => ViewConfirmed;
+}
+
 public sealed partial class LoadingStateViewModel : ViewModelBase
 {
-    public LoadingStateViewModel(LoadingStateKind state, string title, string detail)
+    // This ephemeral witness names the existing transition counter, including
+    // equal intents; it is not another persistent presentation owner.
+    internal readonly record struct TransitionWitness(LoadingStateViewModel? Owner, long Intent);
+
+    internal TransitionWitness CaptureTransitionWitness() =>
+        new(this, Volatile.Read(ref transitionIntent));
+
+    internal bool OwnsTransitionWitness(TransitionWitness witness) =>
+        ReferenceEquals(witness.Owner, this) && witness.Intent == Volatile.Read(ref transitionIntent);
+
+    private sealed record Presentation(LoadingStateKind State, string Detail);
+
+    private sealed class PendingNotifications(Presentation snapshot, int remaining)
     {
-        this.state = state;
-        this.title = title;
-        this.detail = detail;
+        internal Presentation Snapshot { get; } = snapshot;
+        internal int Remaining = remaining;
+        internal bool IsDraining;
+        internal Func<bool>? ReentrantRecoveryOwner;
+        internal bool ReentrantRecoveryAttempted;
     }
 
-    [ObservableProperty]
-    private LoadingStateKind state;
+    private const int StateBit = 1 << 0;
+    private const int DetailBit = 1 << 1;
+    private const int LoadingBit = 1 << 2;
+    private const int EmptyBit = 1 << 3;
+    private const int ErrorBit = 1 << 4;
+    private const int ReadyBit = 1 << 5;
+    private static readonly string[] NotificationNames =
+    [
+        nameof(IsLoading), nameof(IsEmpty), nameof(IsError), nameof(IsReady),
+        nameof(State), nameof(Detail)
+    ];
+    private static readonly int[] NotificationBits =
+    [LoadingBit, EmptyBit, ErrorBit, ReadyBit, StateBit, DetailBit];
+
+    private readonly object presentationGate = new();
+    private Presentation presentation;
+    private PendingNotifications? pendingNotifications;
+    private long transitionIntent;
+    internal Func<bool>? NotificationContinuation { get; private set; }
+
+    public LoadingStateViewModel(LoadingStateKind state, string title, string detail)
+    {
+        presentation = new(state, detail);
+        this.title = title;
+    }
 
     [ObservableProperty]
     private string title;
 
-    [ObservableProperty]
-    private string detail;
-
-    public bool IsLoading => State == LoadingStateKind.Loading;
-
-    public bool IsEmpty => State == LoadingStateKind.Empty;
-
-    public bool IsError => State == LoadingStateKind.Error;
-
-    public bool IsReady => State == LoadingStateKind.Ready;
-
-    partial void OnStateChanged(LoadingStateKind value)
+    public LoadingStateKind State
     {
-        OnPropertyChanged(nameof(IsLoading));
-        OnPropertyChanged(nameof(IsEmpty));
-        OnPropertyChanged(nameof(IsError));
-        OnPropertyChanged(nameof(IsReady));
+        get => Volatile.Read(ref presentation).State;
+        set => ThrowLegacyFailure(TryUpdate(current => current with { State = value },
+            static () => true));
     }
 
-    public void SetLoading(string detail)
+    public string Detail
     {
-        State = LoadingStateKind.Loading;
-        Detail = detail;
+        get => Volatile.Read(ref presentation).Detail;
+        set => ThrowLegacyFailure(TryUpdate(current => current with { Detail = value },
+            static () => true));
     }
 
-    public void SetReady(string detail)
+    public bool IsLoading => Volatile.Read(ref presentation).State == LoadingStateKind.Loading;
+    public bool IsEmpty => Volatile.Read(ref presentation).State == LoadingStateKind.Empty;
+    public bool IsError => Volatile.Read(ref presentation).State == LoadingStateKind.Error;
+    public bool IsReady => Volatile.Read(ref presentation).State == LoadingStateKind.Ready;
+
+    public LoadingStateTransitionReceipt TrySetOwned(
+        LoadingStateKind state, string detail, Func<bool> owns) =>
+        TryUpdate(_ => new(state, detail), owns);
+
+    internal LoadingStateTransitionReceipt TrySetOwned(
+        LoadingStateKind state, string detail, Func<bool> owns,
+        TransitionWitness expected, out TransitionWitness? admitted,
+        Action<Exception>? retainFailure = null) =>
+        TryUpdate(_ => new(state, detail), owns, retainFailure,
+            expected, out admitted, commitErrorOnChangingFailure: false);
+
+    public LoadingStateTransitionReceipt TrySetLoadingOwned(string detail, Func<bool> owns) =>
+        TrySetOwned(LoadingStateKind.Loading, detail, owns);
+
+    internal LoadingStateTransitionReceipt TrySetLoadingOwned(
+        string detail, Func<bool> owns, Action<Exception>? retainFailure) =>
+        TryUpdate(_ => new(LoadingStateKind.Loading, detail), owns, retainFailure);
+
+    public LoadingStateTransitionReceipt TrySetReadyOwned(string detail, Func<bool> owns) =>
+        TrySetOwned(LoadingStateKind.Ready, detail, owns);
+
+    internal LoadingStateTransitionReceipt TrySetReadyOwned(
+        string detail, Func<bool> owns, Action<Exception>? retainFailure) =>
+        TryUpdate(_ => new(LoadingStateKind.Ready, detail), owns, retainFailure);
+
+    public LoadingStateTransitionReceipt TrySetEmptyOwned(string detail, Func<bool> owns) =>
+        TrySetOwned(LoadingStateKind.Empty, detail, owns);
+
+    public LoadingStateTransitionReceipt TrySetErrorOwned(string detail, Func<bool> owns) =>
+        TrySetOwned(LoadingStateKind.Error, detail, owns);
+
+    internal LoadingStateTransitionReceipt TrySetErrorOwned(
+        string detail, Func<bool> owns, Action<Exception>? retainFailure) =>
+        TryUpdate(_ => new(LoadingStateKind.Error, detail), owns, retainFailure);
+
+    internal LoadingStateTransitionReceipt TrySetReadyOwned(
+        string detail, Func<bool> owns, TransitionWitness expected,
+        out TransitionWitness? admitted, Action<Exception>? retainFailure) =>
+        TryUpdate(_ => new(LoadingStateKind.Ready, detail), owns, retainFailure,
+            expected, out admitted, commitErrorOnChangingFailure: false);
+
+    internal LoadingStateTransitionReceipt TrySetErrorAfterFailureOwned(
+        string detail, Func<bool> owns, TransitionWitness expected,
+        out TransitionWitness? admitted, Action<Exception>? retainFailure) =>
+        TryUpdate(_ => new(LoadingStateKind.Error, detail), owns, retainFailure,
+            expected, out admitted, commitErrorOnChangingFailure: true);
+
+    public void SetLoading(string detail) =>
+        ThrowLegacyFailure(TrySetLoadingOwned(detail, static () => true));
+
+    public void SetReady(string detail) =>
+        ThrowLegacyFailure(TrySetReadyOwned(detail, static () => true));
+
+    public void SetEmpty(string detail) =>
+        ThrowLegacyFailure(TrySetEmptyOwned(detail, static () => true));
+
+    public void SetError(string detail) =>
+        ThrowLegacyFailure(TrySetErrorOwned(detail, static () => true));
+
+    private static void ThrowLegacyFailure(LoadingStateTransitionReceipt receipt)
     {
-        State = LoadingStateKind.Ready;
-        Detail = detail;
+        if (receipt.NotificationFailure is { } failure)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    public void SetEmpty(string detail)
+    private LoadingStateTransitionReceipt TryUpdate(
+        Func<Presentation, Presentation> select, Func<bool> owns) =>
+        TryUpdate(select, owns, null);
+
+    // The reached owned Files caller retains an observed error before an
+    // equal nested transition's recovery can report a later callback error.
+    // The recorder conveys diagnostics only; it cannot change ownership.
+    private static void RetainLoadingFailure(Action<Exception>? retainFailure, Exception error)
     {
-        State = LoadingStateKind.Empty;
-        Detail = detail;
+        if (retainFailure is null) return;
+        try { retainFailure(error); }
+        catch (Exception) { }
     }
 
-    public void SetError(string detail)
+    private LoadingStateTransitionReceipt TryUpdate(
+        Func<Presentation, Presentation> select, Func<bool> owns,
+        Action<Exception>? retainFailure) =>
+        TryUpdate(select, owns, retainFailure, null, out _, commitErrorOnChangingFailure: false);
+
+    private LoadingStateTransitionReceipt TryUpdate(
+        Func<Presentation, Presentation> select, Func<bool> owns,
+        Action<Exception>? retainFailure, TransitionWitness? expected,
+        out TransitionWitness? admitted, bool commitErrorOnChangingFailure)
     {
-        State = LoadingStateKind.Error;
-        Detail = detail;
+        admitted = null;
+        ArgumentNullException.ThrowIfNull(select);
+        ArgumentNullException.ThrowIfNull(owns);
+        if (!owns()) return new(LoadingStateTransitionKind.HeldBeforeCommit);
+        // Even an equal intent supersedes an older callback-paused setter.
+        long intent;
+        if (expected is { } original)
+        {
+            if (!ReferenceEquals(original.Owner, this))
+                return new(LoadingStateTransitionKind.HeldBeforeCommit);
+            intent = unchecked(original.Intent + 1);
+            if (Interlocked.CompareExchange(ref transitionIntent, intent, original.Intent) != original.Intent)
+                return new(LoadingStateTransitionKind.HeldBeforeCommit);
+            // Expose this genuine admission before select or observers can fail.
+            admitted = new TransitionWitness(this, intent);
+        }
+        else
+            intent = Interlocked.Increment(ref transitionIntent);
+        bool Current() => intent == Volatile.Read(ref transitionIntent) && owns();
+        if (!Current()) return new(LoadingStateTransitionKind.HeldBeforeCommit);
+        var prior = Volatile.Read(ref presentation);
+        var next = select(prior);
+        var stateChanged = prior.State != next.State;
+        var detailChanged = !string.Equals(prior.Detail, next.Detail, StringComparison.Ordinal);
+        Exception? changingFailure = null;
+        if (stateChanged || detailChanged)
+        {
+            try
+            {
+                if (stateChanged)
+                {
+                    OnPropertyChanging(nameof(State));
+                    if (!Current() || !ReferenceEquals(Volatile.Read(ref presentation), prior))
+                        return new(LoadingStateTransitionKind.HeldBeforeCommit);
+                }
+                if (detailChanged)
+                {
+                    OnPropertyChanging(nameof(Detail));
+                    if (!Current() || !ReferenceEquals(Volatile.Read(ref presentation), prior))
+                        return new(LoadingStateTransitionKind.HeldBeforeCommit);
+                }
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                RetainLoadingFailure(retainFailure, error);
+                if (!commitErrorOnChangingFailure)
+                    return new(LoadingStateTransitionKind.HeldBeforeCommit, error);
+                // Failure-only Error may replace stale Ready storage, but the
+                // failed observer can never certify a confirmed visual state.
+                changingFailure = error;
+            }
+            catch (Exception error) when (retainFailure is not null)
+            {
+                RetainLoadingFailure(retainFailure, error);
+                throw;
+            }
+            lock (presentationGate)
+            {
+                if (!Current() || !ReferenceEquals(Volatile.Read(ref presentation), prior))
+                    return new(LoadingStateTransitionKind.HeldBeforeCommit, changingFailure);
+                var bits = (stateChanged ?
+                        StateBit | LoadingBit | EmptyBit | ErrorBit | ReadyBit : 0) |
+                    (detailChanged ? DetailBit : 0);
+                if (pendingNotifications is { } pending &&
+                    ReferenceEquals(pending.Snapshot, prior))
+                    bits |= pending.Remaining;
+                pendingNotifications = new PendingNotifications(next, bits);
+                Volatile.Write(ref presentation, next);
+            }
+        }
+        else
+            next = prior;
+
+        var failure = DrainCurrentNotifications(next, Current, retainFailure);
+        if (changingFailure is not null)
+            return new(LoadingStateTransitionKind.CommittedViewUnconfirmed, changingFailure);
+        if (failure is not null)
+            return new(LoadingStateTransitionKind.CommittedViewUnconfirmed, failure);
+        if (!ReferenceEquals(Volatile.Read(ref presentation), next) || !Current())
+            return new(LoadingStateTransitionKind.CommittedSuperseded);
+        return pendingNotifications is null
+            ? new(LoadingStateTransitionKind.CommittedCurrent)
+            : new(LoadingStateTransitionKind.CommittedViewUnconfirmed);
+    }
+
+    private Exception? DrainCurrentNotifications(Presentation expected, Func<bool> owns,
+        Action<Exception>? retainFailure)
+    {
+        if (!ReferenceEquals(Volatile.Read(ref presentation), expected)) return null;
+        var pending = pendingNotifications;
+        if (pending is null || !ReferenceEquals(pending.Snapshot, expected)) return null;
+        if (pending.IsDraining)
+        {
+            pending.ReentrantRecoveryOwner = owns;
+            return null;
+        }
+        pending.IsDraining = true;
+        try
+        {
+            for (var index = 0; index < NotificationNames.Length; index++)
+            {
+                if (!ReferenceEquals(Volatile.Read(ref presentation), expected) ||
+                    !ReferenceEquals(pendingNotifications, pending)) return null;
+                var bit = NotificationBits[index];
+                if ((pending.Remaining & bit) == 0) continue;
+                if (!owns()) return null;
+                var previousContinuation = NotificationContinuation;
+                NotificationContinuation = owns;
+                try { OnPropertyChanged(NotificationNames[index]); }
+                finally { NotificationContinuation = previousContinuation; }
+                if (!owns()) return null;
+                if (!ReferenceEquals(Volatile.Read(ref presentation), expected) ||
+                    !ReferenceEquals(pendingNotifications, pending)) return null;
+                pending.Remaining &= ~bit;
+            }
+            if (ReferenceEquals(pendingNotifications, pending))
+                pendingNotifications = null;
+            return null;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            RetainLoadingFailure(retainFailure, error);
+            var recovery = pending.ReentrantRecoveryOwner;
+            pending.ReentrantRecoveryOwner = null;
+            pending.IsDraining = false;
+            if (!pending.ReentrantRecoveryAttempted && recovery is not null &&
+                ReferenceEquals(Volatile.Read(ref presentation), expected) &&
+                ReferenceEquals(pendingNotifications, pending))
+            {
+                pending.ReentrantRecoveryAttempted = true;
+                _ = DrainCurrentNotifications(expected, recovery, retainFailure);
+            }
+            return error;
+        }
+        catch (Exception error) when (retainFailure is not null)
+        {
+            // An excluded callback failure must also be observed before the
+            // existing finally attempts a queued equal-intent successor.
+            RetainLoadingFailure(retainFailure, error);
+            throw;
+        }
+        finally
+        {
+            pending.IsDraining = false;
+            // An equal nested transition may own the same snapshot with a newer
+            // intent. Its queued tail must use that newer continuation after the
+            // old draining turn retires, rather than inherit the retired owner.
+            var successor = pending.ReentrantRecoveryOwner;
+            pending.ReentrantRecoveryOwner = null;
+            if (!pending.ReentrantRecoveryAttempted && successor is not null &&
+                ReferenceEquals(Volatile.Read(ref presentation), expected) &&
+                ReferenceEquals(pendingNotifications, pending) && successor())
+            {
+                pending.ReentrantRecoveryAttempted = true;
+                _ = DrainCurrentNotifications(expected, successor, retainFailure);
+            }
+        }
     }
 }
 
@@ -711,11 +1102,19 @@ public sealed class SavedSearchViewModel
         bool hasAttachments,
         bool hasOpenReminder = false,
         bool isCleanupCandidate = false,
-        bool importedOnly = false)
+        bool importedOnly = false,
+        string subject = "",
+        SavedSearchAccountScope? accountScope = null,
+        bool readOnly = false,
+        bool draftsOnly = false,
+        MailSearchImportance importance = MailSearchImportance.Any,
+        bool vipContactsOnly = false)
     {
         Id = string.IsNullOrWhiteSpace(id) ? $"saved-search-{Guid.NewGuid():N}" : id;
         Name = name;
         SearchText = searchText;
+        Subject = subject;
+        AccountScope = accountScope;
         From = from;
         To = to;
         After = after;
@@ -724,7 +1123,13 @@ public sealed class SavedSearchViewModel
         FolderName = folderName;
         LabelId = labelId;
         LabelName = labelName;
+        _ = MailSearchQuery.ResolveReadState(unreadOnly, readOnly);
         UnreadOnly = unreadOnly;
+        ReadOnly = readOnly;
+        DraftsOnly = draftsOnly;
+        VipContactsOnly = vipContactsOnly;
+        _ = MailSearchImportancePolicy.Resolve(importance);
+        Importance = importance;
         FlaggedOnly = flaggedOnly;
         HasAttachments = hasAttachments;
         HasOpenReminder = hasOpenReminder;
@@ -750,7 +1155,13 @@ public sealed class SavedSearchViewModel
             definition.HasAttachments,
             definition.HasOpenReminder,
             definition.IsCleanupCandidate,
-            definition.ImportedOnly)
+            definition.ImportedOnly,
+            definition.Subject,
+            definition.AccountScope,
+            definition.ReadOnly,
+            definition.DraftsOnly,
+            definition.Importance ?? MailSearchImportance.Any,
+            definition.VipContactsOnly ?? false)
     {
     }
 
@@ -759,6 +1170,10 @@ public sealed class SavedSearchViewModel
     public string Name { get; }
 
     public string SearchText { get; }
+
+    public string Subject { get; }
+
+    public SavedSearchAccountScope? AccountScope { get; }
 
     public string From { get; }
 
@@ -778,6 +1193,14 @@ public sealed class SavedSearchViewModel
 
     public bool UnreadOnly { get; }
 
+    public bool ReadOnly { get; }
+
+    public bool DraftsOnly { get; }
+
+    public bool VipContactsOnly { get; }
+
+    public MailSearchImportance Importance { get; }
+
     public bool FlaggedOnly { get; }
 
     public bool HasAttachments { get; }
@@ -788,79 +1211,7 @@ public sealed class SavedSearchViewModel
 
     public bool ImportedOnly { get; }
 
-    public string Detail
-    {
-        get
-        {
-            var chips = new List<string>();
-            if (!string.IsNullOrWhiteSpace(SearchText))
-            {
-                chips.Add($"text:{SearchText}");
-            }
 
-            if (!string.IsNullOrWhiteSpace(From))
-            {
-                chips.Add($"from:{From}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(To))
-            {
-                chips.Add($"to:{To}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(After))
-            {
-                chips.Add($"after:{After}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(Before))
-            {
-                chips.Add($"before:{Before}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(FolderName))
-            {
-                chips.Add($"folder:{FolderName}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(LabelName))
-            {
-                chips.Add($"label:{LabelName}");
-            }
-
-            if (UnreadOnly)
-            {
-                chips.Add("unread");
-            }
-
-            if (FlaggedOnly)
-            {
-                chips.Add("flagged");
-            }
-
-            if (HasAttachments)
-            {
-                chips.Add("has:attachment");
-            }
-
-            if (HasOpenReminder)
-            {
-                chips.Add("has:open-reminder");
-            }
-
-            if (IsCleanupCandidate)
-            {
-                chips.Add("in:cleanup-scan");
-            }
-
-            if (ImportedOnly)
-            {
-                chips.Add("source:imported");
-            }
-
-            return chips.Count == 0 ? "No filters" : string.Join("  ", chips);
-        }
-    }
 }
 
 public sealed class SearchFolderFilterViewModel
@@ -915,6 +1266,264 @@ public sealed class SearchLabelFilterViewModel
 
 public sealed partial class AccountNodeViewModel : ViewModelBase
 {
+    private HistoricalMailOwnershipObservation? localMailOwnership;
+    private bool localMailOwnershipSkippedByViewLimit;
+    private bool localMailOwnershipIsStale;
+    private bool localMailOwnershipIsChecking;
+    private long localMailOwnershipIntentRevision;
+    private long localMailOwnershipStateRevision;
+    private bool localMailOwnershipNotificationHeld;
+    private int localMailOwnershipNotificationDepth;
+
+    public void SetLocalMailOwnership(
+        HistoricalMailOwnershipObservation? observation,
+        bool skippedByViewLimit = false,
+        bool checking = false)
+    {
+        if (observation is not null &&
+            !string.Equals(observation.AccountId, Id, StringComparison.Ordinal))
+            throw new InvalidOperationException("A historical mail ownership observation belongs to another account.");
+
+        // Even an equal-value nested call is a newer intent. The manual
+        // SetProperty-equivalent sequence checks it after PropertyChanging,
+        // before the older call can overwrite the newer observation.
+        var intent = checked(++localMailOwnershipIntentRevision);
+        var changed = !EqualityComparer<HistoricalMailOwnershipObservation?>.Default.Equals(
+            localMailOwnership, observation);
+        if (changed)
+        {
+            // SetProperty's CallerMemberName here was SetLocalMailOwnership.
+            OnPropertyChanging(nameof(SetLocalMailOwnership));
+            if (intent != localMailOwnershipIntentRevision) return;
+            var writtenState = checked(++localMailOwnershipStateRevision);
+            localMailOwnership = observation;
+            OnPropertyChanged(nameof(SetLocalMailOwnership));
+            if (intent != localMailOwnershipIntentRevision)
+            {
+                // A newer equal-value intent may have left the stored value
+                // unchanged. Finish only the current value's derived events;
+                // never write this older call's remaining flags.
+                if (writtenState == localMailOwnershipStateRevision)
+                    NotifyLocalMailOwnershipDerived(writtenState);
+                return;
+            }
+        }
+
+        var flagsChanged = localMailOwnershipSkippedByViewLimit != skippedByViewLimit ||
+            localMailOwnershipIsStale || localMailOwnershipIsChecking != checking;
+        if (flagsChanged)
+        {
+            checked { ++localMailOwnershipStateRevision; }
+            localMailOwnershipSkippedByViewLimit = skippedByViewLimit;
+            localMailOwnershipIsStale = false;
+            localMailOwnershipIsChecking = checking;
+        }
+        if (changed || flagsChanged)
+            NotifyLocalMailOwnershipDerived(localMailOwnershipStateRevision);
+    }
+
+    internal bool OwnsLocalMailOwnershipPublication(
+        long intent, HistoricalMailOwnershipObservation? observation,
+        bool skippedByViewLimit, bool checking) =>
+        intent == localMailOwnershipIntentRevision &&
+        ReferenceEquals(localMailOwnership, observation) &&
+        localMailOwnershipSkippedByViewLimit == skippedByViewLimit &&
+        !localMailOwnershipIsStale && localMailOwnershipIsChecking == checking &&
+        !localMailOwnershipNotificationHeld;
+
+    internal bool TrySetOwnedLocalMailOwnership(
+        HistoricalMailOwnershipObservation? observation,
+        bool skippedByViewLimit, bool checking, Func<bool> current, out long intent,
+        out string? notificationFaultType)
+    {
+        intent = 0;
+        notificationFaultType = null;
+        if (!current() || (observation is not null &&
+            !string.Equals(observation.AccountId, Id, StringComparison.Ordinal))) return false;
+        intent = checked(++localMailOwnershipIntentRevision);
+        var ownedIntent = intent;
+        bool Owns() => current() && ownedIntent == localMailOwnershipIntentRevision;
+        localMailOwnershipNotificationHeld = true;
+        try
+        {
+            if (!ReferenceEquals(localMailOwnership, observation))
+            {
+                if (!Owns()) return false;
+                OnPropertyChanging(nameof(SetLocalMailOwnership));
+                if (!Owns()) return false;
+                checked { ++localMailOwnershipStateRevision; }
+                localMailOwnership = observation;
+                OnPropertyChanged(nameof(SetLocalMailOwnership));
+                if (!Owns()) return false;
+            }
+            var changed = localMailOwnershipSkippedByViewLimit != skippedByViewLimit ||
+                localMailOwnershipIsStale || localMailOwnershipIsChecking != checking;
+            if (!Owns()) return false;
+            if (changed) checked { ++localMailOwnershipStateRevision; }
+            localMailOwnershipSkippedByViewLimit = skippedByViewLimit;
+            localMailOwnershipIsStale = false;
+            localMailOwnershipIsChecking = checking;
+            return TryNotifyOwnedLocalMailOwnershipDerived(ownedIntent,
+                localMailOwnershipStateRevision, current, out notificationFaultType) &&
+                OwnsLocalMailOwnershipPublication(ownedIntent, observation, skippedByViewLimit, checking);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            notificationFaultType = error.GetType().Name;
+            if (Owns()) HoldLocalMailOwnershipWithoutNotifications();
+            return false;
+        }
+        finally
+        {
+            // Derived-event failure also needs a conservative stored state.
+            // A later owned hold/replay delivers it; an equal stale state may
+            // not silently erase this current-value notification debt.
+            if (notificationFaultType is not null && Owns())
+                HoldLocalMailOwnershipWithoutNotifications();
+        }
+    }
+
+    private void HoldLocalMailOwnershipWithoutNotifications()
+    {
+        checked { ++localMailOwnershipIntentRevision; ++localMailOwnershipStateRevision; }
+        localMailOwnershipIsStale = true;
+        localMailOwnershipIsChecking = false;
+        localMailOwnershipNotificationHeld = true;
+    }
+
+    internal bool TryMarkOwnedLocalMailOwnershipStale(
+        Func<bool> current, out string? notificationFaultType) =>
+        TryMarkOwnedLocalMailOwnershipStale(current, out _, out notificationFaultType);
+
+    internal bool TryMarkOwnedLocalMailOwnershipStale(
+        Func<bool> current, out long intent, out string? notificationFaultType)
+    {
+        intent = 0;
+        notificationFaultType = null;
+        if (!current()) return false;
+        intent = checked(++localMailOwnershipIntentRevision);
+        if (!localMailOwnershipSkippedByViewLimit && !localMailOwnershipIsStale)
+        {
+            checked { ++localMailOwnershipStateRevision; }
+            localMailOwnershipIsStale = true;
+            localMailOwnershipIsChecking = false;
+            localMailOwnershipNotificationHeld = true;
+        }
+        if (!localMailOwnershipNotificationHeld)
+            return current() && intent == localMailOwnershipIntentRevision;
+        return TryNotifyOwnedLocalMailOwnershipDerived(intent,
+            localMailOwnershipStateRevision, current, out notificationFaultType);
+    }
+
+    private bool TryNotifyOwnedLocalMailOwnershipDerived(
+        long intent, long state, Func<bool> current, out string? notificationFaultType)
+    {
+        notificationFaultType = null;
+        bool Owns() => current() && intent == localMailOwnershipIntentRevision &&
+            state == localMailOwnershipStateRevision;
+        if (!Owns()) return false;
+        if (localMailOwnershipNotificationDepth != 0)
+        {
+            localMailOwnershipNotificationHeld = true;
+            return false;
+        }
+        localMailOwnershipNotificationDepth++;
+        try
+        {
+            OnPropertyChanged(nameof(LocalMailOwnershipSummary));
+            if (!Owns()) return false;
+            OnPropertyChanged(nameof(LocalMailOwnershipAccessibilityLabel));
+            if (!Owns()) return false;
+            localMailOwnershipNotificationHeld = false;
+            return true;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // The owner retains only this type, never mailbox-bearing messages
+            // or stacks. Keep debt even if this was an equal-value replay.
+            notificationFaultType = error.GetType().Name;
+            return false;
+        }
+        finally { localMailOwnershipNotificationDepth--; }
+    }
+
+    public void MarkLocalMailOwnershipStale() => _ = MarkLocalMailOwnershipStaleCore();
+
+    // A mutation entry must verify this exact stale intent after every callback.
+    // A nested Set or another Mark is a distinct intent even if the displayed
+    // value happens to be identical after the callback returns.
+    internal long MarkLocalMailOwnershipStaleForMutation() => MarkLocalMailOwnershipStaleCore();
+
+    internal bool OwnsLocalMailOwnershipMutationStale(long intent) =>
+        intent == localMailOwnershipIntentRevision &&
+        (localMailOwnershipSkippedByViewLimit || localMailOwnershipIsStale);
+
+    internal bool OwnsConfirmedLocalMailOwnershipMutationStale(long intent) =>
+        OwnsLocalMailOwnershipMutationStale(intent) && !localMailOwnershipNotificationHeld;
+
+    private long MarkLocalMailOwnershipStaleCore()
+    {
+        // A newer mutation's stale intent supersedes an older clean result even
+        // when this node is already stale or skipped and no value changes.
+        var intent = checked(++localMailOwnershipIntentRevision);
+        if (localMailOwnershipSkippedByViewLimit || localMailOwnershipIsStale) return intent;
+        checked { ++localMailOwnershipStateRevision; }
+        localMailOwnershipIsStale = true;
+        localMailOwnershipIsChecking = false;
+        NotifyLocalMailOwnershipDerived(localMailOwnershipStateRevision);
+        return intent;
+    }
+
+    private void NotifyLocalMailOwnershipDerived(long state)
+    {
+        OnPropertyChanged(nameof(LocalMailOwnershipSummary));
+        // An equal-value nested intent leaves the current state unchanged and
+        // this call finishes the ordinary Summary-before-Accessibility order.
+        // A nested state change owns its own dependent notifications.
+        if (state != localMailOwnershipStateRevision) return;
+        OnPropertyChanged(nameof(LocalMailOwnershipAccessibilityLabel));
+    }
+
+    public string LocalMailOwnershipSummary
+    {
+        get
+        {
+            if (localMailOwnershipSkippedByViewLimit)
+                return "Local mail ownership was not checked in this view because the account scan limit was reached. Select this account to prioritize a new check.";
+            if (localMailOwnershipIsStale)
+                return localMailOwnership is null
+                    ? "Local mail ownership may have changed; a new check is pending."
+                    : "Local mail ownership may have changed; the prior check is stale. " +
+                      DescribeLocalMailOwnership(localMailOwnership);
+            if (localMailOwnershipIsChecking) return "Checking local mail ownership; no current clean result is established.";
+            if (localMailOwnership is null) return "Local mail ownership check pending.";
+            return DescribeLocalMailOwnership(localMailOwnership);
+        }
+    }
+
+    private static string DescribeLocalMailOwnership(HistoricalMailOwnershipObservation result)
+    {
+        if (result.Status == HistoricalMailOwnershipStatus.UnsupportedHistory)
+            return "Local mail ownership check unavailable while mailbox history needs review.";
+        if (result.Status == HistoricalMailOwnershipStatus.Unavailable ||
+            result.FolderLinkCount is null || result.LabelLinkCount is null)
+            return "Local mail ownership check unavailable. No clean result was established.";
+
+        var lowerBound = result.FolderLinkCount.Value + result.LabelLinkCount.Value;
+        var incomplete = result.Status != HistoricalMailOwnershipStatus.Complete;
+        if (lowerBound > 0)
+            return $"At least {lowerBound.ToString(CultureInfo.InvariantCulture)} retained folder/label association(s) need review." +
+                (incomplete ? " Scan incomplete." : string.Empty) +
+                (result.AccountExists == false ? " Local account row is missing." : string.Empty);
+        if (result.AccountExists != true)
+            return "Local account row is missing or unverified. Mail ownership was not established.";
+        return incomplete
+            ? "Local mail ownership scan incomplete. No clean result was established."
+            : $"At {result.ObservedAtUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)} local time, the local mail ownership snapshot found no retained folder/label association problems.";
+    }
+
+    public string LocalMailOwnershipAccessibilityLabel => $"{Name}. {LocalMailOwnershipSummary}";
+
     public AccountNodeViewModel(
         string id,
         string name,
@@ -927,9 +1536,19 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
         bool isSyncEnabled = true,
         bool isLocalArchive = false,
         string notificationMode = NotificationAccountPolicy.UseGlobal,
-        string focusNotificationMode = NotificationAccountPolicy.UseGlobal)
+        string focusNotificationMode = NotificationAccountPolicy.UseGlobal,
+        string? accountIncarnationId = null,
+        NotificationSoundSelection? soundOverride = null)
     {
         Id = id;
+        AccountIncarnationId =
+            !isUnified &&
+            !LegacySampleMailboxIdentity.IsReservedAccountId(id) &&
+            Guid.TryParseExact(accountIncarnationId, "N", out var incarnation) &&
+            incarnation != Guid.Empty &&
+            string.Equals(incarnation.ToString("N"), accountIncarnationId, StringComparison.Ordinal)
+                ? accountIncarnationId
+                : null;
         Name = name;
         Provider = provider;
         Address = address;
@@ -941,9 +1560,30 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
         IsLocalArchive = isLocalArchive;
         NotificationMode = NotificationAccountPolicy.Normalize(notificationMode);
         FocusNotificationMode = NotificationAccountPolicy.Normalize(focusNotificationMode);
+        SoundOverride = soundOverride is null ? null :
+            soundOverride.IsValid ? soundOverride : NotificationSoundSelection.Silent;
     }
 
     public string Id { get; }
+
+    // The account-list publication carries the exact local-row policy with
+    // its generation. A configured account without a SQL row has no witness.
+    public AccountSpecialFolderPolicySnapshot? SpecialFolderPolicySnapshot { get; internal set; }
+
+    internal bool TrySetSpecialFolderPolicySnapshot(
+        AccountSpecialFolderPolicySnapshot expected, AccountSpecialFolderPolicySnapshot next)
+    {
+        if (!Equals(SpecialFolderPolicySnapshot, expected) ||
+            next.AccountId != Id || next.LocalGeneration != expected.LocalGeneration ||
+            next.AccountIncarnationId != expected.AccountIncarnationId) return false;
+        SpecialFolderPolicySnapshot = next;
+        OnPropertyChanged(nameof(SpecialFolderPolicySnapshot));
+        return true;
+    }
+
+
+    /// <summary>Canonical local account incarnation, or null when unverified or not a local account.</summary>
+    public string? AccountIncarnationId { get; }
 
     public string Name { get; }
 
@@ -967,15 +1607,22 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
 
     public string FocusNotificationMode { get; }
 
+    public NotificationSoundSelection? SoundOverride { get; }
+
     public bool IsSyncPaused => !IsUnified && !IsSyncEnabled && !IsLocalArchive;
 
+    public bool IsLegacySampleCandidate =>
+        !IsUnified && LegacySampleMailboxIdentity.IsReservedAccountId(Id);
+
     public bool IsSampleMailbox =>
-        !IsUnified &&
-        string.Equals(Id, SampleMailboxSeeder.AccountId, StringComparison.OrdinalIgnoreCase);
+        IsLegacySampleCandidate &&
+        string.Equals(Name, "Sample Mail", StringComparison.Ordinal) &&
+        string.Equals(Address, LegacySampleMailboxIdentity.PrimaryAddress, StringComparison.Ordinal) &&
+        string.Equals(Provider, MailProviderKind.Maildir.ToString(), StringComparison.Ordinal);
 
-    public bool IsSampleMailboxBadgeVisible => IsSampleMailbox;
+    public bool IsSampleMailboxBadgeVisible => IsLegacySampleCandidate;
 
-    public string SampleMailboxBadgeText => IsSampleMailbox ? "Sample" : string.Empty;
+    public string SampleMailboxBadgeText => IsLegacySampleCandidate ? "Review" : string.Empty;
 
     public bool IsAccountHealthRowVisible => !IsUnified;
 
@@ -1016,10 +1663,10 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
             SyncHealthState.RateLimited or
             SyncHealthState.ServerRejected);
 
-    public string HealthSummary => IsSampleMailbox
-        ? "Sample mail only. No real account is connected or changed."
+    public string HealthSummary => IsLegacySampleCandidate
+        ? "Historical local sample account candidate. Stored rows are preserved for review."
         : IsLocalArchive
-            ? "Local archive. Provider access is removed; downloaded mail remains on this Mac."
+            ? "Local archive. Provider access is removed; downloaded mail remains on this device."
         : IsSyncPaused
             ? "Paused. Tapal is not contacting this provider; downloaded mail remains available."
         : Health is null
@@ -1030,8 +1677,8 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
                 ? $"{Health.State}: {action}"
                 : Health.State.ToString();
 
-    public string HealthBadge => IsSampleMailbox
-        ? "SAMPLE"
+    public string HealthBadge => IsLegacySampleCandidate
+        ? "REVIEW"
         : IsLocalArchive
             ? "LOCAL"
             : IsSyncPaused
@@ -1052,8 +1699,8 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
                     _ => "UNKNOWN"
                 };
 
-    public string HealthTitle => IsSampleMailbox
-        ? "Sample mail uses local synthetic data"
+    public string HealthTitle => IsLegacySampleCandidate
+        ? "Historical local mail needs ownership review"
         : IsLocalArchive
             ? $"{Name} is a local archive"
             : IsSyncPaused
@@ -1068,17 +1715,17 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
                     SyncHealthState.RateLimited => $"{Name} is paused by the provider",
                     SyncHealthState.ServerRejected => $"{Name} was rejected by the server",
                     SyncHealthState.NeedsAppPassword => $"{Name} needs an app password",
-                    SyncHealthState.ManualActionRequired => $"{Name} needs a provider step",
+                    SyncHealthState.ManualActionRequired => $"{Name} needs your review",
                     SyncHealthState.Faulted => $"{Name} sync needs attention",
                     SyncHealthState.Paused => $"{Name} sync is paused",
                     SyncHealthState.NotConfigured => $"{Name} setup is not complete",
                     _ => $"{Name} sync health is unknown"
                 };
 
-    public string HealthDetail => IsSampleMailbox
-        ? "This mailbox exists only to demonstrate Tapal's real shell, Daily Brief, cleanup review, contacts, files, and agenda context."
+    public string HealthDetail => IsLegacySampleCandidate
+        ? "This reserved account matches an earlier sample route, but its stored rows have no authenticated creation receipt. Combined views exclude it; no data is deleted automatically."
         : IsLocalArchive
-            ? "Downloaded mail remains readable on this Mac. Tapal no longer has provider credentials and will not sync or send from this archive."
+            ? "Downloaded mail remains readable on this device. Tapal no longer has provider credentials and will not sync or send from this archive."
         : IsSyncPaused
             ? "Tapal is not contacting this provider. Downloaded mail remains readable and account settings are retained for resume."
         : Health?.State switch
@@ -1131,8 +1778,8 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
         }
     }
 
-    public string HealthNextStep => IsSampleMailbox
-        ? "Connect a real mailbox when you are ready; sample mail cannot send, unsubscribe, delete, or change provider mail."
+    public string HealthNextStep => IsLegacySampleCandidate
+        ? "Review this local account separately before exporting or changing any retained rows. Connect a real mailbox for normal mail actions."
         : IsLocalArchive
             ? "Keep this archive for local search, or delete its downloaded data from account management."
         : IsSyncPaused
@@ -1165,16 +1812,38 @@ public sealed partial class AccountNodeViewModel : ViewModelBase
     public string HealthAccessibilityLabel =>
         $"{Name} account health. {HealthBadge}. {HealthTitle}. {HealthDetail} {HealthTimingLabel} {HealthNextStep}";
 
-    public string CountLabel => Unread > 0 ? $"{Unread} unread" : $"{Total} messages";
+    // The configured-only row carries the provider profile ID, while a local
+    // Gmail row carries the enum name. No local account row means its zero
+    // placeholder is not an observed mailbox count.
+    private bool IsConfiguredOnlyGmail => string.Equals(Provider, "gmail", StringComparison.Ordinal);
 
-    public string AccessibilityLabel => IsUnified
-        ? $"{Name}, {CountLabel}"
-        : IsSampleMailbox
-            ? $"{Name}, sample mail only, {Address}, {CountLabel}"
-        : $"{Name}, {Provider} account {Address}, {CountLabel}";
+    // Gmail and mixed-account counts are observations of locally fetched
+    // label windows. A bounded first page cannot establish provider totals.
+    public bool HasObservedCount => IsUnified ||
+        string.Equals(Provider, MailProviderKind.Gmail.ToString(), StringComparison.Ordinal);
 
-    public string AccessibilityHelpText => IsSampleMailbox
-        ? "Synthetic local sample mailbox. No provider account is connected, sent from, cleaned, or changed."
+    public string CountLabel => IsConfiguredOnlyGmail
+        ? "Inventory not loaded"
+        : IsUnified
+        ? Unread > 0 ? $"{Unread} unread folder entries" : $"{Total} folder entries"
+        : HasObservedCount
+            ? Unread > 0 ? $"{Unread} unread label entries" : $"{Total} label entries"
+            : Unread > 0 ? $"{Unread} unread" : $"{Total} messages";
+
+    public string AccessibilityLabel => IsConfiguredOnlyGmail
+        ? $"{Name}, Gmail account {Address}, mailbox inventory not loaded; zero local rows does not establish a provider total"
+        : IsUnified
+            ? $"{Name}, {CountLabel} summed across folders; one message can appear more than once"
+        : IsLegacySampleCandidate
+            ? $"{Name}, historical local mail held for review, {Address}, {CountLabel}"
+        : HasObservedCount
+            ? $"{Name}, {Provider} account {Address}, {CountLabel} observed across Gmail labels; one message can appear in several labels, and more provider pages may exist"
+            : $"{Name}, {Provider} account {Address}, {CountLabel}";
+
+    public string AccessibilityHelpText => IsConfiguredOnlyGmail
+        ? "Finish the first successful Gmail sync before treating any mailbox count as observed."
+        : IsLegacySampleCandidate
+            ? "Historical local sample account candidate. Its origin is unverified; review its retained rows separately before any action."
         : HasHealthWarning
         ? $"{HealthTitle}. {HealthNextStep}"
         : "Choose this account to show its folders and messages.";
@@ -1250,175 +1919,423 @@ public sealed class SyncHealthTimelineItemViewModel
     public bool HasNextRetry => !string.IsNullOrWhiteSpace(NextRetryLabel);
 }
 
-public sealed class SyncBacklogItemViewModel
+public sealed class SyncBacklogItemViewModel : ObservableObject
 {
+    private readonly Innvt.Framework.Core.Lifetime.SourceSerializedObservablePublication<DisplaySnapshot> display;
+    private static readonly string[] DisplayProperties =
+    [
+        nameof(Id),
+        nameof(IdentityAvailable),
+        nameof(OutboundPayloadWithinReplayBudget),
+        nameof(Kind),
+        nameof(OperationKind),
+        nameof(AccountId),
+        nameof(QueueStatus),
+        nameof(ReviewGeneration),
+        nameof(MessageId),
+        nameof(AttemptCount),
+        nameof(LastAttemptAt),
+        nameof(ErrorPreview),
+        nameof(ErrorWasTruncated),
+        nameof(MessageLabel),
+        nameof(CreatedLabel),
+        nameof(AvailabilityLabel),
+        nameof(AttemptLabel),
+        nameof(LastAttemptLabel),
+        nameof(Error),
+        nameof(ResolutionLabel),
+        nameof(IsAwaitingUndoWindow),
+        nameof(PresentationGeneration),
+        nameof(IsScheduled),
+        nameof(IsProcessing),
+        nameof(IsRemoteConflict),
+        nameof(IsPausedByUser),
+        nameof(IsPausedForProviderRetry),
+        nameof(NeedsReview),
+        nameof(IsReadyForReplay),
+        nameof(StatusBadge),
+        nameof(ProviderWorkTitle),
+        nameof(ProviderWorkDetail),
+        nameof(ProviderWorkNextStep),
+        nameof(ProviderWorkSafetyNote),
+        nameof(AccessibilityLabel),
+        nameof(HasLastAttempt),
+        nameof(HasError)
+    ];
+
     public SyncBacklogItemViewModel(QueuedMailOperation operation)
+        : this(QueuedMailOperationSummary.FromOperation(operation)) { }
+
+    public SyncBacklogItemViewModel(QueuedMailOperationSummary operation)
     {
-        Id = operation.Id;
-        Kind = operation.Kind.ToString();
-        AccountId = operation.AccountId;
-        MessageLabel = string.IsNullOrWhiteSpace(operation.MessageId)
-            ? "Account-level operation"
-            : $"Message {operation.MessageId}";
-        CreatedLabel = $"Queued {operation.CreatedAt.ToLocalTime():MMM d, HH:mm}";
-        IsPausedByUser = operation.IsPaused;
-        AvailabilityLabel = IsPausedByUser
-            ? "Paused by you"
-            : operation.AvailableAt is null
-            ? "Ready to finish"
-            : operation.AvailableAt.Value <= DateTimeOffset.UtcNow
-                ? $"Due since {operation.AvailableAt.Value.ToLocalTime():MMM d, HH:mm}"
-                : $"Scheduled {operation.AvailableAt.Value.ToLocalTime():MMM d, HH:mm}";
-        AttemptLabel = operation.AttemptCount == 0
-            ? "Not tried yet"
-            : $"{operation.AttemptCount} retry attempt(s)";
-        LastAttemptLabel = operation.LastAttemptAt is null
-            ? string.Empty
-            : $"Last retry {operation.LastAttemptAt.Value.ToLocalTime():MMM d, HH:mm}";
-        Error = operation.LastError ?? string.Empty;
-        IsProcessing = operation.ReplayLeaseExpiresAt > DateTimeOffset.UtcNow;
-        IsRemoteConflict = operation.HasConflict;
-        IsScheduled = operation.AvailableAt is not null && operation.AvailableAt.Value > DateTimeOffset.UtcNow;
-        IsPausedForProviderRetry = !string.IsNullOrWhiteSpace(Error) && IsScheduled;
-        NeedsReview = !IsRemoteConflict &&
-                      (operation.RequiresReview || (!string.IsNullOrWhiteSpace(Error) && !IsScheduled));
-        IsReadyForReplay = !IsProcessing &&
-                           !IsPausedByUser &&
-                           !IsRemoteConflict &&
-                           !NeedsReview &&
-                           string.IsNullOrWhiteSpace(Error) &&
-                           !IsScheduled;
-        ResolutionLabel = IsProcessing
-            ? "Tapal is finishing this provider action. It can be retried after the recovery window if the app stops."
-            : IsPausedByUser
-            ? "Paused by you; open Cleanup to resume or cancel this provider replay."
-            : IsRemoteConflict
-            ? "Stopped after a remote message change; Tapal will not retry this action"
-            : IsPausedForProviderRetry
-            ? "Paused by the mail service; Tapal will resume after the wait window unless you cancel it."
-            : !string.IsNullOrWhiteSpace(Error)
-                ? "Needs review or cancellation before Tapal tries again"
-                : IsScheduled
-                ? "Scheduled for later"
-                : "Ready to finish";
-        StatusBadge = IsProcessing
-            ? "IN PROGRESS"
-            : IsPausedByUser
-            ? "PAUSED BY YOU"
-            : IsRemoteConflict
-            ? "CONFLICT"
-            : IsPausedForProviderRetry
-            ? "PAUSED"
-            : NeedsReview
-                ? "REVIEW"
-                : IsScheduled
-                    ? "SCHEDULED"
-                    : "READY";
-        ProviderWorkTitle = IsProcessing
-            ? $"{Kind} is finishing now"
-            : IsPausedByUser
-            ? $"{Kind} is paused by you"
-            : IsRemoteConflict
-            ? $"{Kind} stopped after provider mail changed"
-            : IsPausedForProviderRetry
-            ? $"{Kind} is paused by the mail service"
-            : NeedsReview
-                ? $"{Kind} needs review"
-                : IsScheduled
-                    ? $"{Kind} is scheduled"
-                    : $"{Kind} is ready to finish";
-        ProviderWorkDetail = IsProcessing
-            ? $"{MessageLabel} on {AccountId} is currently being applied to the mail service under a recovery lease."
-            : IsPausedByUser
-            ? $"{MessageLabel} on {AccountId} remains queued locally. Tapal will not send this change to the mail service until you resume it."
-            : IsRemoteConflict
-            ? $"{MessageLabel} on {AccountId}, or its destination, changed at the mail service. Tapal stopped the queued action instead of retrying against stale mail."
-            : IsPausedForProviderRetry
-            ? $"{MessageLabel} on {AccountId} hit a mail-service wait window. Tapal kept the local state and will try again later."
-            : NeedsReview
-                ? $"{MessageLabel} on {AccountId} could not finish safely. The advanced error remains in the list below for review."
-                : IsScheduled
-                    ? $"{MessageLabel} on {AccountId} is waiting until the scheduled time."
-                    : $"{MessageLabel} on {AccountId} can finish during the next sync.";
-        ProviderWorkNextStep = IsProcessing
-            ? "Wait for this action to finish. If Tapal stops, it becomes retryable after the recovery window."
-            : IsPausedByUser
-            ? "Open Cleaning Assistant or Settings > Cleanup to resume or cancel the latest cleanup replay."
-            : IsRemoteConflict
-            ? "Refresh the mailbox to inspect current provider state, then dismiss this stopped local action."
-            : IsPausedForProviderRetry
-            ? $"{AvailabilityLabel}. Cancel only if you no longer want Tapal to finish this mail action."
-            : NeedsReview
-                ? "Review Sent or Drafts first. Cancel this local retry only after confirming no further provider action is needed."
-                : IsScheduled
-                    ? $"{AvailabilityLabel}. Tapal will keep it local until then."
-                    : "Run sync or refresh when you are ready for Tapal to finish pending mail work.";
-        ProviderWorkSafetyNote = IsProcessing
-            ? "This queue stores operation metadata, not message bodies. Active provider work cannot be presented as cancelled after it has started."
-            : IsPausedByUser
-            ? "Pausing preserves local changes, the original provider retry window, and the private batch receipt."
-            : IsRemoteConflict
-            ? "The provider mutation was not applied and Tapal will not retry it automatically. Dismissing removes only this stopped local queue item."
-            : NeedsReview
-                ? "The provider outcome may already have happened. Cancelling discards only Tapal's local retry; it cannot undo a sent message or remove a saved draft."
-            : "This queue stores operation metadata, not message bodies. Cancelling removes pending mail work; it does not erase local audit history.";
-        AccessibilityLabel =
-            $"{StatusBadge}. {ProviderWorkTitle}. {ProviderWorkDetail} {ProviderWorkNextStep} {ProviderWorkSafetyNote}";
+        // Construction receives immutable data; only an original serialized
+        // page publication opens a notification cohort. Reads need no actor.
+        display = new(this, new DisplaySnapshot(operation), DisplayProperties.Length);
     }
 
-    public string Id { get; }
+    internal object DisplayIdentity => display.Read().Identity;
 
-    public string Kind { get; }
+    internal static bool SameObservedIdentity(QueuedMailOperationSummary first,
+        QueuedMailOperationSummary second) => first.IdentityAvailable && second.IdentityAvailable &&
+        string.Equals(first.Id, second.Id, StringComparison.Ordinal) &&
+        string.Equals(first.AccountId, second.AccountId, StringComparison.Ordinal) &&
+        first.Kind == second.Kind && first.CreatedAt == second.CreatedAt;
 
-    public string AccountId { get; }
+    internal bool CanRefreshFrom(QueuedMailOperationSummary operation)
+    {
+        var current = display.Read().Value;
+        return current.IdentityAvailable && operation.IdentityAvailable &&
+            string.Equals(current.Id, operation.Id, StringComparison.Ordinal) &&
+            string.Equals(current.AccountId, operation.AccountId, StringComparison.Ordinal) &&
+            current.OperationKind == operation.Kind && current.CreatedAt == operation.CreatedAt;
+    }
 
-    public string MessageLabel { get; }
+    internal bool TryRefreshFrom(QueuedMailOperationSummary operation, Func<bool> owns)
+    {
+        if (!owns() || !CanRefreshFrom(operation)) return false;
+        // The original page gate/actor owns serialization and currentness.
+        // Shared overlap refusal never admits another source or dispatcher.
+        if (!display.TryBegin(this, out var stamp)) return false;
+        var result = display.TryPublish(this, stamp,
+            _ => new DisplaySnapshot(operation), DisplayProperties, owns,
+            static (_, _) => false, OnPropertyChanging, OnPropertyChanged);
+        return result is Innvt.Framework.Core.Lifetime.ObservablePublicationResult.Committed or
+            Innvt.Framework.Core.Lifetime.ObservablePublicationResult.Unchanged;
+    }
 
-    public string CreatedLabel { get; }
+    public string Id => display.Read().Value.Id;
 
-    public string AvailabilityLabel { get; }
+    public bool IdentityAvailable => display.Read().Value.IdentityAvailable;
 
-    public string AttemptLabel { get; }
+    public bool OutboundPayloadWithinReplayBudget => display.Read().Value.OutboundPayloadWithinReplayBudget;
 
-    public string LastAttemptLabel { get; }
+    public string Kind => display.Read().Value.Kind;
 
-    public string Error { get; }
+    public MessageOperationKind OperationKind => display.Read().Value.OperationKind;
 
-    public string ResolutionLabel { get; }
+    public string AccountId => display.Read().Value.AccountId;
 
-    public bool IsScheduled { get; }
+    public string QueueStatus => display.Read().Value.QueueStatus;
 
-    public bool IsProcessing { get; }
+    public long ReviewGeneration => display.Read().Value.ReviewGeneration;
 
-    public bool IsRemoteConflict { get; }
+    public string? MessageId => display.Read().Value.MessageId;
 
-    public bool IsPausedByUser { get; }
+    public int AttemptCount => display.Read().Value.AttemptCount;
 
-    public bool IsPausedForProviderRetry { get; }
+    public DateTimeOffset? LastAttemptAt => display.Read().Value.LastAttemptAt;
 
-    public bool NeedsReview { get; }
+    public string? ErrorPreview => display.Read().Value.ErrorPreview;
 
-    public bool IsReadyForReplay { get; }
+    public bool ErrorWasTruncated => display.Read().Value.ErrorWasTruncated;
 
-    public string StatusBadge { get; }
+    public string MessageLabel => display.Read().Value.MessageLabel;
 
-    public string ProviderWorkTitle { get; }
+    public string CreatedLabel => display.Read().Value.CreatedLabel;
 
-    public string ProviderWorkDetail { get; }
+    public string AvailabilityLabel => display.Read().Value.AvailabilityLabel;
 
-    public string ProviderWorkNextStep { get; }
+    public string AttemptLabel => display.Read().Value.AttemptLabel;
 
-    public string ProviderWorkSafetyNote { get; }
+    public string LastAttemptLabel => display.Read().Value.LastAttemptLabel;
 
-    public string AccessibilityLabel { get; }
+    public string Error => display.Read().Value.Error;
 
-    public bool HasLastAttempt => !string.IsNullOrWhiteSpace(LastAttemptLabel);
+    public string ResolutionLabel => display.Read().Value.ResolutionLabel;
 
-    public bool HasError => !string.IsNullOrWhiteSpace(Error);
+    public bool IsAwaitingUndoWindow => display.Read().Value.IsAwaitingUndoWindow;
+
+    public string? PresentationGeneration => display.Read().Value.PresentationGeneration;
+
+    public bool IsScheduled => display.Read().Value.IsScheduled;
+
+    public bool IsProcessing => display.Read().Value.IsProcessing;
+
+    public bool IsRemoteConflict => display.Read().Value.IsRemoteConflict;
+
+    public bool IsPausedByUser => display.Read().Value.IsPausedByUser;
+
+    public bool IsPausedForProviderRetry => display.Read().Value.IsPausedForProviderRetry;
+
+    public bool NeedsReview => display.Read().Value.NeedsReview;
+
+    public bool IsReadyForReplay => display.Read().Value.IsReadyForReplay;
+
+    public string StatusBadge => display.Read().Value.StatusBadge;
+
+    public string ProviderWorkTitle => display.Read().Value.ProviderWorkTitle;
+
+    public string ProviderWorkDetail => display.Read().Value.ProviderWorkDetail;
+
+    public string ProviderWorkNextStep => display.Read().Value.ProviderWorkNextStep;
+
+    public string ProviderWorkSafetyNote => display.Read().Value.ProviderWorkSafetyNote;
+
+    public string AccessibilityLabel => display.Read().Value.AccessibilityLabel;
+
+    public bool HasLastAttempt => display.Read().Value.HasLastAttempt;
+
+    public bool HasError => display.Read().Value.HasError;
+
+    // The original calculation lives once, in an immutable typed backing root.
+    // This metadata projection never grants fresh queue/effect authority.
+    private sealed class DisplaySnapshot
+    {
+        internal DateTimeOffset CreatedAt { get; }
+
+        internal DisplaySnapshot(QueuedMailOperationSummary operation)
+        {
+            CreatedAt = operation.CreatedAt;
+            Id = operation.Id;
+            IdentityAvailable = operation.IdentityAvailable;
+            OutboundPayloadWithinReplayBudget = operation.OutboundPayloadWithinReplayBudget;
+            OperationKind = operation.Kind;
+            Kind = operation.Kind.ToString();
+            AccountId = operation.AccountId;
+            QueueStatus = operation.QueueStatus;
+            ReviewGeneration = operation.ReviewGeneration;
+            MessageId = operation.MessageId;
+            AttemptCount = operation.AttemptCount;
+            LastAttemptAt = operation.LastAttemptAt;
+            ErrorPreview = operation.LastError;
+            ErrorWasTruncated = operation.ErrorWasTruncated;
+            MessageLabel = string.IsNullOrWhiteSpace(operation.MessageId)
+                ? "Account-level operation"
+                : $"Message {operation.MessageId}";
+            CreatedLabel = operation.CreatedAt == DateTimeOffset.MinValue
+                ? "Queued time unavailable"
+                : $"Queued {operation.CreatedAt.ToLocalTime():MMM d, HH:mm}";
+            IsAwaitingUndoWindow = operation.IsAwaitingUndoWindow;
+            PresentationGeneration = operation.UndoPresentationGeneration;
+            IsPausedByUser = operation.IsPaused;
+            AvailabilityLabel = !IdentityAvailable
+                ? "Local queue history needs review"
+                : !OutboundPayloadWithinReplayBudget
+                ? "Outgoing request exceeds replay limit"
+                : IsAwaitingUndoWindow
+                ? "Held for the Undo window"
+                : IsPausedByUser
+                ? "Paused by you"
+                : operation.AvailableAt is null
+                ? "Ready to finish"
+                : operation.AvailableAt.Value <= DateTimeOffset.UtcNow
+                    ? $"Due since {operation.AvailableAt.Value.ToLocalTime():MMM d, HH:mm}"
+                    : $"Scheduled {operation.AvailableAt.Value.ToLocalTime():MMM d, HH:mm}";
+            AttemptLabel = !IdentityAvailable
+                ? "Attempt details unavailable"
+                : operation.AttemptCount == 0
+                ? "Not tried yet"
+                : $"{operation.AttemptCount} retry attempt(s)";
+            LastAttemptLabel = operation.LastAttemptAt is null
+                ? string.Empty
+                : $"Last retry {operation.LastAttemptAt.Value.ToLocalTime():MMM d, HH:mm}";
+            Error = (operation.LastError ?? string.Empty) +
+                (operation.ErrorWasTruncated ? " [display shortened]" : string.Empty);
+            IsProcessing = operation.ReplayLeaseExpiresAt > DateTimeOffset.UtcNow;
+            IsRemoteConflict = operation.HasConflict;
+            IsScheduled = operation.AvailableAt is not null && operation.AvailableAt.Value > DateTimeOffset.UtcNow;
+            IsPausedForProviderRetry = !string.IsNullOrWhiteSpace(Error) && IsScheduled;
+            NeedsReview = !IsRemoteConflict &&
+                          (!IdentityAvailable || !OutboundPayloadWithinReplayBudget || operation.RequiresReview ||
+                           (!string.IsNullOrWhiteSpace(Error) && !IsScheduled));
+            IsReadyForReplay = !IsAwaitingUndoWindow && !IsProcessing &&
+                               !IsPausedByUser &&
+                               IdentityAvailable &&
+                               OutboundPayloadWithinReplayBudget &&
+                               !IsRemoteConflict &&
+                               !NeedsReview &&
+                               string.IsNullOrWhiteSpace(Error) &&
+                               !IsScheduled;
+            ResolutionLabel = !IdentityAvailable
+                ? "This retained queue row cannot be used for an action. Review local storage and ownership."
+                : !OutboundPayloadWithinReplayBudget
+                ? "The outgoing request exceeds the replay limit. Check Sent or Drafts before cancelling its local retry."
+                : IsAwaitingUndoWindow
+                ? "Use this message’s Undo notice to cancel or resume a full Undo window."
+                : IsProcessing
+                ? "Tapal is finishing this provider action. It can be retried after the recovery window if the app stops."
+                : IsPausedByUser
+                ? "Paused by you; open Cleanup to resume or cancel this provider replay."
+                : IsRemoteConflict
+                ? "Stopped after a remote message change; Tapal will not retry this action"
+                : IsPausedForProviderRetry
+                ? "Paused by the mail service; Tapal will resume after the wait window unless you cancel it."
+                : !string.IsNullOrWhiteSpace(Error)
+                    ? "Needs review or cancellation before Tapal tries again"
+                    : IsScheduled
+                    ? "Scheduled for later"
+                    : "Ready to finish";
+            StatusBadge = !IdentityAvailable || !OutboundPayloadWithinReplayBudget
+                ? "REVIEW"
+                : IsAwaitingUndoWindow
+                ? "UNDO HOLD"
+                : IsProcessing
+                ? "IN PROGRESS"
+                : IsPausedByUser
+                ? "PAUSED BY YOU"
+                : IsRemoteConflict
+                ? "CONFLICT"
+                : IsPausedForProviderRetry
+                ? "PAUSED"
+                : NeedsReview
+                    ? "REVIEW"
+                    : IsScheduled
+                        ? "SCHEDULED"
+                        : "READY";
+            ProviderWorkTitle = IsAwaitingUndoWindow
+                ? "Send is held for Undo"
+                : IsProcessing
+                ? $"{Kind} is finishing now"
+                : IsPausedByUser
+                ? $"{Kind} is paused by you"
+                : IsRemoteConflict
+                ? $"{Kind} stopped after provider mail changed"
+                : IsPausedForProviderRetry
+                ? $"{Kind} is paused by the mail service"
+                : NeedsReview
+                    ? $"{Kind} needs review"
+                    : IsScheduled
+                        ? $"{Kind} is scheduled"
+                        : $"{Kind} is ready to finish";
+            ProviderWorkDetail = IsAwaitingUndoWindow
+                ? "This message is held locally and cannot be claimed by provider sync."
+                : IsProcessing
+                ? $"{MessageLabel} on {AccountId} is currently being applied to the mail service under a recovery lease."
+                : IsPausedByUser
+                ? $"{MessageLabel} on {AccountId} remains queued locally. Tapal will not send this change to the mail service until you resume it."
+                : IsRemoteConflict
+                ? $"{MessageLabel} on {AccountId}, or its destination, changed at the mail service. Tapal stopped the queued action instead of retrying against stale mail."
+                : IsPausedForProviderRetry
+                ? $"{MessageLabel} on {AccountId} hit a mail-service wait window. Tapal kept the local state and will try again later."
+                : NeedsReview
+                    ? $"{MessageLabel} on {AccountId} could not finish safely. The advanced error remains in the list below for review."
+                    : IsScheduled
+                        ? $"{MessageLabel} on {AccountId} is waiting until the scheduled time."
+                        : $"{MessageLabel} on {AccountId} can finish during the next sync.";
+            ProviderWorkNextStep = IsAwaitingUndoWindow
+                ? "Keep its Undo notice visible for the full interval, or cancel this send."
+                : IsProcessing
+                ? "Wait for this action to finish. If Tapal stops, it becomes retryable after the recovery window."
+                : IsPausedByUser
+                ? "Open Cleaning Assistant or Settings > Cleanup to resume or cancel the latest cleanup replay."
+                : IsRemoteConflict
+                ? "Refresh the mailbox to inspect current provider state, then dismiss this stopped local action."
+                : IsPausedForProviderRetry
+                ? $"{AvailabilityLabel}. Cancel only if you no longer want Tapal to finish this mail action."
+                : NeedsReview
+                    ? "Review the recorded failure and affected mail folder first; for Send or SaveDraft, check Sent or Drafts. Cancel this local retry only after confirming no further provider action is needed."
+                    : IsScheduled
+                        ? $"{AvailabilityLabel}. Tapal will keep it local until then."
+                        : "Run sync or refresh when you are ready for Tapal to finish pending mail work.";
+            ProviderWorkSafetyNote = IsAwaitingUndoWindow
+                ? "Closing or suspending Tapal keeps this message held. Resume starts a new full Undo interval."
+                : IsProcessing
+                ? "This queue stores operation metadata, not message bodies. Active provider work cannot be presented as cancelled after it has started."
+                : IsPausedByUser
+                ? "Pausing preserves local changes, the original provider retry window, and the private batch receipt."
+                : IsRemoteConflict
+                ? "The provider mutation was not applied and Tapal will not retry it automatically. Dismissing removes only this stopped local queue item."
+                : NeedsReview
+                    ? "The provider outcome may already have happened. Cancelling discards only Tapal's local retry; it cannot undo a sent message or remove a saved draft."
+                : "This queue stores operation metadata, not message bodies. Cancelling removes pending mail work; it does not erase local audit history.";
+            AccessibilityLabel =
+                $"{StatusBadge}. {ProviderWorkTitle}. {ProviderWorkDetail} {ProviderWorkNextStep} {ProviderWorkSafetyNote}";
+            if (!IdentityAvailable)
+            {
+                ProviderWorkTitle = "A queued action is held for local review";
+                ProviderWorkDetail = "Its identity or stored owner needs review. Tapal has not changed its original queue record.";
+                ProviderWorkNextStep = "Review local storage and ownership before attempting an action on this record.";
+                ProviderWorkSafetyNote = "This retained action cannot be cancelled or retried from this view.";
+                AccessibilityLabel = $"{ProviderWorkTitle}. {ProviderWorkDetail} {ProviderWorkNextStep} {ProviderWorkSafetyNote}";
+            }
+            else if (!OutboundPayloadWithinReplayBudget)
+            {
+                ProviderWorkNextStep = "The retained outgoing request exceeds the replay limit. Check Sent or Drafts, then cancel the local retry if appropriate.";
+                ProviderWorkSafetyNote = "Tapal will not retry this oversized request from the queue.";
+                AccessibilityLabel = $"{StatusBadge}. {ProviderWorkTitle}. {ProviderWorkDetail} {ProviderWorkNextStep} {ProviderWorkSafetyNote}";
+            }
+        }
+
+        public string Id { get; }
+
+        public bool IdentityAvailable { get; }
+
+        public bool OutboundPayloadWithinReplayBudget { get; }
+
+        public string Kind { get; }
+
+        public MessageOperationKind OperationKind { get; }
+
+        public string AccountId { get; }
+
+        public string QueueStatus { get; }
+
+        public long ReviewGeneration { get; }
+
+        public string? MessageId { get; }
+
+        public int AttemptCount { get; }
+
+        public DateTimeOffset? LastAttemptAt { get; }
+
+        public string? ErrorPreview { get; }
+
+        public bool ErrorWasTruncated { get; }
+
+        public string MessageLabel { get; }
+
+        public string CreatedLabel { get; }
+
+        public string AvailabilityLabel { get; }
+
+        public string AttemptLabel { get; }
+
+        public string LastAttemptLabel { get; }
+
+        public string Error { get; }
+
+        public string ResolutionLabel { get; }
+
+        public bool IsAwaitingUndoWindow { get; }
+
+        public string? PresentationGeneration { get; }
+
+        public bool IsScheduled { get; }
+
+        public bool IsProcessing { get; }
+
+        public bool IsRemoteConflict { get; }
+
+        public bool IsPausedByUser { get; }
+
+        public bool IsPausedForProviderRetry { get; }
+
+        public bool NeedsReview { get; }
+
+        public bool IsReadyForReplay { get; }
+
+        public string StatusBadge { get; }
+
+        public string ProviderWorkTitle { get; }
+
+        public string ProviderWorkDetail { get; }
+
+        public string ProviderWorkNextStep { get; }
+
+        public string ProviderWorkSafetyNote { get; }
+
+        public string AccessibilityLabel { get; }
+
+        public bool HasLastAttempt => !string.IsNullOrWhiteSpace(LastAttemptLabel);
+
+        public bool HasError => !string.IsNullOrWhiteSpace(Error);
+    }
 }
 
 public sealed partial class FolderNodeViewModel : ObservableObject
 {
+    public const string AllMailScopeId = "tapal-virtual-all-mail-scope";
+
     public FolderNodeViewModel(
         string id,
         string accountId,
@@ -1427,7 +2344,8 @@ public sealed partial class FolderNodeViewModel : ObservableObject
         string? providerPath,
         long total,
         long unread,
-        bool isUnified)
+        bool isUnified,
+        bool hasObservedCount = false)
     {
         Id = id;
         AccountId = accountId;
@@ -1437,6 +2355,7 @@ public sealed partial class FolderNodeViewModel : ObservableObject
         Total = total;
         Unread = unread;
         IsUnified = isUnified;
+        HasObservedCount = hasObservedCount;
     }
 
     public string Id { get; }
@@ -1455,20 +2374,40 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 
     public bool IsUnified { get; }
 
+    public bool HasObservedCount { get; }
+
+    // A synthetic navigation scope owns its policy cohort from entry. A later
+    // preference save must not silently change an already-open list or page.
+    internal IReadOnlyList<AccountSpecialFolderPolicySnapshot>? SpecialFolderNavigationCohort { get; set; }
+
     [ObservableProperty]
     private bool isSelected;
 
-    public bool IsUnifiedAggregate => IsUnified && !string.Equals(Id, "unified-inbox", StringComparison.Ordinal);
+    public bool IsAllMailAggregate =>
+        string.Equals(Id, AllMailScopeId, StringComparison.Ordinal) && Kind == WellKnownFolder.AllMail;
 
-    public string CountLabel => Unread > 0 ? $"{Unread}" : Total.ToString();
+    public bool IsUnifiedAggregate => IsUnified &&
+        !string.Equals(Id, "unified-inbox", StringComparison.Ordinal) && !IsAllMailAggregate;
 
-    public string AccessibilityLabel => Unread > 0
-        ? $"{Name}, {Unread.ToString(CultureInfo.InvariantCulture)} unread, {Total.ToString(CultureInfo.InvariantCulture)} total"
-        : $"{Name}, {Total.ToString(CultureInfo.InvariantCulture)} messages";
+    public string CountLabel => IsAllMailAggregate
+        ? string.Empty
+        : HasObservedCount
+            ? $"{(Unread > 0 ? Unread : Total).ToString(CultureInfo.InvariantCulture)} observed"
+            : Unread > 0 ? $"{Unread}" : Total.ToString(CultureInfo.InvariantCulture);
 
-    public string AccessibilityHelpText => IsUnified
-        ? $"Filter All inboxes by {Name}."
-        : $"Filter the selected account by {Name}.";
+    public string AccessibilityLabel => IsAllMailAggregate
+        ? "All Mail, every locally stored folder entry in this account scope; query count appears after opening."
+        : HasObservedCount
+            ? $"{Name}, {Unread.ToString(CultureInfo.InvariantCulture)} observed unread and {Total.ToString(CultureInfo.InvariantCulture)} observed folder entries. Additional provider messages may exist."
+            : Unread > 0
+                ? $"{Name}, {Unread.ToString(CultureInfo.InvariantCulture)} unread, {Total.ToString(CultureInfo.InvariantCulture)} total"
+                : $"{Name}, {Total.ToString(CultureInfo.InvariantCulture)} messages";
+
+    public string AccessibilityHelpText => IsAllMailAggregate
+        ? "Show locally stored entries from every folder in this account scope, including Junk and Trash. Provider duplicates can appear."
+        : IsUnified
+            ? $"Filter All inboxes by {Name}."
+            : $"Filter the selected account by {Name}.";
 }
 
 public enum MessageRowSignalKind
@@ -1518,8 +2457,18 @@ public sealed class MessageRowSignalChipViewModel
     public bool IsState => Kind == MessageRowSignalKind.State;
 }
 
+internal sealed record MailSelectionFlag(bool Value)
+{
+    private static readonly MailSelectionFlag Off = new(false);
+    private static readonly MailSelectionFlag On = new(true);
+    internal static MailSelectionFlag For(bool value) => value ? On : Off;
+}
+
 public sealed partial class MessageRowViewModel : ViewModelBase
 {
+    private long summaryRevision;
+    private TapalShellLocalizationState? focusLocalization;
+
     public MessageRowViewModel(
         MailMessageSummary summary,
         Action? selectionChanged = null,
@@ -1528,9 +2477,28 @@ public sealed partial class MessageRowViewModel : ViewModelBase
         int previewLineCount = 1,
         string? senderDisplay = null,
         string? senderDetail = null,
-        bool emphasizeUnread = true)
+        bool emphasizeUnread = true,
+        InboxPresentationMode inboxMode = InboxPresentationMode.Classic,
+        bool senderGroupStart = false,
+        bool hasGmailCategoryScope = false,
+        TapalShellLocalizationState? localization = null,
+        InboxGroupingDimension groupedDimension = InboxGroupingDimension.Sender,
+        bool listGroupStart = false,
+        string? listGroupLabel = null,
+        bool categoryGroupStart = false,
+        string? categoryGroupLabel = null)
     {
+        bulkSelectionPublication = new(this, MailSelectionFlag.For(false), 1);
         Summary = summary;
+        focusLocalization = localization;
+        InboxMode = inboxMode;
+        GroupedDimension = groupedDimension;
+        IsSenderGroupStart = senderGroupStart;
+        IsListGroupStart = listGroupStart;
+        ListGroupLabel = listGroupLabel ?? string.Empty;
+        IsCategoryGroupStart = categoryGroupStart;
+        CategoryGroupLabel = categoryGroupLabel ?? string.Empty;
+        HasGmailCategoryScope = hasGmailCategoryScope;
         SelectionChanged = selectionChanged;
         SignalChips = new ObservableCollection<MessageRowSignalChipViewModel>(signalChips ?? []);
         ThreadMessageCount = Math.Max(1, threadMessageCount);
@@ -1541,6 +2509,78 @@ public sealed partial class MessageRowViewModel : ViewModelBase
     }
 
     public MailMessageSummary Summary { get; private set; }
+
+    public RecordedMailImportanceViewModel ImportanceIndicator =>
+        RecordedMailImportanceViewModel.For(Summary.RecordedImportance);
+
+    // An immutable witness for future actor-owned row publication. This alone
+    // does not serialize off-thread replacement with a list snapshot.
+    internal long SummaryRevision => Interlocked.Read(ref summaryRevision);
+
+    public InboxPresentationMode InboxMode { get; }
+
+    public InboxGroupingDimension GroupedDimension { get; }
+
+    public bool IsSenderGroupStart { get; }
+
+    public bool IsListGroupStart { get; }
+
+    public string ListGroupLabel { get; }
+
+    public bool IsCategoryGroupStart { get; }
+
+    public string CategoryGroupLabel { get; }
+
+    // A local Gmail account row and Grouped presentation must both be present.
+    // The summary itself supplies the store-guarded latest observation.
+    private bool HasGmailCategoryScope { get; }
+
+    public string ProviderCategoryContext => HasGmailCategoryScope &&
+        Summary.CategoryEvidence is { Source: InboxClassificationSource.VerifiedProviderCategory } evidence &&
+        ResolveGmailCategoryName(evidence.Key) is { } category
+            ? $"Gmail category: {category} (last locally observed)"
+            : string.Empty;
+
+    public bool HasProviderCategoryContext => ProviderCategoryContext.Length > 0;
+
+    internal static string? ResolveGmailCategoryName(string? key) => key switch
+    {
+        "CATEGORY_PERSONAL" => "Personal",
+        "CATEGORY_SOCIAL" => "Social",
+        "CATEGORY_PROMOTIONS" => "Promotions",
+        "CATEGORY_UPDATES" => "Updates",
+        "CATEGORY_FORUMS" => "Forums",
+        _ => null
+    };
+
+    public string InboxModeContext => InboxMode switch
+    {
+        // The query's value-bound observation supplies Why. Current flags or
+        // a later Contacts read cannot reconstruct a missing observation.
+        InboxPresentationMode.Focus => TapalLocalizationResources.FocusReasonLabel(
+            focusLocalization, Summary.FocusReason),
+        InboxPresentationMode.Grouped when GroupedDimension == InboxGroupingDimension.Category && IsCategoryGroupStart => CategoryGroupLabel,
+        InboxPresentationMode.Grouped when GroupedDimension == InboxGroupingDimension.MailingList && IsListGroupStart => ListGroupLabel,
+        InboxPresentationMode.Grouped when GroupedDimension == InboxGroupingDimension.Sender && IsSenderGroupStart => $"Sender group: {SenderDisplay}",
+        _ => string.Empty
+    };
+
+    public bool HasInboxModeContext => !string.IsNullOrEmpty(InboxModeContext);
+
+    internal bool RefreshFocusLocalization(
+        TapalShellLocalizationState localization, Func<bool> stillOwns)
+    {
+        if (!stillOwns()) return false;
+        focusLocalization = localization;
+        // A prior observer can fail after the store. Replay must deliver the
+        // same notices even when this exact localization is already stored.
+        OnPropertyChanged(nameof(InboxModeContext));
+        if (!stillOwns()) return false;
+        OnPropertyChanged(nameof(HasInboxModeContext));
+        if (!stillOwns()) return false;
+        OnPropertyChanged(nameof(AccessibilityLabel));
+        return stillOwns();
+    }
 
     public Action? SelectionChanged { get; init; }
 
@@ -1601,7 +2641,7 @@ public sealed partial class MessageRowViewModel : ViewModelBase
 
     public bool IsPreviewVisible => PreviewLineCount > 0 && !string.IsNullOrWhiteSpace(Preview);
 
-    public string DateLabel => Summary.Date.LocalDateTime.ToString("MMM d, HH:mm");
+    public string DateLabel => Summary.HasKnownDate ? Summary.Date.LocalDateTime.ToString("MMM d, HH:mm") : "Unknown date";
 
     public string UnreadIndicator => Summary.IsRead ? string.Empty : "Unread";
 
@@ -1657,7 +2697,9 @@ public sealed partial class MessageRowViewModel : ViewModelBase
                 ? $" {Preview}."
                 : " Preview hidden.";
 
-            return $"{stateText}. From {SenderDetail}. {Subject}. {DateLabel}.{previewText}{threadText}{signalText}";
+            var modeText = HasInboxModeContext ? $" {InboxModeContext}." : string.Empty;
+            var categoryText = HasProviderCategoryContext ? $" {ProviderCategoryContext}." : string.Empty;
+            return $"{stateText}. From {SenderDetail}. {Subject}. {DateLabel}.{previewText}{threadText}{signalText}{modeText}{categoryText}";
         }
     }
 
@@ -1668,20 +2710,96 @@ public sealed partial class MessageRowViewModel : ViewModelBase
         ? $"Remove {Subject} from bulk selection"
         : $"Select {Subject} for bulk action";
 
-    [ObservableProperty]
-    private bool isSelected;
+    private readonly Innvt.Framework.Core.Lifetime.SourceSerializedObservablePublication<MailSelectionFlag> bulkSelectionPublication;
 
-    partial void OnIsSelectedChanged(bool value)
+    internal Func<MessageRowViewModel, MainWindowViewModel.BulkSelectionRowInput?>? BulkSelectionInputReceiver { get; init; }
+    internal Action<MainWindowViewModel.BulkSelectionRowInput>? BulkSelectionChanged { get; init; }
+
+    public bool IsSelected
     {
-        OnPropertyChanged(nameof(AccessibilityLabel));
-        OnPropertyChanged(nameof(BulkSelectionAccessibilityLabel));
-        SelectionChanged?.Invoke();
+        get => bulkSelectionPublication.Read().Value.Value;
+        set
+        {
+            if (IsSelected == value) return;
+            var receiver = BulkSelectionInputReceiver;
+            if (receiver is null)
+            {
+                if (BulkSelectionChanged is null)
+                    _ = PublishBulkSelection(value, null, static () => true);
+                return;
+            }
+            if (BulkSelectionChanged is null) return;
+            var original = receiver(this);
+            if (original is not null) _ = TrySetBulkSelectionOwned(value, original);
+        }
     }
 
-    public void ReplaceSummary(MailMessageSummary summary)
+    internal Innvt.Framework.Core.Lifetime.ObservablePublicationResult TrySetBulkSelectionOwned(
+        bool value, MainWindowViewModel.BulkSelectionRowInput originalInput)
     {
+        if (!ReferenceEquals(originalInput.Row, this) || !originalInput.IsCurrent())
+            return Innvt.Framework.Core.Lifetime.ObservablePublicationResult.Refused;
+        if (IsSelected == value) return Innvt.Framework.Core.Lifetime.ObservablePublicationResult.Unchanged;
+        return PublishBulkSelection(value, originalInput, originalInput.IsCurrent);
+    }
+
+    internal Innvt.Framework.Core.Lifetime.ObservablePublicationResult TrySetBulkSelectionProjection(
+        bool value, Func<bool> stillOriginal)
+    {
+        if (!stillOriginal()) return Innvt.Framework.Core.Lifetime.ObservablePublicationResult.Refused;
+        if (IsSelected == value) return Innvt.Framework.Core.Lifetime.ObservablePublicationResult.Unchanged;
+        return PublishBulkSelection(value, null, stillOriginal);
+    }
+
+    private Innvt.Framework.Core.Lifetime.ObservablePublicationResult PublishBulkSelection(
+        bool value, MainWindowViewModel.BulkSelectionRowInput? originalInput, Func<bool> stillOriginal)
+    {
+        if (!bulkSelectionPublication.TryBegin(this, out var stamp))
+            return Innvt.Framework.Core.Lifetime.ObservablePublicationResult.Refused;
+        var summary = Summary;
+        var revision = SummaryRevision;
+        var changed = BulkSelectionChanged;
+        bool Current() => bulkSelectionPublication.IsCurrent(this, stamp) &&
+            ReferenceEquals(Summary, summary) && SummaryRevision == revision && stillOriginal();
+        return bulkSelectionPublication.TryPublish(this, stamp,
+            _ => MailSelectionFlag.For(value), [nameof(IsSelected)], Current,
+            static (before, after) => before.Value == after.Value,
+            OnPropertyChanging, _ =>
+            {
+                if (!Current()) return;
+                OnPropertyChanged(nameof(AccessibilityLabel));
+                if (!Current()) return;
+                OnPropertyChanged(nameof(BulkSelectionAccessibilityLabel));
+                if (!Current()) return;
+                if (originalInput is not null) changed!(originalInput);
+                else SelectionChanged?.Invoke();
+                if (Current()) OnPropertyChanged(nameof(IsSelected));
+            });
+    }
+
+    public void ReplaceSummary(MailMessageSummary summary,
+        Action<MailMessageSummary, long, MailMessageSummary, long>? stored = null)
+    {
+        var previous = Summary;
+        var previousRevision = SummaryRevision;
+        AdvanceSummaryRevision();
         Summary = summary;
+        // The original reader receives its actual storage observation before
+        // a Changed subscriber can throw or introduce a newer row intent.
+        stored?.Invoke(previous, previousRevision, summary, SummaryRevision);
         OnPropertyChanged(string.Empty);
+    }
+
+    private void AdvanceSummaryRevision()
+    {
+        while (true)
+        {
+            var current = Interlocked.Read(ref summaryRevision);
+            if (current == long.MaxValue)
+                throw new InvalidOperationException("The message-row summary revision is exhausted.");
+            if (Interlocked.CompareExchange(ref summaryRevision, current + 1, current) == current)
+                return;
+        }
     }
 
     public void ApplySenderDisplay(string? display, string? detail)
@@ -1742,20 +2860,25 @@ public sealed partial class MessageRowViewModel : ViewModelBase
     }
 }
 
-public sealed partial class AttachmentViewModel : ViewModelBase
+public sealed partial class AttachmentViewModel : ViewModelBase, IDisposable
 {
     public AttachmentViewModel(
         AttachmentMetadata attachment,
         Func<AttachmentViewModel, Task>? saveAsync = null,
         Func<AttachmentViewModel, Task>? previewAsync = null,
         Func<AttachmentViewModel, Task>? openAsync = null,
-        Func<AttachmentViewModel, Task>? recoverAsync = null)
+        Func<AttachmentViewModel, Task>? recoverAsync = null,
+        Func<bool>? canAct = null,
+        bool requiresFullAccountRecoveryConfirmation = false)
     {
         Attachment = attachment;
         Name = attachment.FileName;
         ContentType = attachment.ContentType;
         SizeBytes = attachment.SizeBytes;
         Decision = AttachmentOpenPolicy.HighProfileDefault.Evaluate(attachment);
+        actionLease = canAct ?? (static () => true);
+        this.requiresFullAccountRecoveryConfirmation =
+            requiresFullAccountRecoveryConfirmation;
         SaveStatus = IsBlocked
             ? "Save disabled by safety policy."
             : "Ready to save locally.";
@@ -1812,6 +2935,35 @@ public sealed partial class AttachmentViewModel : ViewModelBase
 
     public AttachmentOpenDecision Decision { get; }
 
+    private readonly Func<bool> actionLease;
+    private readonly bool requiresFullAccountRecoveryConfirmation;
+
+    public bool HasActionLease => actionLease();
+
+    internal void NotifyActionEligibilityChanged() => NotifyActionEligibilityChanged(null);
+
+    internal void NotifyActionEligibilityChanged(Func<bool>? continuation)
+    {
+        if (continuation?.Invoke() == false) return;
+        OnPropertyChanged(nameof(HasActionLease));
+        if (continuation?.Invoke() == false) return;
+        OnPropertyChanged(nameof(CanSave));
+        if (continuation?.Invoke() == false) return;
+        OnPropertyChanged(nameof(CanPreview));
+        if (continuation?.Invoke() == false) return;
+        OnPropertyChanged(nameof(CanOpen));
+        if (continuation?.Invoke() == false) return;
+        OnPropertyChanged(nameof(CanRecover));
+        if (continuation?.Invoke() == false) return;
+        SaveCommand.NotifyCanExecuteChanged();
+        if (continuation?.Invoke() == false) return;
+        PreviewCommand.NotifyCanExecuteChanged();
+        if (continuation?.Invoke() == false) return;
+        OpenCommand.NotifyCanExecuteChanged();
+        if (continuation?.Invoke() == false) return;
+        RecoverCommand.NotifyCanExecuteChanged();
+    }
+
     public string SizeLabel => FileSizeLabels.Format(SizeBytes);
 
     public string OpenStateLabel => IsBlocked ? "Blocked" : "Confirm";
@@ -1819,19 +2971,21 @@ public sealed partial class AttachmentViewModel : ViewModelBase
     public bool IsBlocked =>
         Decision != AttachmentOpenDecision.AllowWithConfirmation || IsContentBlocked;
 
-    public bool CanSave => !IsBlocked;
+    public bool CanSave => HasActionLease && !IsBlocked;
 
-    public bool CanPreview => !IsBlocked;
+    public bool CanPreview => HasActionLease && !IsBlocked;
 
-    public bool CanOpen => !IsBlocked;
+    public bool CanOpen => HasActionLease && !IsBlocked;
 
-    public bool CanRecover => !IsBlocked;
+    public bool CanRecover => HasActionLease && !IsBlocked;
 
-    [ObservableProperty]
-    private bool isContentBlocked;
+    private sealed record UnsafeContentBlock(string Reason);
+    private UnsafeContentBlock? unsafeContentBlock;
 
-    [ObservableProperty]
-    private string contentBlockReason = string.Empty;
+    // The reason and blocked decision become visible in one atomic read.
+    // A presentation lease never reverses a proven unsafe-content block.
+    public bool IsContentBlocked => Volatile.Read(ref unsafeContentBlock) is not null;
+    public string ContentBlockReason => Volatile.Read(ref unsafeContentBlock)?.Reason ?? string.Empty;
 
     public IAsyncRelayCommand SaveCommand { get; }
 
@@ -1841,40 +2995,457 @@ public sealed partial class AttachmentViewModel : ViewModelBase
 
     public IAsyncRelayCommand RecoverCommand { get; }
 
-    [ObservableProperty]
-    private string saveStatus;
+    private sealed class ActionStatusCell(string initial)
+    {
+        internal string Value = initial;
+        internal long Intent;
+        internal int NotificationDepth;
+        internal bool PendingNotification;
+        internal bool NotificationHeld;
+    }
 
-    [ObservableProperty]
-    private string openStatus;
+    private readonly ActionStatusCell saveStatusCell = new(string.Empty);
+    private readonly ActionStatusCell openStatusCell = new(string.Empty);
 
-    [ObservableProperty]
+    internal readonly record struct ActionStatusReceipt(
+        bool Stored, bool Confirmed, Exception? NotificationFault);
+
+    public string SaveStatus
+    {
+        get => Volatile.Read(ref saveStatusCell.Value);
+        set
+        {
+            var receipt = TrySetSaveStatusOwned(value, static () => true);
+            if (receipt.NotificationFault is { } fault)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fault).Throw();
+        }
+    }
+
+    public string OpenStatus
+    {
+        get => Volatile.Read(ref openStatusCell.Value);
+        set
+        {
+            var receipt = TrySetOpenStatusOwned(value, static () => true);
+            if (receipt.NotificationFault is { } fault)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fault).Throw();
+        }
+    }
+
+    internal ActionStatusReceipt TrySetSaveStatusOwned(string value, Func<bool> owns) =>
+        TrySetActionStatusOwned(saveStatusCell, nameof(SaveStatus), value, owns);
+
+    internal ActionStatusReceipt TrySetOpenStatusOwned(string value, Func<bool> owns) =>
+        TrySetActionStatusOwned(openStatusCell, nameof(OpenStatus), value, owns);
+
+    private ActionStatusReceipt TrySetActionStatusOwned(
+        ActionStatusCell cell, string propertyName, string value, Func<bool> owns)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(owns);
+        var intent = Interlocked.Increment(ref cell.Intent);
+        bool OwnsIntent() => Volatile.Read(ref previewDisposed) == 0 &&
+            owns() && intent == Volatile.Read(ref cell.Intent);
+        if (!OwnsIntent()) return new(false, false, null);
+        var prior = Volatile.Read(ref cell.Value);
+        if (string.Equals(prior, value, StringComparison.Ordinal))
+        {
+            if (!cell.NotificationHeld && cell.NotificationDepth == 0 &&
+                !cell.PendingNotification)
+                return new(true, OwnsIntent(), null);
+            var replayFault = NotifyActionStatus(cell, propertyName);
+            return new(true, replayFault is null && !cell.NotificationHeld &&
+                cell.NotificationDepth == 0 && !cell.PendingNotification &&
+                OwnsIntent(), replayFault);
+        }
+        try { OnPropertyChanging(propertyName); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { return new(false, false, error); }
+        if (!OwnsIntent() ||
+            !ReferenceEquals(Interlocked.CompareExchange(ref cell.Value, value, prior), prior))
+            return new(false, false, null);
+        var fault = NotifyActionStatus(cell, propertyName);
+        return new(true, fault is null && !cell.NotificationHeld &&
+            OwnsIntent() && cell.NotificationDepth == 0 &&
+            !cell.PendingNotification, fault);
+    }
+
+    private Exception? NotifyActionStatus(ActionStatusCell cell, string propertyName)
+    {
+        cell.PendingNotification = true;
+        if (cell.NotificationDepth != 0) return null;
+        Exception? firstFault = null;
+        var deliveries = 0;
+        while (cell.PendingNotification && deliveries++ < 16)
+        {
+            cell.PendingNotification = false;
+            cell.NotificationDepth++;
+            try { OnPropertyChanged(propertyName); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            { firstFault ??= error; }
+            finally { cell.NotificationDepth--; }
+        }
+        if (cell.PendingNotification)
+        {
+            firstFault ??= new InvalidOperationException(
+                "The attachment action status changed repeatedly during notification.");
+            cell.PendingNotification = false;
+        }
+        // A thrown subscriber may have prevented a later binding from seeing
+        // the stored value. A later owned equal-value publication replays it.
+        cell.NotificationHeld = firstFault is not null;
+        return firstFault;
+    }
+
     private bool isOpenConfirmationArmed;
+    private long openConfirmationIntentRevision;
+    private int openConfirmationNotificationDepth;
+    private bool openConfirmationNotificationPending;
+    private bool openConfirmationNotificationHeld;
+
+    internal long OpenConfirmationIntentRevision =>
+        Volatile.Read(ref openConfirmationIntentRevision);
+
+    // A retired reader is already masked. Clearing its first-click authority
+    // without a callback prevents a stale row from offering a second click.
+    internal void RetireOpenConfirmationWithoutNotifications()
+    {
+        Interlocked.Increment(ref openConfirmationIntentRevision);
+        Volatile.Write(ref isOpenConfirmationArmed, false);
+        // Keep any raw-event debt on a retained row. A later owned, equal
+        // false publication must still be able to reconcile its bindings.
+    }
+
+    internal readonly record struct OpenConfirmationReceipt(
+        bool Stored, bool Confirmed, Exception? NotificationFault);
+
+    public bool IsOpenConfirmationArmed
+    {
+        get => isOpenConfirmationArmed;
+        set
+        {
+            var receipt = TrySetOpenConfirmationOwned(value, static () => true);
+            if (receipt.NotificationFault is { } fault)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fault).Throw();
+        }
+    }
 
     public string OpenActionLabel => IsOpenConfirmationArmed ? "Confirm Open" : "Open";
 
-    partial void OnIsOpenConfirmationArmedChanged(bool value)
+    internal OpenConfirmationReceipt TrySetOpenConfirmationOwned(
+        bool value, Func<bool> owns)
     {
-        OnPropertyChanged(nameof(OpenActionLabel));
-        OnPropertyChanged(nameof(OpenActionAccessibilityLabel));
-        OnPropertyChanged(nameof(OpenActionHelpText));
+        ArgumentNullException.ThrowIfNull(owns);
+        var intent = Interlocked.Increment(ref openConfirmationIntentRevision);
+        bool OwnsIntent() => Volatile.Read(ref previewDisposed) == 0 &&
+            owns() && intent == Volatile.Read(ref openConfirmationIntentRevision);
+        if (!OwnsIntent()) return new(false, false, null);
+        if (isOpenConfirmationArmed == value)
+        {
+            if (!openConfirmationNotificationHeld &&
+                openConfirmationNotificationDepth == 0 &&
+                !openConfirmationNotificationPending)
+                return new(true, OwnsIntent(), null);
+            var replayFault = NotifyOpenConfirmation();
+            return new(true, replayFault is null &&
+                !openConfirmationNotificationHeld &&
+                openConfirmationNotificationDepth == 0 &&
+                !openConfirmationNotificationPending && OwnsIntent(), replayFault);
+        }
+        try { OnPropertyChanging(nameof(IsOpenConfirmationArmed)); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { return new(false, false, error); }
+        if (!OwnsIntent()) return new(false, false, null);
+        isOpenConfirmationArmed = value;
+        var fault = NotifyOpenConfirmation();
+        return new(true, fault is null && !openConfirmationNotificationHeld &&
+            OwnsIntent() &&
+            openConfirmationNotificationDepth == 0 &&
+            !openConfirmationNotificationPending, fault);
     }
 
-    [ObservableProperty]
-    private string previewStatus = "Preview not loaded.";
+    private Exception? NotifyOpenConfirmation()
+    {
+        openConfirmationNotificationPending = true;
+        if (openConfirmationNotificationDepth != 0) return null;
+        Exception? firstFault = null;
+        var deliveries = 0;
+        while (openConfirmationNotificationPending && deliveries++ < 16)
+        {
+            openConfirmationNotificationPending = false;
+            openConfirmationNotificationDepth++;
+            try
+            {
+                foreach (var name in new[] { nameof(OpenActionLabel),
+                    nameof(OpenActionAccessibilityLabel), nameof(OpenActionHelpText),
+                    nameof(IsOpenConfirmationArmed) })
+                {
+                    try { OnPropertyChanged(name); }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    { firstFault ??= error; }
+                }
+            }
+            finally { openConfirmationNotificationDepth--; }
+        }
+        if (openConfirmationNotificationPending)
+        {
+            firstFault ??= new InvalidOperationException(
+                "The attachment open confirmation changed repeatedly during notification.");
+            openConfirmationNotificationPending = false;
+        }
+        openConfirmationNotificationHeld = firstFault is not null;
+        return firstFault;
+    }
 
-    [ObservableProperty]
-    private string previewText = string.Empty;
+    private bool isRecoveryConfirmationArmed;
+    private long recoveryConfirmationIntentRevision;
+    private int recoveryConfirmationNotificationDepth;
+    private bool recoveryConfirmationNotificationPending;
 
-    [ObservableProperty]
-    private Bitmap? previewImage;
+    internal readonly record struct RecoveryConfirmationReceipt(
+        bool Stored, bool Confirmed, Exception? NotificationFault);
+
+    public bool IsRecoveryConfirmationArmed =>
+        Volatile.Read(ref isRecoveryConfirmationArmed);
+
+    // Files-page retirement first masks the whole row collection. Clearing
+    // this old row's arm must not invoke a callback from inside that hold or
+    // disposal boundary; a new row can only arm through a new user action.
+    internal void RetireRecoveryConfirmationWithoutNotifications()
+    {
+        Interlocked.Increment(ref recoveryConfirmationIntentRevision);
+        Volatile.Write(ref isRecoveryConfirmationArmed, false);
+    }
+
+    public string RecoveryActionLabel =>
+        !requiresFullAccountRecoveryConfirmation ? "Recover" :
+        IsRecoveryConfirmationArmed ? "Confirm Full Account Sync" : "Check Recovery";
+
+    internal RecoveryConfirmationReceipt TrySetRecoveryConfirmationOwned(
+        bool value, Func<bool> owns)
+    {
+        ArgumentNullException.ThrowIfNull(owns);
+        if (!requiresFullAccountRecoveryConfirmation)
+            return new(false, false, null);
+        var intent = Interlocked.Increment(ref recoveryConfirmationIntentRevision);
+        bool OwnsIntent() => Volatile.Read(ref previewDisposed) == 0 &&
+            owns() && intent == Volatile.Read(ref recoveryConfirmationIntentRevision);
+        if (!OwnsIntent()) return new(false, false, null);
+        if (IsRecoveryConfirmationArmed == value)
+            return new(true, OwnsIntent(), null);
+        try { OnPropertyChanging(nameof(IsRecoveryConfirmationArmed)); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { return new(false, false, error); }
+        if (!OwnsIntent()) return new(false, false, null);
+        Volatile.Write(ref isRecoveryConfirmationArmed, value);
+        var fault = NotifyRecoveryConfirmation();
+        return new(true, fault is null && OwnsIntent() &&
+            recoveryConfirmationNotificationDepth == 0 &&
+            !recoveryConfirmationNotificationPending, fault);
+    }
+
+    private Exception? NotifyRecoveryConfirmation()
+    {
+        recoveryConfirmationNotificationPending = true;
+        if (recoveryConfirmationNotificationDepth != 0) return null;
+        Exception? firstFault = null;
+        var deliveries = 0;
+        while (recoveryConfirmationNotificationPending && deliveries++ < 16)
+        {
+            recoveryConfirmationNotificationPending = false;
+            recoveryConfirmationNotificationDepth++;
+            try
+            {
+                foreach (var name in new[] { nameof(RecoveryActionLabel),
+                    nameof(RecoverActionAccessibilityLabel), nameof(RecoverActionHelpText),
+                    nameof(IsRecoveryConfirmationArmed) })
+                {
+                    try { OnPropertyChanged(name); }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    { firstFault ??= error; }
+                }
+            }
+            finally { recoveryConfirmationNotificationDepth--; }
+        }
+        if (recoveryConfirmationNotificationPending)
+        {
+            firstFault ??= new InvalidOperationException(
+                "The attachment recovery confirmation changed repeatedly during notification.");
+            recoveryConfirmationNotificationPending = false;
+        }
+        return firstFault;
+    }
+
+    private sealed record PreviewPresentation(Bitmap? Image, string Text, string Status);
+    private PreviewPresentation previewPresentation =
+        new(null, string.Empty, "Preview not loaded.");
+    private long previewIntentRevision;
+    private int previewDisposed;
+    private int previewNotificationDepth;
+    private bool previewNotificationPending;
+    private bool previewNotificationHeld;
+
+    internal readonly record struct PreviewPublicationReceipt(
+        bool Stored, bool Confirmed, Exception? NotificationFault);
+
+    public string PreviewStatus
+    {
+        get => Volatile.Read(ref previewPresentation).Status;
+        set => SetLegacyPreview(value, static (prior, changed) => prior with { Status = changed });
+    }
+
+    public string PreviewText
+    {
+        get => Volatile.Read(ref previewPresentation).Text;
+        set => SetLegacyPreview(value, static (prior, changed) => prior with { Text = changed });
+    }
+
+    public Bitmap? PreviewImage
+    {
+        get => Volatile.Read(ref previewPresentation).Image;
+        set
+        {
+            var prior = Volatile.Read(ref previewPresentation);
+            var receipt = TryPublishPreviewOwnedCore(value, prior.Text, prior.Status,
+                static () => true, prior);
+            if (!receipt.Stored && value is not null &&
+                !ReferenceEquals(prior.Image, value) &&
+                !ReferenceEquals(Volatile.Read(ref previewPresentation).Image, value))
+                value.Dispose();
+            if (receipt.NotificationFault is { } fault)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fault).Throw();
+        }
+    }
 
     public bool HasPreview => !string.IsNullOrWhiteSpace(PreviewText);
-
-    partial void OnPreviewTextChanged(string value) => OnPropertyChanged(nameof(HasPreview));
-
     public bool HasImagePreview => PreviewImage is not null;
 
-    partial void OnPreviewImageChanged(Bitmap? value) => OnPropertyChanged(nameof(HasImagePreview));
+    private void SetLegacyPreview(string value,
+        Func<PreviewPresentation, string, PreviewPresentation> change)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        // Re-read after any nested callback; a legacy property edit still
+        // publishes through the same atomic state and notification owner.
+        var prior = Volatile.Read(ref previewPresentation);
+        var next = change(prior, value);
+        var receipt = TryPublishPreviewOwnedCore(next.Image, next.Text, next.Status,
+            static () => true, prior);
+        if (receipt.NotificationFault is { } fault)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fault).Throw();
+    }
+
+    internal PreviewPublicationReceipt TryPublishPreviewOwned(
+        Bitmap? image, string text, string status, Func<bool> owns) =>
+        TryPublishPreviewOwnedCore(image, text, status, owns, expected: null);
+
+    internal PreviewPublicationReceipt TrySetPreviewStatusOwned(
+        string status, Func<bool> owns)
+    {
+        var prior = Volatile.Read(ref previewPresentation);
+        return TryPublishPreviewOwnedCore(prior.Image, prior.Text, status, owns, prior);
+    }
+
+    private PreviewPublicationReceipt TryPublishPreviewOwnedCore(
+        Bitmap? image, string text, string status, Func<bool> owns,
+        PreviewPresentation? expected)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(status);
+        ArgumentNullException.ThrowIfNull(owns);
+        // Reserve before equality or PropertyChanging. An equal nested edit
+        // is still a newer intent and prevents the older setter from storing.
+        var intent = Interlocked.Increment(ref previewIntentRevision);
+        bool OwnsIntent() => Volatile.Read(ref previewDisposed) == 0 &&
+            owns() && intent == Volatile.Read(ref previewIntentRevision);
+        if (!OwnsIntent()) return new(false, false, null);
+        var prior = Volatile.Read(ref previewPresentation);
+        if (expected is not null && !ReferenceEquals(expected, prior))
+            return new(false, false, null);
+        var imageChanged = !ReferenceEquals(prior.Image, image);
+        var textChanged = !string.Equals(prior.Text, text, StringComparison.Ordinal);
+        var statusChanged = !string.Equals(prior.Status, status, StringComparison.Ordinal);
+        if (!imageChanged && !textChanged && !statusChanged)
+        {
+            if (!previewNotificationHeld && previewNotificationDepth == 0 &&
+                !previewNotificationPending)
+                return new(true, OwnsIntent(), null);
+            var replayFault = NotifyPreviewPresentation();
+            return new(true, replayFault is null && !previewNotificationHeld &&
+                previewNotificationDepth == 0 && !previewNotificationPending &&
+                OwnsIntent(), replayFault);
+        }
+        try
+        {
+            if (imageChanged) OnPropertyChanging(nameof(PreviewImage));
+            if (!OwnsIntent() || !ReferenceEquals(Volatile.Read(ref previewPresentation), prior))
+                return new(false, false, null);
+            if (textChanged) OnPropertyChanging(nameof(PreviewText));
+            if (!OwnsIntent() || !ReferenceEquals(Volatile.Read(ref previewPresentation), prior))
+                return new(false, false, null);
+            if (statusChanged) OnPropertyChanging(nameof(PreviewStatus));
+            if (!OwnsIntent() || !ReferenceEquals(Volatile.Read(ref previewPresentation), prior))
+                return new(false, false, null);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { return new(false, false, error); }
+        var next = new PreviewPresentation(image, text, status);
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref previewPresentation, next, prior), prior))
+            return new(false, false, null);
+        Exception? fault = null;
+        if (imageChanged && prior.Image is not null)
+        {
+            try { prior.Image.Dispose(); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            { fault = error; }
+        }
+        var notificationFault = NotifyPreviewPresentation();
+        fault ??= notificationFault;
+        return new(true, fault is null && !previewNotificationHeld &&
+            previewNotificationDepth == 0 && !previewNotificationPending && OwnsIntent() &&
+            ReferenceEquals(Volatile.Read(ref previewPresentation), next), fault);
+    }
+
+    private Exception? NotifyPreviewPresentation()
+    {
+        previewNotificationPending = true;
+        if (previewNotificationDepth != 0)
+        {
+            previewNotificationHeld = true;
+            return null;
+        }
+        Exception? firstFault = null;
+        var deliveries = 0;
+        while (previewNotificationPending && deliveries++ < 16)
+        {
+            previewNotificationPending = false;
+            previewNotificationDepth++;
+            try
+            {
+                // PropertyChanged carries no old value. If a listener admits
+                // a newer preview, every later listener observes that newer
+                // atomic snapshot and the nested publication requests replay.
+                foreach (var name in new[] { nameof(PreviewImage), nameof(PreviewText),
+                    nameof(PreviewStatus), nameof(HasImagePreview), nameof(HasPreview) })
+                {
+                    try { OnPropertyChanged(name); }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    { firstFault ??= error; }
+                }
+            }
+            finally { previewNotificationDepth--; }
+        }
+        if (previewNotificationPending)
+        {
+            firstFault ??= new InvalidOperationException(
+                "The attachment preview changed repeatedly during notification.");
+            previewNotificationPending = false;
+        }
+        // A callback may publish a newer atomic snapshot while an older
+        // notification is active. The outermost pass replays the latest
+        // snapshot; any fault leaves debt for a later owned equal-value retry.
+        previewNotificationHeld = firstFault is not null;
+        return firstFault;
+    }
 
     public string SecurityLabel =>
         IsContentBlocked
@@ -1895,24 +3466,58 @@ public sealed partial class AttachmentViewModel : ViewModelBase
     public string AccessibilityHelpText =>
         IsBlocked
             ? "Attachment is blocked by Tapal's safety policy. Preview, open, save, and recovery actions are disabled for this file."
-            : "Attachment is allowed after review. Preview reads safe local text or metadata, Open prepares a safe local copy after confirmation, Save exports locally, and Recover retries missing content.";
+            : requiresFullAccountRecoveryConfirmation
+                ? "Attachment is allowed after review. Preview reads safe local text or metadata, Open prepares a safe local copy after confirmation, Save exports locally, and Check Recovery may offer full original-account sync with a separate confirmation."
+                : "Attachment is allowed after review. Preview reads safe local text or metadata, Open prepares a safe local copy after confirmation, Save exports locally, and Recover retries missing content.";
 
-    public void BlockUnsafeContent(string reason)
+    public void BlockUnsafeContent(string reason, Func<bool>? ownerCurrent = null,
+        Action<Action>? safetyActorDispatch = null)
     {
-        ContentBlockReason = string.IsNullOrWhiteSpace(reason)
+        var normalized = string.IsNullOrWhiteSpace(reason)
             ? "Unsafe content was detected."
             : reason.Trim();
-        IsContentBlocked = true;
-        PreviewImage = null;
-        PreviewText = string.Empty;
-        PreviewStatus = "Preview blocked after attachment content inspection.";
-        SaveStatus = "Save blocked after attachment content inspection.";
-        OpenStatus = "Open blocked after attachment content inspection.";
-        IsOpenConfirmationArmed = false;
+        // This commit has no callback or presentation-owner check before it.
+        // Even if an off-actor inspector races a held/released Files result,
+        // every subsequent CanSave/CanOpen/CanRecover/CanPreview read is false.
+        var firstBlock = Interlocked.CompareExchange(
+            ref unsafeContentBlock, new UnsafeContentBlock(normalized), null) is null;
+        // Preview supplies its exact actor callback. Legacy callers preserve
+        // their original inline notification and cleanup behavior; global
+        // Avalonia presence must not move a bound headless owner's callbacks.
+        void Dispatch(Action action)
+        {
+            if (safetyActorDispatch is { } bound) bound(action);
+            else action();
+        }
+        if (firstBlock) Dispatch(NotifyUnsafeContentBlocked);
+
+        Dispatch(() =>
+        {
+            if (ownerCurrent?.Invoke() == false) return;
+            PreviewImage = null;
+            if (ownerCurrent?.Invoke() == false) return;
+            PreviewText = string.Empty;
+            if (ownerCurrent?.Invoke() == false) return;
+            PreviewStatus = "Preview blocked after attachment content inspection.";
+            if (ownerCurrent?.Invoke() == false) return;
+            SaveStatus = "Save blocked after attachment content inspection.";
+            if (ownerCurrent?.Invoke() == false) return;
+            OpenStatus = "Open blocked after attachment content inspection.";
+            if (ownerCurrent?.Invoke() == false) return;
+            IsOpenConfirmationArmed = false;
+            if (requiresFullAccountRecoveryConfirmation)
+            {
+                var recovery = TrySetRecoveryConfirmationOwned(false,
+                    ownerCurrent ?? (static () => true));
+                if (recovery.NotificationFault is { } fault) throw fault;
+            }
+        });
     }
 
-    partial void OnIsContentBlockedChanged(bool value)
+    private void NotifyUnsafeContentBlocked()
     {
+        OnPropertyChanged(nameof(ContentBlockReason));
+        OnPropertyChanged(nameof(IsContentBlocked));
         OnPropertyChanged(nameof(IsBlocked));
         OnPropertyChanged(nameof(OpenStateLabel));
         OnPropertyChanged(nameof(CanSave));
@@ -1928,10 +3533,43 @@ public sealed partial class AttachmentViewModel : ViewModelBase
         RecoverCommand.NotifyCanExecuteChanged();
     }
 
-    partial void OnContentBlockReasonChanged(string value)
+    private Bitmap? unconfirmedRetiredPreview;
+    private Exception? previewRetirementFailure;
+    internal bool HasUnconfirmedRetiredPreview => unconfirmedRetiredPreview is not null;
+    internal Exception? PreviewRetirementFailure => previewRetirementFailure;
+
+    public void Dispose()
     {
-        OnPropertyChanged(nameof(SecurityLabel));
-        OnPropertyChanged(nameof(AccessibilityLabel));
+        if (Volatile.Read(ref previewDisposed) != 0)
+        {
+            if (previewRetirementFailure is { } priorFailure)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(priorFailure).Throw();
+            return;
+        }
+        var beforeDestructiveRetirement = Volatile.Read(ref previewPresentation).Image;
+        if (Interlocked.Exchange(ref previewDisposed, 1) != 0) return;
+        unconfirmedRetiredPreview = beforeDestructiveRetirement;
+        try
+        {
+            Interlocked.Increment(ref previewIntentRevision);
+            Interlocked.Increment(ref openConfirmationIntentRevision);
+            Interlocked.Increment(ref recoveryConfirmationIntentRevision);
+            Interlocked.Increment(ref saveStatusCell.Intent);
+            Interlocked.Increment(ref openStatusCell.Intent);
+            while (true)
+            {
+                var prior = Volatile.Read(ref previewPresentation);
+                if (prior.Image is null) { unconfirmedRetiredPreview = null; return; }
+                unconfirmedRetiredPreview = prior.Image;
+                var cleared = prior with { Image = null };
+                if (!ReferenceEquals(Interlocked.CompareExchange(
+                        ref previewPresentation, cleared, prior), prior)) continue;
+                prior.Image.Dispose();
+                unconfirmedRetiredPreview = null;
+                return;
+            }
+        }
+        catch (Exception error) { previewRetirementFailure ??= error; throw; }
     }
 
     public string PreviewActionAccessibilityLabel => $"Preview attachment {Name}";
@@ -1940,477 +3578,48 @@ public sealed partial class AttachmentViewModel : ViewModelBase
         "Loads a local preview when safe. Text files show safe text, image files show an in-app preview, and other binary files show metadata only.";
 
     public string OpenActionAccessibilityLabel =>
-        IsOpenConfirmationArmed ? $"Confirm opening attachment {Name}" : $"Open attachment {Name}";
+        IsOpenConfirmationArmed ? $"Confirm default-app handoff for attachment {Name}" :
+            $"Open attachment {Name}";
 
     public string OpenActionHelpText =>
         IsOpenConfirmationArmed
-            ? "Confirm that Tapal should prepare a safe local copy for opening. The file is exported to the local attachments/open folder."
-            : "Arms a confirmation step before Tapal prepares a safe local copy. Blocked attachments cannot be opened.";
+            ? "Confirm the inspected local export and operating-system handoff to the default app. Tapal cannot observe whether that app finishes opening the file."
+            : "First click arms confirmation. A second click exports an inspected local copy and asks the operating system to open it. Blocked attachments cannot be opened.";
 
     public string SaveActionAccessibilityLabel => $"Save attachment {Name}";
 
     public string SaveActionHelpText =>
         "Exports this attachment to Tapal's local attachments export folder when allowed by the safety policy.";
 
-    public string RecoverActionAccessibilityLabel => $"Recover attachment {Name}";
+    public string RecoverActionAccessibilityLabel =>
+        !requiresFullAccountRecoveryConfirmation
+            ? $"Recover attachment {Name}"
+            : IsRecoveryConfirmationArmed
+            ? $"Confirm full account sync for attachment {Name}"
+            : $"Check recovery for attachment {Name}";
 
     public string RecoverActionHelpText =>
-        "Retries provider sync for this attachment when local content is missing and the file is allowed by the safety policy.";
-}
-
-public sealed class CalendarEventViewModel
-{
-    public CalendarEventViewModel(
-        CalendarEvent calendarEvent,
-        DateTimeOffset? occurrenceStartsAt = null,
-        DateTimeOffset? occurrenceEndsAt = null,
-        int occurrenceIndex = 0)
-    {
-        Event = calendarEvent;
-        OccurrenceStartsAt = occurrenceStartsAt ?? calendarEvent.StartsAt;
-        OccurrenceEndsAt = occurrenceEndsAt ?? calendarEvent.EndsAt;
-        OccurrenceIndex = Math.Max(0, occurrenceIndex);
-    }
-
-    public CalendarEvent Event { get; }
-
-    public string Id => Event.Id;
-
-    public string OccurrenceKey => OccurrenceIndex == 0
-        ? Event.Id
-        : $"{Event.Id}@{OccurrenceStartsAt.UtcDateTime:yyyyMMddTHHmmssZ}";
-
-    public DateTimeOffset OccurrenceStartsAt { get; }
-
-    public DateTimeOffset OccurrenceEndsAt { get; }
-
-    public int OccurrenceIndex { get; }
-
-    public bool IsRecurrenceOccurrence => OccurrenceIndex > 0;
-
-    public bool IsRecurrenceException => !string.IsNullOrWhiteSpace(Event.RecurrenceParentId);
-
-    public bool IsRecurrenceCancellation =>
-        string.Equals(Event.RecurrenceExceptionKind, "Cancelled", StringComparison.OrdinalIgnoreCase);
-
-    public string OccurrenceLabel => IsRecurrenceCancellation
-        ? "Cancelled occurrence"
-        : IsRecurrenceException
-        ? "Edited occurrence"
-        : !IsRecurring
-        ? "One-time event"
-        : IsRecurrenceOccurrence
-            ? $"Occurrence {OccurrenceIndex + 1} of local series"
-            : "Series start";
-
-    public string Summary => Event.Summary;
-
-    public string TimeLabel => $"{OccurrenceStartsAt.LocalDateTime:MMM d, HH:mm} - {OccurrenceEndsAt.LocalDateTime:HH:mm}";
-
-    public string Location => Event.Location ?? string.Empty;
-
-    public string Organizer => Event.OrganizerEmail ?? string.Empty;
-
-    public string Attendees => string.Join(", ", Event.AttendeeEmails);
-
-    public bool IsRecurring => !string.IsNullOrWhiteSpace(Event.RecurrenceRule);
-
-    public string RecurrenceLabel => IsRecurrenceCancellation
-        ? "Cancelled local occurrence"
-        : IsRecurrenceException
-        ? "Edited local occurrence"
-        : IsRecurring
-        ? $"Repeats: {Event.RecurrenceRule}"
-        : "Does not repeat";
-
-    public IReadOnlyList<int> ReminderOffsets => NormalizeReminderOffsets(Event.ReminderOffsetsMinutesBefore, Event.ReminderMinutesBefore);
-
-    public string ReminderLabel => ReminderOffsets.Count == 0
-        ? "No reminder"
-        : ReminderOffsets.Count == 1
-            ? ReminderOffsetSentence(ReminderOffsets[0])
-            : $"Reminders: {string.Join(", ", ReminderOffsets.Select(ReminderOffsetPhrase))}";
-
-    public string TimeZoneLabel => string.IsNullOrWhiteSpace(Event.TimeZoneId)
-        ? "Timezone: local"
-        : $"Timezone: {Event.TimeZoneId}";
-
-    public string AvailabilityLabel => $"Availability: {AvailabilityDisplayName(Event.AvailabilityStatus)}";
-
-    public string AccessibilityLabel => string.IsNullOrWhiteSpace(Location)
-        ? $"{Summary}, {TimeLabel}, {RecurrenceLabel}, {OccurrenceLabel}, {ReminderLabel}, {TimeZoneLabel}, {AvailabilityLabel}"
-        : $"{Summary}, {TimeLabel}, {Location}, {RecurrenceLabel}, {OccurrenceLabel}, {ReminderLabel}, {TimeZoneLabel}, {AvailabilityLabel}";
-
-    public string AccessibilityHelpText => string.IsNullOrWhiteSpace(Attendees)
-        ? $"Select this event to review or edit it in the calendar form. {RecurrenceLabel}. {OccurrenceHelpText} {ReminderLabel}. {TimeZoneLabel}. {AvailabilityLabel}."
-        : $"Select this event to review or edit it. Attendees: {Attendees}. {RecurrenceLabel}. {OccurrenceHelpText} {ReminderLabel}. {TimeZoneLabel}. {AvailabilityLabel}.";
-
-    private string OccurrenceHelpText => IsRecurrenceCancellation
-        ? "This local cancellation suppresses one generated series occurrence."
-        : IsRecurrenceException
-        ? "This is a local exception for one occurrence; deleting it restores the generated series occurrence."
-        : !IsRecurring
-        ? "This is a local one-time event."
-        : IsRecurrenceOccurrence
-            ? "This is an expanded occurrence; saving changes creates a local exception for this occurrence."
-            : "Editing changes the local series.";
-
-    private static string ReminderOffsetSentence(int minutes) => minutes == 0
-        ? "Reminder: at start"
-        : $"Reminder: {ReminderOffsetLabel(minutes)} before";
-
-    private static string ReminderOffsetPhrase(int minutes) => minutes == 0
-        ? "at start"
-        : $"{ReminderOffsetLabel(minutes)} before";
-
-    private static IReadOnlyList<int> NormalizeReminderOffsets(IReadOnlyList<int>? offsets, int? fallback)
-    {
-        var values = (offsets ?? [])
-            .Concat(fallback is { } minutes ? [minutes] : [])
-            .Where(minutes => minutes is >= 0 and <= 10080)
-            .Distinct()
-            .ToArray();
-        return values;
-    }
-
-    private static string ReminderOffsetLabel(int minutes)
-    {
-        if (minutes % 1440 == 0)
-        {
-            var days = minutes / 1440;
-            return days == 1 ? "1 day" : $"{days} days";
-        }
-
-        if (minutes % 60 == 0)
-        {
-            var hours = minutes / 60;
-            return hours == 1 ? "1 hour" : $"{hours} hours";
-        }
-
-        return minutes == 1 ? "1 minute" : $"{minutes} minutes";
-    }
-
-    private static string AvailabilityDisplayName(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return "Busy";
-        }
-
-        return value.Trim().Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant() switch
-        {
-            "FREE" or "TRANSPARENT" => "Free",
-            "TENTATIVE" => "Tentative",
-            "OUTOFOFFICE" or "OOF" => "Out of office",
-            _ => "Busy"
-        };
-    }
-}
-
-public sealed class CalendarConflictViewModel
-{
-    public CalendarConflictViewModel(
-        CalendarEventViewModel first,
-        CalendarEventViewModel second,
-        DateTimeOffset overlapStartsAt,
-        DateTimeOffset overlapEndsAt)
-    {
-        First = first;
-        Second = second;
-        OverlapStartsAt = overlapStartsAt;
-        OverlapEndsAt = overlapEndsAt;
-    }
-
-    public CalendarEventViewModel First { get; }
-
-    public CalendarEventViewModel Second { get; }
-
-    public DateTimeOffset OverlapStartsAt { get; }
-
-    public DateTimeOffset OverlapEndsAt { get; }
-
-    public string Summary => $"{First.Summary} overlaps {Second.Summary}";
-
-    public string TimeLabel => $"{OverlapStartsAt.LocalDateTime:MMM d, HH:mm} - {OverlapEndsAt.LocalDateTime:HH:mm}";
-
-    public string DetailLabel =>
-        $"{First.TimeLabel} and {Second.TimeLabel}. {First.AvailabilityLabel}; {Second.AvailabilityLabel}.";
-
-    public string AccessibilityLabel =>
-        $"Calendar availability conflict. {Summary}. Overlap {TimeLabel}. {DetailLabel}";
-
-    public bool Includes(CalendarEventViewModel calendarEvent) =>
-        string.Equals(First.OccurrenceKey, calendarEvent.OccurrenceKey, StringComparison.Ordinal) ||
-        string.Equals(Second.OccurrenceKey, calendarEvent.OccurrenceKey, StringComparison.Ordinal);
-}
-
-public sealed class CalendarReminderAlertViewModel
-{
-    public CalendarReminderAlertViewModel(
-        string key,
-        CalendarEventViewModel calendarEvent,
-        int minutesBefore,
-        DateTimeOffset reminderAtUtc,
-        DateTimeOffset nowUtc,
-        bool isDelivered)
-    {
-        Key = key;
-        Event = calendarEvent;
-        MinutesBefore = minutesBefore;
-        ReminderAtUtc = reminderAtUtc.ToUniversalTime();
-        NowUtc = nowUtc.ToUniversalTime();
-        IsDelivered = isDelivered;
-    }
-
-    public string Key { get; }
-
-    public CalendarEventViewModel Event { get; }
-
-    public int MinutesBefore { get; }
-
-    public DateTimeOffset ReminderAtUtc { get; }
-
-    public DateTimeOffset NowUtc { get; }
-
-    public bool IsDelivered { get; }
-
-    public bool IsDue => ReminderAtUtc <= NowUtc;
-
-    public string Summary => Event.Summary;
-
-    public string EventTimeLabel => Event.TimeLabel;
-
-    public string ReminderLeadLabel => MinutesBefore == 0
-        ? "At start"
-        : $"{ReminderOffsetLabel(MinutesBefore)} before";
-
-    public string StatusLabel => IsDelivered
-        ? "Notified"
-        : IsDue
-            ? "Due now"
-            : $"Upcoming {ReminderAtUtc.ToLocalTime():MMM d, HH:mm}";
-
-    public string DetailLabel => $"{ReminderLeadLabel}; {EventTimeLabel}";
-
-    public string NotificationTitle => $"Tapal reminder: {Summary}";
-
-    public string NotificationBody => $"{EventTimeLabel}. {ReminderLeadLabel}.";
-
-    public string AccessibilityLabel =>
-        $"Calendar reminder {Summary}. {StatusLabel}. {DetailLabel}.";
-
-    private static string ReminderOffsetLabel(int minutes)
-    {
-        if (minutes % 1440 == 0)
-        {
-            var days = minutes / 1440;
-            return days == 1 ? "1 day" : $"{days} days";
-        }
-
-        if (minutes % 60 == 0)
-        {
-            var hours = minutes / 60;
-            return hours == 1 ? "1 hour" : $"{hours} hours";
-        }
-
-        return minutes == 1 ? "1 minute" : $"{minutes} minutes";
-    }
-}
-
-public sealed partial class CalendarEditorViewModel : ViewModelBase
-{
-    [ObservableProperty]
-    private string eventId = string.Empty;
-
-    [ObservableProperty]
-    private string uid = string.Empty;
-
-    [ObservableProperty]
-    private string summary = string.Empty;
-
-    [ObservableProperty]
-    private string startsAt = string.Empty;
-
-    [ObservableProperty]
-    private string endsAt = string.Empty;
-
-    [ObservableProperty]
-    private string location = string.Empty;
-
-    [ObservableProperty]
-    private string organizerEmail = string.Empty;
-
-    [ObservableProperty]
-    private string attendeeEmails = string.Empty;
-
-    [ObservableProperty]
-    private string recurrenceRule = string.Empty;
-
-    [ObservableProperty]
-    private string reminderMinutesBefore = string.Empty;
-
-    [ObservableProperty]
-    private string timeZoneId = string.Empty;
-
-    [ObservableProperty]
-    private string availabilityStatus = string.Empty;
-
-    [ObservableProperty]
-    private string recurrenceParentId = string.Empty;
-
-    [ObservableProperty]
-    private string recurrenceOriginalStartsAt = string.Empty;
-
-    public bool IsEditingExisting => !string.IsNullOrWhiteSpace(EventId);
-
-    public bool IsEditingRecurrenceException =>
-        !string.IsNullOrWhiteSpace(RecurrenceParentId) &&
-        !string.IsNullOrWhiteSpace(RecurrenceOriginalStartsAt);
-
-    public string AccessibilityLabel => IsEditingExisting
-        ? $"Edit calendar event {SummaryOrUntitled}"
-        : IsEditingRecurrenceException
-            ? $"Edit occurrence exception {SummaryOrUntitled}"
-            : "New calendar event editor";
-
-    public string HelpText => IsEditingExisting
-        ? "Update the selected local calendar event, then save the changes or delete the event."
-        : IsEditingRecurrenceException
-            ? "Save this occurrence as a local exception. The rest of the recurring series stays unchanged."
-        : "Create a local calendar event. Provider calendar sync and invite delivery are separate production work.";
-
-    public string SaveActionAccessibilityLabel => IsEditingExisting
-        ? "Save calendar event changes"
-        : IsEditingRecurrenceException
-            ? "Save occurrence exception"
-        : "Create calendar event";
-
-    public string SaveActionHelpText => IsEditingExisting
-        ? "Saves edits to the selected local calendar event."
-        : IsEditingRecurrenceException
-            ? "Creates a local one-off exception for this occurrence without changing provider calendars."
-        : "Creates a local calendar event draft in Tapal's calendar store.";
-
-    public string DeleteActionAccessibilityLabel => IsEditingExisting
-        ? $"Delete calendar event {SummaryOrUntitled}"
-        : "Delete selected calendar event";
-
-    public string DeleteActionHelpText => IsEditingExisting
-        ? "Deletes the selected local calendar event from Tapal's local calendar store."
-        : "Select an event from the event list before deleting.";
-
-    private string SummaryOrUntitled => string.IsNullOrWhiteSpace(Summary)
-        ? "Untitled event"
-        : Summary;
-
-    public void Reset(DateTimeOffset now)
-    {
-        EventId = string.Empty;
-        Uid = string.Empty;
-        Summary = string.Empty;
-        StartsAt = now.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
-        EndsAt = now.AddHours(1).LocalDateTime.ToString("yyyy-MM-dd HH:mm");
-        Location = string.Empty;
-        OrganizerEmail = string.Empty;
-        AttendeeEmails = string.Empty;
-        RecurrenceRule = string.Empty;
-        ReminderMinutesBefore = string.Empty;
-        TimeZoneId = string.Empty;
-        AvailabilityStatus = string.Empty;
-        RecurrenceParentId = string.Empty;
-        RecurrenceOriginalStartsAt = string.Empty;
-        OnPropertyChanged(nameof(IsEditingExisting));
-        OnPropertyChanged(nameof(IsEditingRecurrenceException));
-    }
-
-    public void Load(CalendarEvent calendarEvent)
-    {
-        Load(calendarEvent, calendarEvent.StartsAt, calendarEvent.EndsAt, calendarEvent.RecurrenceParentId, calendarEvent.RecurrenceOriginalStartsAt);
-    }
-
-    public void Load(CalendarEventViewModel occurrence)
-    {
-        if (occurrence.IsRecurrenceOccurrence && !occurrence.IsRecurrenceException)
-        {
-            Load(
-                occurrence.Event with { RecurrenceRule = null },
-                occurrence.OccurrenceStartsAt,
-                occurrence.OccurrenceEndsAt,
-                occurrence.Event.Id,
-                occurrence.OccurrenceStartsAt);
-            EventId = string.Empty;
-            return;
-        }
-
-        Load(occurrence.Event, occurrence.OccurrenceStartsAt, occurrence.OccurrenceEndsAt, occurrence.Event.RecurrenceParentId, occurrence.Event.RecurrenceOriginalStartsAt);
-    }
-
-    private void Load(
-        CalendarEvent calendarEvent,
-        DateTimeOffset startsAt,
-        DateTimeOffset endsAt,
-        string? recurrenceParentId,
-        DateTimeOffset? recurrenceOriginalStartsAt)
-    {
-        EventId = calendarEvent.Id;
-        Uid = calendarEvent.ExternalUid ?? string.Empty;
-        Summary = calendarEvent.Summary;
-        StartsAt = startsAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
-        EndsAt = endsAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
-        Location = calendarEvent.Location ?? string.Empty;
-        OrganizerEmail = calendarEvent.OrganizerEmail ?? string.Empty;
-        AttendeeEmails = string.Join(", ", calendarEvent.AttendeeEmails);
-        RecurrenceRule = calendarEvent.RecurrenceRule ?? string.Empty;
-        var reminderOffsets = NormalizeReminderOffsets(calendarEvent.ReminderOffsetsMinutesBefore, calendarEvent.ReminderMinutesBefore);
-        ReminderMinutesBefore = reminderOffsets.Count == 0
-            ? string.Empty
-            : string.Join(", ", reminderOffsets.Select(minutes => minutes.ToString(CultureInfo.InvariantCulture)));
-        TimeZoneId = calendarEvent.TimeZoneId ?? string.Empty;
-        AvailabilityStatus = calendarEvent.AvailabilityStatus ?? string.Empty;
-        RecurrenceParentId = recurrenceParentId ?? string.Empty;
-        RecurrenceOriginalStartsAt = recurrenceOriginalStartsAt?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) ?? string.Empty;
-        OnPropertyChanged(nameof(IsEditingExisting));
-        OnPropertyChanged(nameof(IsEditingRecurrenceException));
-    }
-
-    private static IReadOnlyList<int> NormalizeReminderOffsets(IReadOnlyList<int>? offsets, int? fallback)
-    {
-        var values = (offsets ?? [])
-            .Concat(fallback is { } minutes ? [minutes] : [])
-            .Where(minutes => minutes is >= 0 and <= 10080)
-            .Distinct()
-            .ToArray();
-        return values;
-    }
-
-    partial void OnEventIdChanged(string value) => NotifyCalendarEditorStateChanged();
-
-    partial void OnSummaryChanged(string value) => NotifyCalendarEditorStateChanged();
-
-    partial void OnRecurrenceParentIdChanged(string value) => NotifyCalendarEditorStateChanged();
-
-    partial void OnRecurrenceOriginalStartsAtChanged(string value) => NotifyCalendarEditorStateChanged();
-
-    private void NotifyCalendarEditorStateChanged()
-    {
-        OnPropertyChanged(nameof(IsEditingExisting));
-        OnPropertyChanged(nameof(IsEditingRecurrenceException));
-        OnPropertyChanged(nameof(AccessibilityLabel));
-        OnPropertyChanged(nameof(HelpText));
-        OnPropertyChanged(nameof(SaveActionAccessibilityLabel));
-        OnPropertyChanged(nameof(SaveActionHelpText));
-        OnPropertyChanged(nameof(DeleteActionAccessibilityLabel));
-        OnPropertyChanged(nameof(DeleteActionHelpText));
-    }
+        !requiresFullAccountRecoveryConfirmation
+            ? "Retries provider sync for this attachment when local content is missing and the file is allowed by the safety policy."
+            : IsRecoveryConfirmationArmed
+            ? "Confirm a full sync of the original account. The sync may also replay queued provider actions. This is not an attachment-only or read-only download."
+            : "Checks this attachment and its original account first. If content is missing, a separate confirmation is required before full account sync, which may replay queued provider actions.";
 }
 
 public sealed class ContactViewModel
 {
-    public ContactViewModel(Contact contact, ContactCard? card = null, SenderPreferenceViewModel? senderPreference = null)
+    private readonly Func<string?, bool>? isCachedProviderPhotoUri;
+
+    public ContactViewModel(
+        Contact contact,
+        ContactCard? card = null,
+        SenderPreferenceViewModel? senderPreference = null,
+        Func<string?, bool>? isCachedProviderPhotoUri = null)
     {
         Contact = contact;
         Card = card;
         SenderPreference = senderPreference;
+        this.isCachedProviderPhotoUri = isCachedProviderPhotoUri;
     }
 
     public Contact Contact { get; }
@@ -2439,14 +3648,14 @@ public sealed class ContactViewModel
 
     public Bitmap? AvatarPhotoSource => LoadAvatarPhotoSource();
 
-    public bool CanDisplayAvatarPhoto => AvatarIdentity.IsLocalPhotoReference(AvatarPhotoUri);
+    public bool CanDisplayAvatarPhoto => AvatarPhotoSource is not null;
 
     public bool ShowAvatarInitials => !CanDisplayAvatarPhoto;
 
     public string AvatarPhotoLabel => HasAvatarPhoto
         ? CanDisplayAvatarPhoto
             ? "Contact photo"
-            : "Provider photo available"
+            : "Photo unavailable locally"
         : "Initials avatar";
 
     public string AvatarAccessibilityLabel =>
@@ -2539,7 +3748,7 @@ public sealed class ContactViewModel
 
     public string LastMessageLabel => Card?.LastMessageAt is { } lastMessageAt
         ? $"Last message {lastMessageAt.LocalDateTime:MMM d, HH:mm}"
-        : "No recent message";
+        : Card is { RelatedMessageCount: > 0 } ? "Message dates unknown" : "No recent message";
 
     public string AccessibilityLabel =>
         $"{DisplayName}, {EmailLabel}, {FavoriteLabel}, {OrganizationLabel}, {NotesPreview}, {ProviderLinkLabel}, {AvatarPhotoLabel}, {SenderSafetyLabel}, {HistoryLabel}, {LastMessageLabel}";
@@ -2571,7 +3780,7 @@ public sealed class ContactViewModel
         }
 
         avatarPhotoSourceLoaded = true;
-        avatarPhotoSource = AvatarIdentity.TryLoadLocalPhoto(AvatarPhotoUri);
+        avatarPhotoSource = AvatarIdentity.TryLoadAdmittedPhoto(AvatarPhotoUri, isCachedProviderPhotoUri);
         return avatarPhotoSource;
     }
 }
@@ -2579,6 +3788,11 @@ public sealed class ContactViewModel
 public sealed class ContactMergeCandidateViewModel : ObservableObject
 {
     private ContactMergeSurvivorOptionViewModel? selectedSurvivor;
+    private long survivorSelectionRevision;
+
+    // A-B-A survivor choices revoke an older review even when the same card
+    // is selected again before its confirmation is invoked.
+    public long SurvivorSelectionRevision => survivorSelectionRevision;
 
     public ContactMergeCandidateViewModel(
         Contact primaryContact,
@@ -2609,20 +3823,43 @@ public sealed class ContactMergeCandidateViewModel : ObservableObject
         get => selectedSurvivor;
         set
         {
-            if (!SetProperty(ref selectedSurvivor, value))
-            {
-                return;
-            }
-
+            if (ReferenceEquals(selectedSurvivor, value)) return;
+            var originalRevision = survivorSelectionRevision;
+            var nextRevision = checked(originalRevision + 1);
+            // Revoke a prior approval before the first observable callback;
+            // even a throwing or reentrant setter is a newer choice attempt.
+            survivorSelectionRevision = nextRevision;
+            OnPropertyChanging(nameof(SelectedSurvivor));
+            // A changing observer may make a newer choice before this setter
+            // assigns its backing field. Do not restore the older choice.
+            if (survivorSelectionRevision != nextRevision) return;
+            selectedSurvivor = value;
+            OnPropertyChanged(nameof(SelectedSurvivor));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(SelectedSurvivorContact));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(SelectedSurvivorLabel));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(PrimaryName));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(PrimaryEmail));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(NonSurvivorContacts));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(DuplicateNames));
+            if (survivorSelectionRevision != nextRevision) return;
+            OnPropertyChanged(nameof(HasProviderConflict));
+            if (survivorSelectionRevision != nextRevision) return;
+            OnPropertyChanged(nameof(CanMerge));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(Detail));
+            if (survivorSelectionRevision != nextRevision) return;
+            OnPropertyChanged(nameof(ProviderLinkDetail));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(NextStep));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(AccessibilityLabel));
+            if (survivorSelectionRevision != nextRevision) return;
             OnPropertyChanged(nameof(AccessibilityHelpText));
         }
     }
@@ -2649,13 +3886,7 @@ public sealed class ContactMergeCandidateViewModel : ObservableObject
     public IReadOnlyList<Contact> AllContacts =>
         new[] { PrimaryContact }.Concat(DuplicateContacts).ToArray();
 
-    public string ResolutionKey =>
-        string.Join(
-            "|",
-            AllContacts
-                .Select(contact => contact.Id)
-                .Where(id => !string.IsNullOrWhiteSpace(id))
-                .OrderBy(id => id, StringComparer.Ordinal));
+    public string ResolutionKey => ContactMergeDecisionProvenance.CreateResolutionKey(AllContacts);
 
     public string DuplicateNames => string.Join(
         ", ",
@@ -2675,9 +3906,35 @@ public sealed class ContactMergeCandidateViewModel : ObservableObject
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
-    public int ProviderLinkCount => ProviderLinkIds.Count;
+    private IReadOnlyList<(string AccountId, string ProviderId)> ProviderBindings =>
+        AllContacts
+            .Where(contact => !string.IsNullOrWhiteSpace(contact.ExternalUid))
+            .Select(contact => (contact.SourceAccountId?.Trim() ?? string.Empty, contact.ExternalUid!.Trim()))
+            .Distinct()
+            .ToArray();
 
-    public bool HasProviderConflict => ProviderLinkCount > 1;
+    public int ProviderLinkCount => ProviderBindings.Count;
+
+    public bool HasProviderConflict
+    {
+        get
+        {
+            var bindings = ProviderBindings;
+            if (bindings.Any(binding => binding.AccountId.Length == 0) || bindings.Count > 1)
+            {
+                return true;
+            }
+
+            if (bindings.Count == 0)
+            {
+                return false;
+            }
+
+            var survivor = SelectedSurvivorContact;
+            return !string.Equals(survivor.SourceAccountId?.Trim(), bindings[0].AccountId, StringComparison.Ordinal) ||
+                !string.Equals(survivor.ExternalUid?.Trim(), bindings[0].ProviderId, StringComparison.Ordinal);
+        }
+    }
 
     public bool CanMerge => !HasProviderConflict;
 
@@ -2685,11 +3942,17 @@ public sealed class ContactMergeCandidateViewModel : ObservableObject
     {
         get
         {
+            if (ProviderBindings.Any(binding => binding.AccountId.Length == 0))
+            {
+                return "Provider conflict: a linked card has no proven source account. Keep these cards separate.";
+            }
+
             return ProviderLinkCount switch
             {
                 0 => "All matching cards are local-only.",
-                1 => "One provider link will be preserved on the merged local card and can be reviewed for explicit provider sync.",
-                _ => "Provider conflict: multiple provider links exist. Refresh provider contacts and choose the correct survivor before merging."
+                > 1 => "Provider conflict: multiple account-scoped links exist. Keep these cards separate.",
+                _ when HasProviderConflict => "Choose the provider-linked card as survivor before merging.",
+                _ => "The survivor's provider link will be preserved on the merged local card and can be reviewed for explicit provider sync."
             };
         }
     }
@@ -2733,177 +3996,6 @@ public sealed record ContactMergeSurvivorOptionViewModel(Contact Contact)
     public override string ToString() => Label;
 }
 
-internal static class AvatarIdentity
-{
-    private static readonly char[] InitialSplitters =
-    [
-        ' ',
-        '.',
-        '-',
-        '_',
-        '@',
-        '+',
-        '\'',
-        '"',
-        '(',
-        ')',
-        '[',
-        ']',
-        '{',
-        '}',
-        ',',
-        ';',
-        ':',
-        '/',
-        '<',
-        '>'
-    ];
-
-    private static readonly string[] Palette =
-    [
-        "#451911",
-        "#5A2118",
-        "#6B271C",
-        "#7B2D20",
-        "#8A3223",
-        "#9E3A26",
-        "#7C2B1F",
-        "#6A2419",
-        "#542018",
-        "#3B1510"
-    ];
-
-    public static string BuildInitials(string? displayName, string? emailAddress)
-    {
-        var source = string.IsNullOrWhiteSpace(displayName)
-            ? emailAddress
-            : displayName;
-        if (string.IsNullOrWhiteSpace(source))
-        {
-            return "@";
-        }
-
-        var emailLocalPart = source.IndexOf('@', StringComparison.Ordinal) is var atIndex && atIndex > 0
-            ? source[..atIndex]
-            : source;
-        var tokens = emailLocalPart
-            .Split(InitialSplitters, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(token => token.Any(char.IsLetterOrDigit))
-            .ToArray();
-        if (tokens.Length == 0)
-        {
-            return "@";
-        }
-
-        var initials = new StringBuilder(capacity: 2);
-        foreach (var token in tokens)
-        {
-            var character = token.FirstOrDefault(char.IsLetterOrDigit);
-            if (character == default)
-            {
-                continue;
-            }
-
-            initials.Append(char.ToUpperInvariant(character));
-            if (initials.Length == 2)
-            {
-                return initials.ToString();
-            }
-        }
-
-        if (initials.Length == 1)
-        {
-            var fallback = tokens[0].Skip(1).FirstOrDefault(char.IsLetterOrDigit);
-            if (fallback != default)
-            {
-                initials.Append(char.ToUpperInvariant(fallback));
-            }
-        }
-
-        return initials.Length == 0
-            ? "@"
-            : initials.ToString();
-    }
-
-    public static string StableColor(string seed)
-    {
-        if (string.IsNullOrWhiteSpace(seed))
-        {
-            return Palette[0];
-        }
-
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(seed.Trim().ToLowerInvariant()));
-        var index = BitConverter.ToUInt32(bytes, 0) % Palette.Length;
-        return Palette[index];
-    }
-
-    public static Bitmap? TryLoadLocalPhoto(string? photoUri)
-    {
-        if (string.IsNullOrWhiteSpace(photoUri))
-        {
-            return null;
-        }
-
-        try
-        {
-            var normalized = photoUri.Trim();
-            if (normalized.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
-            {
-                var comma = normalized.IndexOf(',', StringComparison.Ordinal);
-                if (comma < 0 ||
-                    !normalized[..comma].Contains(";base64", StringComparison.OrdinalIgnoreCase))
-                {
-                    return null;
-                }
-
-                var bytes = Convert.FromBase64String(normalized[(comma + 1)..]);
-                return new Bitmap(new MemoryStream(bytes));
-            }
-
-            var path = normalized.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
-                ? new Uri(normalized).LocalPath
-                : normalized;
-            return File.Exists(path)
-                ? new Bitmap(path)
-                : null;
-        }
-        catch (Exception exception) when (exception is FormatException or IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
-        {
-            return null;
-        }
-    }
-
-    public static bool IsLocalPhotoReference(string? photoUri)
-    {
-        if (string.IsNullOrWhiteSpace(photoUri))
-        {
-            return false;
-        }
-
-        var normalized = photoUri.Trim();
-        if (normalized.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) &&
-            normalized.Contains(";base64,", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (normalized.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                return File.Exists(new Uri(normalized).LocalPath);
-            }
-            catch (UriFormatException)
-            {
-                return false;
-            }
-        }
-
-        return !Uri.IsWellFormedUriString(normalized, UriKind.Absolute) &&
-            File.Exists(normalized);
-    }
-}
-
 public sealed class AiPriorityItemViewModel
 {
     public AiPriorityItemViewModel(AiPriorityInboxItem item)
@@ -2914,7 +4006,7 @@ public sealed class AiPriorityItemViewModel
         Score = item.Score;
         Reason = item.Reason;
         Preview = item.Message.BodyPreview;
-        DateLabel = item.Message.Date.LocalDateTime.ToString("MMM d, HH:mm");
+        DateLabel = item.Message.HasKnownDate ? item.Message.Date.LocalDateTime.ToString("MMM d, HH:mm") : "Unknown date";
         ConfidenceLabel = $"{item.ConfidencePercent}% confidence";
         SuggestedAction = item.SuggestedAction;
         SourceSummary = FormatSourceSummary(item.SourceMessages);
@@ -2974,6 +4066,11 @@ public sealed class LocalModelViewModel
         Health = descriptor.Health;
         MemoryEstimate = descriptor.MemoryEstimate;
         IsImported = descriptor.IsImported;
+        RegistrationPath = descriptor.RegistrationPath;
+        Sha256 = descriptor.Sha256;
+        VerifiedAtUtc = descriptor.VerifiedAtUtc;
+        CanVerify = descriptor.CanVerify;
+        CanForget = descriptor.CanForget;
     }
 
     public string Name { get; }
@@ -2990,17 +4087,37 @@ public sealed class LocalModelViewModel
 
     public bool IsImported { get; }
 
-    public bool IsReady => string.Equals(Health, "Ready", StringComparison.OrdinalIgnoreCase);
+    public string RegistrationPath { get; }
 
-    public string SourceLabel => IsImported ? "Added path" : "Model folder";
+    public string? Sha256 { get; }
+
+    public DateTimeOffset? VerifiedAtUtc { get; }
+
+    public bool CanVerify { get; }
+
+    public bool CanForget { get; }
+
+    public bool IsReady => string.Equals(Health, "Verified", StringComparison.OrdinalIgnoreCase);
+
+    public string SourceLabel => !IsImported
+        ? $"Discovered model file: {RegistrationPath}"
+        : string.Equals(RegistrationPath, Path, StringComparison.Ordinal)
+            ? $"Added model file: {RegistrationPath}"
+            : $"Added model folder: {RegistrationPath}";
 
     public string SizeLabel => FormatBytes(SizeBytes);
 
+    public string VerificationLabel => Sha256 is not null && VerifiedAtUtc is not null
+        ? $"SHA-256 {Sha256[..12]}; verified {VerifiedAtUtc.Value.ToLocalTime():g}"
+        : Health == "Needs verification"
+            ? "Verify this file before a local runtime can use it."
+            : "Verification is not current.";
+
     public string AccessibilityLabel =>
-        $"{Name}, {Health}, {Format}, {SourceLabel}, {SizeLabel}. {MemoryEstimate}";
+        $"{Name}, {Health}, {Format}, {SourceLabel}, {SizeLabel}. {MemoryEstimate}. {VerificationLabel}";
 
     public string AccessibilityHelpText =>
-        "Cataloged local model reference. Current Assistant workflows do not execute model weights yet; files stay on this device and references can be refreshed from the Local AI readiness controls.";
+        "Cataloged local model reference. Current Assistant workflows do not execute model weights yet. Verify recomputes its local fingerprint; Forget removes only Tapal's reference and never deletes the model file.";
 
     private static string FormatBytes(long sizeBytes)
     {
@@ -3033,7 +4150,7 @@ public sealed class AiSemanticSearchHitViewModel
         Preview = hit.Message.BodyPreview;
         Reason = hit.Reason;
         ScoreLabel = $"{hit.Score:P0} match";
-        DateLabel = hit.Message.Date.LocalDateTime.ToString("MMM d, HH:mm");
+        DateLabel = hit.Message.HasKnownDate ? hit.Message.Date.LocalDateTime.ToString("MMM d, HH:mm") : "Unknown date";
     }
 
     public string Subject { get; }
@@ -3055,6 +4172,12 @@ public sealed class AiSemanticSearchHitViewModel
         "Local semantic-search result. Open the message from the mailbox before taking mail actions.";
 }
 
+public sealed record CleaningPreferenceAccountOptionViewModel(string AccountId, string Label);
+
+public sealed record CleaningSavedChoiceViewModel(string AccountId, string GroupId, string Label);
+
+public sealed record CleaningLegacyChoiceViewModel(string Label);
+
 public sealed class CleaningGroupViewModel : ViewModelBase
 {
     private string learnedDecisionLabel = string.Empty;
@@ -3062,9 +4185,12 @@ public sealed class CleaningGroupViewModel : ViewModelBase
 
     public CleaningGroupViewModel(
         CleaningGroupCandidate group,
-        CleaningGroupPreference? preference = null)
+        CleaningGroupPreference? preference = null,
+        string? accountDisplayLabel = null)
     {
         Id = group.Id;
+        PreferenceGroupId = string.IsNullOrWhiteSpace(group.SourceGroupId) ? group.Id : group.SourceGroupId;
+        PreferenceRemovalGroupId = preference?.GroupId ?? PreferenceGroupId;
         Kind = group.Kind.ToString();
         Title = group.Title;
         Detail = group.Detail;
@@ -3089,10 +4215,19 @@ public sealed class CleaningGroupViewModel : ViewModelBase
         MailtoUnsubscribeOption = UnsubscribeOptions.FirstOrDefault(option => option.IsMailto);
         WebUnsubscribeOption = UnsubscribeOptions.FirstOrDefault(option => option.IsWeb);
         Samples = group.Samples.Select(sample => new CleaningMessageSampleViewModel(sample)).ToArray();
+        HasNoSafeSamples = Samples.Count == 0;
+        NoSafeSamplesLabel = group.ProtectedCount > 0
+            ? $"No safe representative samples are available. {group.ProtectedCount} protected message(s) are excluded; review the protected count and risk signals above."
+            : "No safe representative samples are available for this group.";
         CountLabel = group.Count == 1 ? "1 message" : $"{group.Count} messages";
         EligibilityLabel = BuildEligibilityLabel(group.EligibleCount, group.ProtectedCount);
-        ScopeLabel = $"{group.AccountCount} account(s), {group.FolderCount} folder(s)";
-        DateRangeLabel = $"{group.OldestMessageAt.LocalDateTime:MMM d, yyyy} - {group.NewestMessageAt.LocalDateTime:MMM d, yyyy}";
+        ScopeLabel = accountDisplayLabel is null
+            ? $"{group.AccountCount} account(s), {group.FolderCount} folder(s)"
+            : $"Account: {accountDisplayLabel}; {group.FolderCount} folder(s)";
+        DateRangeLabel = !group.HasKnownDates
+            ? "Unknown dates"
+            : $"{group.OldestMessageAt.LocalDateTime:MMM d, yyyy} - {group.NewestMessageAt.LocalDateTime:MMM d, yyyy}" +
+              (group.UnknownDateCount > 0 ? $" · {group.UnknownDateCount} unknown date(s)" : string.Empty);
         UnreadLabel = group.UnreadCount == 0 ? "No unread mail" : $"{group.UnreadCount} unread";
         SignalSummary = group.Signals.Count == 0 ? "No extra signals" : string.Join(", ", group.Signals);
         UnsubscribeActionSummary = group.UnsubscribeOptions.Count == 0
@@ -3131,11 +4266,11 @@ public sealed class CleaningGroupViewModel : ViewModelBase
 
         return preference.Kind switch
         {
-            CleaningGroupPreferenceKind.Keep => "Learned: keep for review",
-            CleaningGroupPreferenceKind.NeverSuggest => "Learned: hide from suggestions",
+            CleaningGroupPreferenceKind.Keep => "Saved for this account: keep for review",
+            CleaningGroupPreferenceKind.NeverSuggest => "Saved for this account: hide from suggestions",
             CleaningGroupPreferenceKind.AlwaysApplyAction when !string.IsNullOrWhiteSpace(preference.ActionLabel) =>
-                $"Learned: {preference.ActionLabel}",
-            CleaningGroupPreferenceKind.AlwaysApplyAction => "Learned: remember action",
+                $"Saved for this account: {preference.ActionLabel}",
+            CleaningGroupPreferenceKind.AlwaysApplyAction => "Saved for this account: remember action",
             _ => string.Empty
         };
     }
@@ -3150,18 +4285,24 @@ public sealed class CleaningGroupViewModel : ViewModelBase
         return preference.Kind switch
         {
             CleaningGroupPreferenceKind.Keep =>
-                "Saved locally: keep this group visible for review. Clear preferences to reverse it.",
+                "You chose to keep this group for this account. Clear the choice to reverse it.",
             CleaningGroupPreferenceKind.NeverSuggest =>
-                "Saved locally: hide this group from future Cleaning Assistant suggestions. Clear preferences to reverse it.",
+                "You chose to hide this group for this account. Clear the choice to reverse it.",
             CleaningGroupPreferenceKind.AlwaysApplyAction when !string.IsNullOrWhiteSpace(preference.ActionLabel) =>
-                $"Saved locally: suggest {preference.ActionLabel} for this group. Clear preferences to reverse it.",
+                $"You chose to suggest {preference.ActionLabel} for this account. Mail actions still need approval.",
             CleaningGroupPreferenceKind.AlwaysApplyAction =>
-                "Saved locally: remember the selected action for this group. Clear preferences to reverse it.",
+                "You chose to remember an action for this account. Mail actions still need approval.",
             _ => string.Empty
         };
     }
 
     public string Id { get; }
+
+    public string PreferenceGroupId { get; }
+
+    // Forget targets the actually displayed saved choice; new saves still
+    // use PreferenceGroupId and cannot inherit an older action scope.
+    public string PreferenceRemovalGroupId { get; }
 
     public string Kind { get; }
 
@@ -3314,6 +4455,10 @@ public sealed class CleaningGroupViewModel : ViewModelBase
     }
 
     public IReadOnlyList<CleaningMessageSampleViewModel> Samples { get; }
+
+    public bool HasNoSafeSamples { get; }
+
+    public string NoSafeSamplesLabel { get; }
 
     public string CountLabel { get; }
 
@@ -3486,31 +4631,29 @@ public sealed class CleaningMessageSampleViewModel
     {
         Subject = string.IsNullOrWhiteSpace(sample.Subject) ? "(No subject)" : sample.Subject;
         Sender = sample.Sender;
-        Preview = sample.Preview;
-        DateLabel = sample.Date.LocalDateTime.ToString("MMM d, HH:mm");
+        AccountLabel = $"Account: {sample.AccountId}";
+        DateLabel = sample.HasKnownDate ? sample.Date.LocalDateTime.ToString("MMM d, HH:mm") : "Unknown date";
         StateLabel = sample.IsRead ? "Read" : "Unread";
-        RiskLabel = sample.IsHighRisk
-            ? $"Protected: {string.Join(", ", sample.RiskFlags)}"
-            : "No protected signal";
+        MetadataLabel = $"{DateLabel} · {AccountLabel}";
     }
 
     public string Subject { get; }
 
     public string Sender { get; }
 
-    public string Preview { get; }
+    public string AccountLabel { get; }
 
     public string DateLabel { get; }
 
+    public string MetadataLabel { get; }
+
     public string StateLabel { get; }
 
-    public string RiskLabel { get; }
-
     public string AccessibilityLabel =>
-        $"{Subject}. {StateLabel}. From {Sender}. {RiskLabel}.";
+        $"{Subject}. {StateLabel}. From {Sender}. {MetadataLabel}.";
 
     public string AccessibilityHelpText =>
-        "Sample message used to explain why this cleanup group was suggested. Review it before approving any grouped cleanup decision.";
+        "Sample message metadata used to explain why this cleanup group was suggested. Review it before approving any grouped cleanup decision.";
 }
 
 public sealed partial class AiApprovalItemViewModel : ViewModelBase
@@ -3661,15 +4804,53 @@ public sealed class AiSourceMessageViewModel
 
 public sealed class RemoteMessageImageViewModel : ViewModelBase, IDisposable
 {
-    private Bitmap? image;
-    private string status;
-    private bool isLoading;
+    // The bitmap and every property derived from it move in one actor-owned
+    // snapshot. A notification can reenter selection, but it cannot observe
+    // the new bitmap with the previous loading/status/byte-count fields.
+    private sealed record Presentation(
+        Bitmap? Image, int LoadedBytes, bool IsLoading, string Status,
+        RemoteMessageDecodedBudget.Candidate? DecodedOwner);
+
+    // A callback may reenter another image action after storage has changed.
+    // Keep the undelivered property family with that exact snapshot so an
+    // equal-state action can finish a faulted notification without reviving
+    // an older snapshot or recursively notifying the same property.
+    private sealed class PendingPropertyNotifications(
+        Presentation snapshot, int remaining)
+    {
+        public Presentation Snapshot { get; } = snapshot;
+        public int Remaining { get; set; } = remaining;
+        public bool IsDraining { get; set; }
+        public Func<bool>? ReentrantRecoveryOwner { get; set; }
+        public bool ReentrantRecoveryAttempted { get; set; }
+    }
+
+    private static readonly string[] PresentationPropertyNames =
+    [
+        nameof(Image), nameof(LoadedBytes), nameof(IsLoading), nameof(Status),
+        nameof(HasImage), nameof(IsBlockedPlaceholderVisible),
+        nameof(CanRequestLoad), nameof(AccessibilityHelpText)
+    ];
+
+    private Presentation presentation;
+    private PendingPropertyNotifications? pendingPropertyNotifications;
+    private readonly object presentationStorageGate = new();
+    private bool disposed;
 
     public RemoteMessageImageViewModel(RemoteMessageImageSource source)
+        : this(source, new RemoteMessageDecodedBudget())
+    {
+    }
+
+    internal RemoteMessageImageViewModel(
+        RemoteMessageImageSource source, RemoteMessageDecodedBudget decodedBudget)
     {
         Source = source;
-        status = source.SafetyReason;
+        this.decodedBudget = decodedBudget;
+        presentation = new(null, 0, false, source.SafetyReason, null);
     }
+
+    private readonly RemoteMessageDecodedBudget decodedBudget;
 
     public RemoteMessageImageSource Source { get; }
 
@@ -3679,99 +4860,321 @@ public sealed class RemoteMessageImageViewModel : ViewModelBase, IDisposable
 
     public bool IsLikelyTracker => Source.IsLikelyTracker;
 
-    public bool CanRequestLoad => Source.CanLoad && !Source.IsLikelyTracker && !IsLoading;
-
-    public Bitmap? Image
+    public bool CanRequestLoad
     {
-        get => image;
-        private set
+        get
         {
-            if (ReferenceEquals(image, value))
-            {
-                return;
-            }
-
-            image?.Dispose();
-            SetProperty(ref image, value);
-            OnPropertyChanged(nameof(HasImage));
-            OnPropertyChanged(nameof(IsBlockedPlaceholderVisible));
+            var current = Volatile.Read(ref presentation);
+            return !Volatile.Read(ref disposed) && Source.CanLoad &&
+                !Source.IsLikelyTracker &&
+                !current.IsLoading && current.Image is null;
         }
     }
 
-    public bool HasImage => Image is not null;
+    public Bitmap? Image => Volatile.Read(ref presentation).Image;
 
-    public int LoadedBytes { get; private set; }
+    public bool HasImage => Volatile.Read(ref presentation).Image is not null;
 
-    public bool IsBlockedPlaceholderVisible => !HasImage;
+    public int LoadedBytes => Volatile.Read(ref presentation).LoadedBytes;
 
-    public string Status
-    {
-        get => status;
-        private set => SetProperty(ref status, value);
-    }
+    public bool IsBlockedPlaceholderVisible =>
+        Volatile.Read(ref presentation).Image is null;
 
-    public bool IsLoading
-    {
-        get => isLoading;
-        private set
-        {
-            if (SetProperty(ref isLoading, value))
-            {
-                OnPropertyChanged(nameof(CanRequestLoad));
-            }
-        }
-    }
+    public string Status => Volatile.Read(ref presentation).Status;
+
+    public bool IsLoading => Volatile.Read(ref presentation).IsLoading;
 
     public string AccessibilityLabel => Source.AccessibilityLabel;
 
-    public string AccessibilityHelpText =>
-        HasImage
-            ? $"Loaded remote image from {Host}."
-            : Status;
+    public string AccessibilityHelpText
+    {
+        get
+        {
+            var current = Volatile.Read(ref presentation);
+            return current.Image is not null
+                ? $"Loaded remote image from {Host}."
+                : current.Status;
+        }
+    }
 
     public void SetLoading()
     {
-        IsLoading = true;
-        Status = $"Loading a reviewed image from {Host}...";
-        OnPropertyChanged(nameof(AccessibilityHelpText));
+        _ = TrySetLoadingOwned(() => true);
     }
 
-    public void SetLoaded(Bitmap loadedImage, int loadedBytes, string detail)
+    // The remote producer owns a decoded bitmap until the actor reaches the
+    // exact image storage assignment. The callback transfers custody at that
+    // point, even if a later observer throws or selects another message.
+    internal bool TryAdoptLoaded(
+        Bitmap loadedImage, int loadedBytes, string detail,
+        Func<bool> stillOwns, Action adopted, out bool budgetRefused,
+        out RemoteMessageDecodedBudget.Candidate? candidateCustody)
     {
-        Image = loadedImage;
-        LoadedBytes = loadedBytes;
-        IsLoading = false;
-        Status = detail;
-        OnPropertyChanged(nameof(AccessibilityHelpText));
+        ArgumentNullException.ThrowIfNull(loadedImage);
+        ArgumentNullException.ThrowIfNull(stillOwns);
+        ArgumentNullException.ThrowIfNull(adopted);
+        budgetRefused = false;
+        candidateCustody = null;
+        if (!stillOwns()) return false;
+        if (!decodedBudget.TryReserve(loadedImage, out candidateCustody) ||
+            candidateCustody is null)
+        {
+            budgetRefused = true;
+            return false;
+        }
+        // The producer retains candidateCustody across any later hold/report
+        // await until this storage invokes adopted or the producer finally
+        // disposes the candidate. A rejected candidate is never uncharged
+        // while its bitmap is still alive.
+        return TryApplyOwned(
+            new(loadedImage, loadedBytes, false, detail, candidateCustody),
+            stillOwns, adopted);
+    }
+
+    internal bool TrySetLoadingOwned(Func<bool> stillOwns)
+    {
+        var current = Volatile.Read(ref presentation);
+        return TryApplyOwned(current with
+        {
+            IsLoading = true,
+            Status = $"Loading a reviewed image from {Host}..."
+        }, stillOwns);
+    }
+
+    internal bool TrySetUnavailableOwned(string detail, Func<bool> stillOwns)
+    {
+        return TryApplyOwned(new(null, 0, false, detail, null), stillOwns);
+    }
+
+    internal bool TryResetBlockedOwned(Func<bool> stillOwns) =>
+        TrySetUnavailableOwned(Source.SafetyReason, stillOwns);
+
+    private bool TryApplyOwned(
+        Presentation next, Func<bool> stillOwns, Action? adopted = null)
+    {
+        ArgumentNullException.ThrowIfNull(stillOwns);
+        if (Volatile.Read(ref disposed)) return false;
+        if (!stillOwns()) return false;
+        var prior = Volatile.Read(ref presentation);
+        var imageChanged = !ReferenceEquals(prior.Image, next.Image);
+        if (!imageChanged &&
+            !ReferenceEquals(prior.DecodedOwner, next.DecodedOwner))
+            return false;
+        var loadingChanged = prior.IsLoading != next.IsLoading;
+        var statusChanged = !string.Equals(prior.Status, next.Status,
+            StringComparison.Ordinal);
+        var bytesChanged = prior.LoadedBytes != next.LoadedBytes;
+        if (!imageChanged && !loadingChanged && !statusChanged && !bytesChanged)
+            return DrainCurrentPropertyNotifications(prior, stillOwns);
+
+        bool Before(string property)
+        {
+            OnPropertyChanging(property);
+            return stillOwns() && ReferenceEquals(Volatile.Read(ref presentation), prior);
+        }
+        if (imageChanged && !Before(nameof(Image))) return false;
+        if (loadingChanged && !Before(nameof(IsLoading))) return false;
+        if (statusChanged && !Before(nameof(Status))) return false;
+        if (bytesChanged && !Before(nameof(LoadedBytes))) return false;
+        if (!stillOwns() || !ReferenceEquals(Volatile.Read(ref presentation), prior))
+            return false;
+        var changedProperties =
+            (imageChanged ? (1 << 0) | (1 << 4) | (1 << 5) : 0) |
+            (bytesChanged ? 1 << 1 : 0) |
+            (loadingChanged ? 1 << 2 : 0) |
+            (statusChanged ? 1 << 3 : 0) |
+            ((imageChanged || loadingChanged) ? 1 << 6 : 0) |
+            ((imageChanged || statusChanged) ? 1 << 7 : 0);
+        if (pendingPropertyNotifications is { } pending &&
+            ReferenceEquals(pending.Snapshot, prior))
+            changedProperties |= pending.Remaining;
+        lock (presentationStorageGate)
+        {
+            if (disposed || !stillOwns() ||
+                !ReferenceEquals(Volatile.Read(ref presentation), prior) ||
+                (next.DecodedOwner is { } nextOwner &&
+                 !nextOwner.IsOwnedBy(decodedBudget)))
+                return false;
+            pendingPropertyNotifications =
+                new PendingPropertyNotifications(next, changedProperties);
+            Volatile.Write(ref presentation, next);
+            // This callback only marks producer custody as transferred; it
+            // does not notify observers. Retirement uses the same gate, so a
+            // concurrent Dispose cannot resurrect a stored image.
+            adopted?.Invoke();
+        }
+        if (imageChanged)
+        {
+            // Keep the old logical bytes reserved until its bitmap really
+            // retires; a newer detail can begin decoding in the meantime.
+            if (prior.DecodedOwner is { } priorOwner)
+                priorOwner.Dispose();
+            else
+                prior.Image?.Dispose();
+        }
+        return DrainCurrentPropertyNotifications(next, stillOwns);
+    }
+
+    private bool DrainCurrentPropertyNotifications(
+        Presentation expected, Func<bool> stillOwns)
+    {
+        if (!ReferenceEquals(Volatile.Read(ref presentation), expected)) return false;
+        var pending = pendingPropertyNotifications;
+        if (pending is null || !ReferenceEquals(pending.Snapshot, expected))
+            return stillOwns();
+        // An equal-state B reentering A's notification is held. A still owes
+        // the current snapshot's tail even if B superseded A's operation.
+        if (pending.IsDraining)
+        {
+            pending.ReentrantRecoveryOwner = stillOwns;
+            return false;
+        }
+        pending.IsDraining = true;
+        try
+        {
+            for (var index = 0; index < PresentationPropertyNames.Length; index++)
+            {
+                if (!ReferenceEquals(Volatile.Read(ref presentation), expected) ||
+                    !ReferenceEquals(pendingPropertyNotifications, pending))
+                    return false;
+                var propertyBit = 1 << index;
+                if ((pending.Remaining & propertyBit) == 0) continue;
+                // Retire the bit only after the callback returns. A thrown
+                // observer leaves this property available to the next
+                // actor-owned equal-state recovery attempt.
+                OnPropertyChanged(PresentationPropertyNames[index]);
+                if (!ReferenceEquals(Volatile.Read(ref presentation), expected) ||
+                    !ReferenceEquals(pendingPropertyNotifications, pending))
+                    return false;
+                pending.Remaining &= ~propertyBit;
+            }
+            if (ReferenceEquals(pendingPropertyNotifications, pending))
+                pendingPropertyNotifications = null;
+            return stillOwns() &&
+                ReferenceEquals(Volatile.Read(ref presentation), expected);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // If B entered on A's callback and A's observer then threw, B
+            // could not drain the same receipt while A was inside it. Make
+            // one bounded attempt under B's current owner before preserving
+            // A's original callback fault for its actor publication receipt.
+            var recoveryOwner = pending.ReentrantRecoveryOwner;
+            pending.ReentrantRecoveryOwner = null;
+            pending.IsDraining = false;
+            if (!pending.ReentrantRecoveryAttempted && recoveryOwner is not null &&
+                ReferenceEquals(Volatile.Read(ref presentation), expected) &&
+                ReferenceEquals(pendingPropertyNotifications, pending))
+            {
+                pending.ReentrantRecoveryAttempted = true;
+                try
+                {
+                    if (recoveryOwner())
+                        _ = DrainCurrentPropertyNotifications(expected, recoveryOwner);
+                }
+                catch (Exception retryError) when (retryError is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        $"Reentrant image notification recovery held: {retryError.GetType().Name}");
+                }
+            }
+            throw;
+        }
+        finally
+        {
+            pending.IsDraining = false;
+        }
     }
 
     public void SetUnavailable(string detail)
     {
-        Image = null;
-        LoadedBytes = 0;
-        IsLoading = false;
-        Status = detail;
-        OnPropertyChanged(nameof(AccessibilityHelpText));
+        _ = TrySetUnavailableOwned(detail, () => true);
     }
 
     public void ResetBlocked()
     {
-        Image = null;
-        LoadedBytes = 0;
-        IsLoading = false;
-        Status = Source.SafetyReason;
-        OnPropertyChanged(nameof(AccessibilityHelpText));
+        _ = TryResetBlockedOwned(() => true);
     }
+
+    private Presentation? unconfirmedRetiredPresentation;
+    private Exception? remoteRetirementFailure;
+    internal bool HasUnconfirmedRetiredPresentation => unconfirmedRetiredPresentation is not null;
+    internal Exception? RemoteRetirementFailure => remoteRetirementFailure;
 
     public void Dispose()
     {
-        Image = null;
-        LoadedBytes = 0;
+        Presentation prior;
+        lock (presentationStorageGate)
+        {
+            if (disposed)
+            {
+                if (remoteRetirementFailure is { } priorFailure)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(priorFailure).Throw();
+                return;
+            }
+            prior = Volatile.Read(ref presentation);
+            if (prior.DecodedOwner is not null || prior.Image is not null)
+                unconfirmedRetiredPresentation = prior;
+            try
+            {
+                disposed = true;
+                Interlocked.Exchange(ref presentation,
+                    new Presentation(null, 0, false, Source.SafetyReason, null));
+                pendingPropertyNotifications = null;
+            }
+            catch (Exception error) { remoteRetirementFailure ??= error; throw; }
+        }
+        try
+        {
+            if (prior.DecodedOwner is { } priorOwner) priorOwner.Dispose();
+            else prior.Image?.Dispose();
+            unconfirmedRetiredPresentation = null;
+        }
+        catch (Exception error) { remoteRetirementFailure ??= error; throw; }
     }
 }
 
 public sealed class MessageDetailViewModel
 {
+    private const int MaximumRemoteContentWitnessHtmlCharacters = 1_000_000;
+    private const int MaximumRemoteContentWitnessSenderCharacters = 8_192;
+
+    // This is an ephemeral same-process witness. It retains only a digest of
+    // the original HTML, normalized sender and usable-projection state.
+    internal static string? CreateRemoteContentWitness(MailMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (message.HtmlBody?.Length > MaximumRemoteContentWitnessHtmlCharacters ||
+            message.Summary.From.Length > MaximumRemoteContentWitnessSenderCharacters)
+            return null;
+
+        var normalizedSender = SenderPreferenceService.NormalizeEmail(message.Summary.From);
+        if (normalizedSender.Length > MaximumRemoteContentWitnessSenderCharacters) return null;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> versionAndProjection = stackalloc byte[2];
+        versionAndProjection[0] = 1;
+        versionAndProjection[1] = message.HasUsableProjection ? (byte)1 : (byte)0;
+        hash.AppendData(versionAndProjection);
+        AppendWitnessField(hash, normalizedSender);
+        AppendWitnessField(hash, message.HtmlBody);
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    private static void AppendWitnessField(IncrementalHash hash, string? value)
+    {
+        Span<byte> header = stackalloc byte[5];
+        header[0] = value is null ? (byte)0 : (byte)1;
+        BinaryPrimitives.WriteInt32LittleEndian(header[1..], value?.Length ?? 0);
+        hash.AppendData(header);
+        if (value is null) return;
+        const int chunkCharacters = 4_096;
+        for (var offset = 0; offset < value.Length; offset += chunkCharacters)
+        {
+            var length = Math.Min(chunkCharacters, value.Length - offset);
+            hash.AppendData(MemoryMarshal.AsBytes(value.AsSpan(offset, length)));
+        }
+    }
+
     public static MessageDetailViewModel Empty { get; } =
         new(
             messageId: string.Empty,
@@ -3821,8 +5224,16 @@ public sealed class MessageDetailViewModel
         IReadOnlyList<RemoteMessageImageViewModel> remoteImages,
         IReadOnlyList<AttachmentViewModel> attachments,
         IReadOnlyList<MessageRowViewModel> threadMessages,
-        IReadOnlyList<MessageLabelViewModel> labels)
+        IReadOnlyList<MessageLabelViewModel> labels,
+        ProviderContentObservation? contentObservation = null,
+        bool hasUsableProjection = false,
+        bool htmlDisplayLimited = false,
+        bool interactiveContentLimited = false)
     {
+        ContentObservation = contentObservation ?? ProviderContentObservation.LegacyUnobserved;
+        HasUsableProjection = hasUsableProjection;
+        HtmlDisplayLimited = htmlDisplayLimited;
+        InteractiveContentLimited = interactiveContentLimited;
         MessageId = messageId;
         Subject = subject;
         From = from;
@@ -3848,7 +5259,61 @@ public sealed class MessageDetailViewModel
         Labels = labels;
     }
 
+    // Same-message view hint only. A copied/portable DTO never reissues raw-MIME evidence.
+    public MailImportance RecordedImportance { get; init; } = MailImportance.Unknown;
+
+    public RecordedMailImportanceViewModel ImportanceIndicator =>
+        RecordedMailImportanceViewModel.For(RecordedImportance);
+
+    public ProviderContentObservation ContentObservation { get; }
+
+    public bool HasUsableProjection { get; }
+
+    public bool HtmlDisplayLimited { get; }
+
+    public bool InteractiveContentLimited { get; }
+
+    public bool HasReaderContentNotice => HtmlDisplayLimited || InteractiveContentLimited;
+
+    public string HtmlDisplayNotice =>
+        (HtmlDisplayLimited
+            ? "The HTML version is too large or complex to display safely. The plain-text version is shown when available; use the raw source for full content."
+            : string.Empty) +
+        (InteractiveContentLimited
+            ? (HtmlDisplayLimited ? " " : string.Empty) +
+              "Tapal may have omitted links or remote images because the message exceeded the reader's size, time, or item limits. Review the raw source for full content."
+            : string.Empty);
+
+    public string ContentStatus => HasUsableProjection ? string.Empty :
+        "Message content is unavailable. The original may still be exported as EML.";
+
     public string MessageId { get; }
+
+    // Set by the coherent selected-message reader. A detail with no stamp is
+    // not authority for later ID-based content or state effects.
+    public string? AccountId { get; init; }
+
+    public string? LocalIncarnationToken { get; init; }
+
+    // Null is a fail-closed witness (including oversized source HTML).
+    internal string? RemoteContentWitness { get; init; }
+
+    // Opaque digest of the exact body/recipients/attachment projection read for this detail.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? SelectedOriginalContentWitness { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? SelectedOriginalAccountIncarnationId { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal LocalArchiveMessageSource? LocalArchiveSource { get; init; }
+
+    // A Smart Address copy keeps the same reviewed source and exact image
+    // objects. Other reader details receive a new lineage at construction.
+    internal object RemoteContentLineage { get; init; } = new();
+
+    // Captured with the coherent reader snapshot; never displayed or serialized.
+    internal string? RawPointerWitness { get; init; }
 
     public string Subject { get; }
 
@@ -3877,6 +5342,11 @@ public sealed class MessageDetailViewModel
 
     public string DateLabel { get; }
 
+    public string ReaderMetaLine =>
+        string.IsNullOrWhiteSpace(FromDisplay) ? DateLabel
+        : string.IsNullOrWhiteSpace(DateLabel) ? FromDisplay
+        : $"{FromDisplay} · to You · {DateLabel}";
+
     public string PlainTextBody { get; }
 
     public string SafeHtmlText { get; }
@@ -3892,6 +5362,15 @@ public sealed class MessageDetailViewModel
     public string MessageHeaders { get; }
 
     public string RawSource { get; }
+
+    public MailReaderRawStatus RawMimeStatus { get; init; } = MailReaderRawStatus.AbsentPointer;
+
+    public bool HasRawDisplayLimitNotice =>
+        RawMimeStatus == MailReaderRawStatus.NotLoadedAtDisplayLimit;
+
+    public string RawDisplayLimitNotice => HasRawDisplayLimitNotice
+        ? "Raw source was not shown within the 64 MiB reader limit. The original bytes have not been verified here; the current EML export may also be unavailable."
+        : string.Empty;
 
     public string AccessibilitySummary { get; }
 
@@ -3938,8 +5417,10 @@ public sealed partial class ComposeDraftViewModel : ViewModelBase
 {
     public ComposeDraftViewModel()
     {
+        Attachments = new ComposerAttachmentCollection(this);
         Attachments.CollectionChanged += (_, _) =>
         {
+            Interlocked.Increment(ref editRevision);
             OnPropertyChanged(nameof(HasAttachments));
             OnPropertyChanged(nameof(AttachmentSummary));
             OnPropertyChanged(nameof(AttachmentSizeSummary));
@@ -3947,25 +5428,182 @@ public sealed partial class ComposeDraftViewModel : ViewModelBase
         };
     }
 
-    [ObservableProperty]
     private string from = string.Empty;
-
-    [ObservableProperty]
     private string to = string.Empty;
-
-    [ObservableProperty]
     private string cc = string.Empty;
-
-    [ObservableProperty]
     private string bcc = string.Empty;
-
-    [ObservableProperty]
     private string subject = string.Empty;
-
-    [ObservableProperty]
     private string body = string.Empty;
+    private long fromRevision, toRevision, ccRevision, bccRevision;
+    private long subjectRevision, bodyRevision, editRevision;
+    private int clearInProgress;
 
-    public ObservableCollection<ComposerAttachmentViewModel> Attachments { get; } = [];
+    internal long EditRevision => Interlocked.Read(ref editRevision);
+
+    public string From
+    {
+        get => from;
+        set => TrySetComposerField(ref from, ref fromRevision, value, nameof(From));
+    }
+
+    public string To
+    {
+        get => to;
+        set => TrySetComposerField(ref to, ref toRevision, value, nameof(To));
+    }
+
+    public string Cc
+    {
+        get => cc;
+        set => TrySetComposerField(ref cc, ref ccRevision, value, nameof(Cc));
+    }
+
+    public string Bcc
+    {
+        get => bcc;
+        set => TrySetComposerField(ref bcc, ref bccRevision, value, nameof(Bcc));
+    }
+
+    public string Subject
+    {
+        get => subject;
+        set => TrySetComposerField(ref subject, ref subjectRevision, value, nameof(Subject));
+    }
+
+    public string Body
+    {
+        get => body;
+        set => TrySetComposerField(ref body, ref bodyRevision, value, nameof(Body));
+    }
+
+    internal Func<bool>? NotificationContinuation { get; private set; }
+
+
+    private ComposerRecipientDefaultsState? recipientDefaults;
+    private long recipientDefaultsRevision;
+    private bool recipientDefaultsSourceObserved;
+    internal bool HasObservedRecipientDefaultsSource => recipientDefaultsSourceObserved;
+    private long recipientDefaultsCcRevision = -1;
+    private long recipientDefaultsBccRevision = -1;
+    public ComposerRecipientDefaultsState? RecipientDefaults => recipientDefaults;
+    internal long CcEditRevision => Interlocked.Read(ref ccRevision);
+    internal long BccEditRevision => Interlocked.Read(ref bccRevision);
+
+    internal ComposerRecipientDefaultsState? CaptureRecipientDefaults() => recipientDefaults is not { } source ? null : source with
+    {
+        CcEdited = source.CcEdited || CcEditRevision != recipientDefaultsCcRevision || Cc != source.CcApplied,
+        BccEdited = source.BccEdited || BccEditRevision != recipientDefaultsBccRevision || Bcc != source.BccApplied
+    };
+
+    // Same original draft input custody and equal-attempt intent. This is data
+    // on this editor, not another draft/session owner or a recipient parser.
+    internal bool TrySetRecipientDefaultsOwned(ComposerRecipientDefaultsState? value, Func<bool> owns, bool observedSource = false)
+    {
+        if (!TryEnterComposerInput()) return false;
+        long intent = 0;
+        try
+        {
+            intent = Interlocked.Increment(ref recipientDefaultsRevision);
+            Interlocked.Increment(ref editRevision);
+            if (!owns()) return false;
+            bool Current() => Interlocked.Read(ref recipientDefaultsRevision) == intent && owns();
+            OnPropertyChanging(nameof(RecipientDefaults));
+            if (IsOrdinaryCloseInputSealed || !Current()) return false;
+            recipientDefaults = value;
+            // This editor-local fact is never serialized or restored as authority.
+            recipientDefaultsSourceObserved = value is not null && observedSource;
+            recipientDefaultsCcRevision = value is { CcEdited: false } && Cc == value.CcApplied ? CcEditRevision : -1;
+            recipientDefaultsBccRevision = value is { BccEdited: false } && Bcc == value.BccApplied ? BccEditRevision : -1;
+            var previous = NotificationContinuation;
+            NotificationContinuation = Current;
+            try { OnPropertyChanged(nameof(RecipientDefaults)); }
+            finally { NotificationContinuation = previous; }
+            return Current() && ReferenceEquals(recipientDefaults, value);
+        }
+        catch
+        {
+            if (value is not null && Interlocked.Read(ref recipientDefaultsRevision) == intent && ReferenceEquals(recipientDefaults, value))
+                recipientDefaults = value with { RequiresReview = true };
+            throw;
+        }
+        finally { ExitComposerInput(); }
+    }
+
+    // Action owners can reserve a complete draft step before PropertyChanging.
+    // The ordinary public setters retain their existing binding contract.
+    internal bool TrySetFromOwned(string value, Func<bool> owns) =>
+        TrySetComposerField(ref from, ref fromRevision, value, nameof(From), owns);
+
+    internal bool TrySetToOwned(string value, Func<bool> owns) =>
+        TrySetComposerField(ref to, ref toRevision, value, nameof(To), owns);
+
+    internal bool TrySetCcOwned(string value, Func<bool> owns) =>
+        TrySetComposerField(ref cc, ref ccRevision, value, nameof(Cc), owns);
+
+    internal bool TrySetSubjectOwned(string value, Func<bool> owns) =>
+        TrySetComposerField(ref subject, ref subjectRevision, value, nameof(Subject), owns);
+
+    internal bool TrySetBodyOwned(string value, Func<bool> owns) =>
+        TrySetComposerField(ref body, ref bodyRevision, value, nameof(Body), owns);
+
+    // Recovery uses the SAME field setter for ordinary and owned application.
+    // The closed product field set includes Bcc without a second mutation path.
+    internal bool TrySetRecoveryField(string property, string value, Func<bool>? owns = null) => property switch
+    {
+        nameof(From) => TrySetComposerField(ref from, ref fromRevision, value, property, owns),
+        nameof(To) => TrySetComposerField(ref to, ref toRevision, value, property, owns),
+        nameof(Cc) => TrySetComposerField(ref cc, ref ccRevision, value, property, owns),
+        nameof(Bcc) => TrySetComposerField(ref bcc, ref bccRevision, value, property, owns),
+        nameof(Subject) => TrySetComposerField(ref subject, ref subjectRevision, value, property, owns),
+        nameof(Body) => TrySetComposerField(ref body, ref bodyRevision, value, property, owns),
+        _ => throw new ArgumentOutOfRangeException(nameof(property))
+    };
+
+    // A nested setter owns its latest intent even when its value is equal.
+    // Conditional clear additionally refuses an unrelated field/attachment
+    // edit during a synchronous notification. This is not a cross-thread
+    // atomic editor transaction; the caller still owns its actor and draft.
+    private bool TrySetComposerField(
+        ref string storage, ref long revision, string value, string property,
+        Func<bool>? ownerCurrent = null)
+    {
+        if (!TryEnterComposerInput()) return false;
+        try
+        {
+            var intent = Interlocked.Increment(ref revision);
+            Interlocked.Increment(ref editRevision);
+            if (ownerCurrent is not null && !ownerCurrent()) return false;
+            if (string.Equals(storage, value, StringComparison.Ordinal))
+                return Interlocked.Read(ref revision) == intent &&
+                    (ownerCurrent is null || ownerCurrent());
+            OnPropertyChanging(property);
+            if (IsOrdinaryCloseInputSealed) return false;
+            if (ownerCurrent is not null && !ownerCurrent()) return false;
+            if (Interlocked.Read(ref revision) != intent) return false;
+            storage = value;
+            var previousContinuation = NotificationContinuation;
+            NotificationContinuation = ownerCurrent is null ? null : () =>
+                ReadComposerFieldRevision(property) == intent && ownerCurrent();
+            try { OnPropertyChanged(property); }
+            finally { NotificationContinuation = previousContinuation; }
+            return Interlocked.Read(ref revision) == intent &&
+                string.Equals(storage, value, StringComparison.Ordinal) &&
+                (ownerCurrent is null || ownerCurrent());
+        }
+        finally { ExitComposerInput(); }
+    }
+    private long ReadComposerFieldRevision(string property) => property switch
+    {
+        nameof(From) => Interlocked.Read(ref fromRevision),
+        nameof(To) => Interlocked.Read(ref toRevision),
+        nameof(Cc) => Interlocked.Read(ref ccRevision),
+        nameof(Bcc) => Interlocked.Read(ref bccRevision),
+        nameof(Subject) => Interlocked.Read(ref subjectRevision),
+        nameof(Body) => Interlocked.Read(ref bodyRevision),
+        _ => -1
+    };
+
+    public ObservableCollection<ComposerAttachmentViewModel> Attachments { get; }
 
     public bool HasAttachments => Attachments.Count > 0;
 
@@ -3981,14 +5619,38 @@ public sealed partial class ComposeDraftViewModel : ViewModelBase
 
     public bool HasLargeAttachments => Attachments.Any(attachment => attachment.IsLarge);
 
-    public void Clear()
+    public void Clear() => _ = TryClearOwned(static () => true);
+
+    internal bool TryClearOwned(Func<bool> ownerCurrent)
     {
-        To = string.Empty;
-        Cc = string.Empty;
-        Bcc = string.Empty;
-        Subject = string.Empty;
-        Body = string.Empty;
-        Attachments.Clear();
+        ArgumentNullException.ThrowIfNull(ownerCurrent);
+        if (Interlocked.CompareExchange(ref clearInProgress, 1, 0) != 0)
+            return false;
+        try
+        {
+            var expectedEdit = Interlocked.Read(ref editRevision);
+            bool OwnsClear() => ownerCurrent() &&
+                Interlocked.Read(ref editRevision) == expectedEdit;
+            bool ClearField(ref string storage, ref long revision, string property)
+            {
+                if (!OwnsClear()) return false;
+                expectedEdit = unchecked(expectedEdit + 1);
+                return TrySetComposerField(ref storage, ref revision,
+                    string.Empty, property, OwnsClear);
+            }
+            if (!ClearField(ref to, ref toRevision, nameof(To)) ||
+                !ClearField(ref cc, ref ccRevision, nameof(Cc)) ||
+                !ClearField(ref bcc, ref bccRevision, nameof(Bcc)) ||
+                !ClearField(ref subject, ref subjectRevision, nameof(Subject)) ||
+                !ClearField(ref body, ref bodyRevision, nameof(Body)) ||
+                !OwnsClear()) return false;
+            expectedEdit = unchecked(expectedEdit + 1);
+            if (!TrySetRecipientDefaultsOwned(null, OwnsClear)) return false;
+            expectedEdit = unchecked(expectedEdit + 1);
+            Attachments.Clear();
+            return OwnsClear();
+        }
+        finally { Interlocked.Exchange(ref clearInProgress, 0); }
     }
 }
 
@@ -4051,7 +5713,11 @@ public sealed class ComposerIdentityViewModel
         string source,
         string signatureText,
         bool canSend = true,
-        string? disabledReason = null)
+        string? disabledReason = null,
+        MailProviderKind? providerKind = null,
+        string? accountIncarnationId = null,
+        MailIdentityRecipientDefaults? recipientDefaults = null,
+        bool recipientDefaultsUnavailable = false)
     {
         Id = id;
         AccountId = accountId;
@@ -4061,11 +5727,22 @@ public sealed class ComposerIdentityViewModel
         SignatureText = signatureText;
         CanSend = canSend;
         DisabledReason = disabledReason;
+        ProviderKind = providerKind;
+        AccountIncarnationId = accountIncarnationId;
+        RecipientDefaults = recipientDefaults;
+        RecipientDefaultsUnavailable = recipientDefaultsUnavailable;
     }
+
+    public MailIdentityRecipientDefaults? RecipientDefaults { get; }
+    public bool RecipientDefaultsUnavailable { get; }
 
     public string Id { get; }
 
     public string AccountId { get; }
+
+    public string? AccountIncarnationId { get; }
+
+    public MailProviderKind? ProviderKind { get; }
 
     public string DisplayName { get; }
 
@@ -4126,6 +5803,7 @@ public sealed class MailReminderViewModel
 {
     public MailReminderViewModel(MailReminder reminder)
     {
+        Snapshot = MailReminderSnapshot.Capture(reminder);
         Id = reminder.Id;
         MessageId = reminder.MessageId;
         AccountId = reminder.AccountId;
@@ -4136,6 +5814,8 @@ public sealed class MailReminderViewModel
         Note = reminder.Note;
         NotifiedAtUtc = reminder.NotifiedAtUtc;
     }
+
+    public MailReminderSnapshot Snapshot { get; }
 
     public string Id { get; }
 
@@ -4277,818 +5957,6 @@ public sealed partial class ComposerAttachmentViewModel : ViewModelBase
     private void Remove() => removeAction?.Invoke(this);
 }
 
-public sealed partial class OnboardingViewModel : ViewModelBase
-{
-    private static readonly ProviderProfile GmailOAuthProviderProfile = new(
-        "gmail",
-        "Gmail",
-        new MailServerEndpoint(string.Empty, 0, MailTransportSecurity.SslTls),
-        new MailServerEndpoint(string.Empty, 0, MailTransportSecurity.SslTls),
-        [MailAuthenticationKind.OAuth2Bearer],
-        "Secure Google sign-in. Tapal never asks you to paste an OAuth token.");
-
-    private static readonly ProviderProfile MicrosoftOAuthProviderProfile = new(
-        "microsoft-graph",
-        "Outlook / Microsoft 365",
-        new MailServerEndpoint(string.Empty, 0, MailTransportSecurity.SslTls),
-        new MailServerEndpoint(string.Empty, 0, MailTransportSecurity.SslTls),
-        [MailAuthenticationKind.OAuth2Bearer],
-        "Secure Microsoft sign-in for Outlook.com, Hotmail, and Microsoft 365.");
-
-    private static readonly ProviderProfile CustomProviderProfile = new(
-        "custom-imap-smtp",
-        "Custom IMAP/SMTP",
-        new MailServerEndpoint(string.Empty, 993, MailTransportSecurity.SslTls),
-        new MailServerEndpoint(string.Empty, 587, MailTransportSecurity.StartTls),
-        [MailAuthenticationKind.BasicPassword, MailAuthenticationKind.AppPassword, MailAuthenticationKind.OAuth2Bearer],
-        "Enter the IMAP and SMTP settings from your mail host.");
-
-    private static readonly IReadOnlyList<ProviderProfile> ProviderChoices =
-        new[] { GmailOAuthProviderProfile, MicrosoftOAuthProviderProfile }
-            .Concat(WellKnownProviderProfiles.All.Where(profile => profile.Id != "outlook-imap"))
-            .Concat(new[] { CustomProviderProfile })
-            .ToArray();
-
-    private static readonly ProviderProfile DefaultProviderProfile = CustomProviderProfile;
-
-    private bool credentialUserNameWasEdited;
-    private bool isSyncingCredentialUserName;
-    private bool isSyncingProviderChoice;
-
-    public OnboardingViewModel()
-    {
-        SyncSelectedProviderChoice(SelectedProvider.Id);
-        RefreshProviderDiagnostics();
-    }
-
-    public IReadOnlyList<ProviderProfile> ProviderOptions { get; } = ProviderChoices;
-
-    public IReadOnlyList<ProviderSetupChoiceViewModel> ProviderChoiceCards { get; } =
-    [
-        new("gmail", "Gmail", "Sign in with Google. No server settings or pasted tokens.", "Secure sign-in"),
-        new("microsoft-graph", "Outlook / Microsoft", "Sign in with Microsoft for Outlook.com, Hotmail, and Microsoft 365.", "Secure sign-in"),
-        new("icloud", "iCloud", "Apple Mail accounts can use an app-specific password when required.", "App password"),
-        new("yahoo", "Yahoo", "Yahoo Mail can use app password or guided sign-in where available.", "App password"),
-        new("fastmail", "Fastmail", "Fastmail accounts can use the provider's app-password flow.", "App password"),
-        new("godaddy-professional", "GoDaddy", "GoDaddy Professional Email and hosted business mail.", "Hosted mail"),
-        new("custom-imap-smtp", "Other mail host", "Use this only when Tapal cannot detect your provider.", "More options", IsManualSetup: true)
-    ];
-
-    public string ProviderSupportSummary => HasUsableEmailAddress
-        ? "Tapal supports Gmail, Outlook, Microsoft 365, iCloud, Yahoo, Fastmail, GoDaddy, hosted mail, and custom domains; mail-service details stay guided from here."
-        : "Use the email address people already send to. Tapal will choose the simplest setup path after the address looks valid.";
-
-    public string SetupGuideStageLabel
-    {
-        get
-        {
-            if (IsProviderDiagnosticsPanelVisible)
-            {
-                return "Check";
-            }
-
-            if (IsManualServerSettingsVisible)
-            {
-                return "Advanced";
-            }
-
-            if (HasUsableEmailAddress && IsManualServerEntry)
-            {
-                return "Details";
-            }
-
-            if (IsAdvancedServerSettingsOpen)
-            {
-                return "Options";
-            }
-
-            if (HasUsableEmailAddress)
-            {
-                return "Sign in";
-            }
-
-            return "Email";
-        }
-    }
-
-    public string SetupGuideTitle => SetupGuideStageLabel switch
-    {
-        "Check" => "Review the setup check only if you asked for it",
-        "Advanced" => "Use mail-host details only for custom providers",
-        "Details" => "Use mail-host details only if needed",
-        "Options" => "Service options are open",
-        "Sign in" => "Use the recommended sign-in path",
-        _ => "Start with one email address"
-    };
-
-    public string SetupGuideDetail
-    {
-        get
-        {
-            if (IsProviderDiagnosticsPanelVisible)
-            {
-                return "Setup checks summarize the current path without exposing message content. They stay hidden during normal setup.";
-            }
-
-            if (IsManualServerSettingsVisible)
-            {
-                return "Incoming and outgoing servers are for custom mail hosts. Gmail, Outlook, iCloud, Yahoo, Fastmail, and other known providers should not require this screen first.";
-            }
-
-            if (IsAdvancedServerSettingsOpen)
-            {
-                return "You can choose a provider or authentication method here, then return to the simpler sign-in view when you are done.";
-            }
-
-            if (!HasUsableEmailAddress)
-            {
-                return "Tapal needs only the address first. Mail-service choices, sign-in guidance, and setup checks wait until they are useful.";
-            }
-
-            return IsManualServerEntry
-                ? "Tapal did not find a simple hosted path yet. Continue only if you have setup details from your mail provider, or choose another mail service."
-                : $"{SelectedMailServiceLabel} is recognized. Tapal keeps advanced details hidden and asks for the smallest sign-in detail needed.";
-        }
-    }
-
-    public string SetupGuideNextStep
-    {
-        get
-        {
-            if (IsProviderDiagnosticsPanelVisible)
-            {
-                return "Next: review any warning, then test again or connect when the path is clear.";
-            }
-
-            if (IsManualServerSettingsVisible)
-            {
-                return "Next: enter the incoming and outgoing mail details exactly as your mail host provides them.";
-            }
-
-            if (IsAdvancedServerSettingsOpen)
-            {
-                return "Next: choose a mail service. Use Other mail host only when Tapal cannot recognize the provider.";
-            }
-
-            if (!HasUsableEmailAddress)
-            {
-                return "Next: type the address you already use.";
-            }
-
-            return IsManualServerEntry
-                ? "Next: open service options if you have mail-host details."
-                : IsNativeOAuthProvider
-                    ? $"Next: continue to {SelectedMailServiceLabel} in your browser."
-                : "Next: add the sign-in detail for this provider.";
-        }
-    }
-
-    public string SetupGuideSafetyNote => !HasUsableEmailAddress && !IsAdvancedServerSettingsOpen
-        ? "Tapal will not ask for passwords or mail-service details before the address looks valid."
-        : IsNativeOAuthProvider
-            ? "Your provider handles the password in its browser page. Tapal stores the resulting session securely on this device."
-            : "Sign-in secrets and mail-service details stay on this device; setup checks and audit summaries avoid message bodies.";
-
-    public string SetupGuideAccessibilityLabel =>
-        $"Account setup guide. Stage: {SetupGuideStageLabel}. {SetupGuideTitle}. {SetupGuideNextStep}";
-
-    public IReadOnlyList<OnboardingSetupGuideStepViewModel> SetupGuideSteps
-    {
-        get
-        {
-            var hasEmail = HasUsableEmailAddress;
-            var hasRecommendation = hasEmail && !IsAdvancedServerSettingsOpen && !IsManualServerEntry;
-            var signInVisible = IsCredentialEntryVisible;
-            var advancedVisible = IsAdvancedServerSettingsOpen || IsProviderDiagnosticsPanelVisible;
-            var customDetailsNeeded = hasEmail && IsManualServerEntry;
-
-            return
-            [
-                BuildSetupGuideStep("01", "Email", hasEmail, !hasEmail, "One address starts detection."),
-                BuildSetupGuideStep("02", "Recommendation", hasEmail, false, "Tapal picks the calmest mail-service path."),
-                BuildSetupGuideStep("03", "Sign in", signInVisible && !hasRecommendation && !IsManualServerSettingsVisible, hasRecommendation, "Only the needed credential is shown."),
-                BuildSetupGuideStep("04", "Advanced", advancedVisible || customDetailsNeeded, IsAdvancedServerSettingsOpen || customDetailsNeeded, "Mail-service details and setup checks stay optional.")
-            ];
-        }
-    }
-
-    public bool IsSetupGuideTimelineVisible =>
-        HasUsableEmailAddress || IsAdvancedServerSettingsOpen || IsProviderDiagnosticsPanelVisible;
-
-    public IReadOnlyList<MailAuthenticationKind> AuthenticationOptions { get; } =
-        Enum.GetValues<MailAuthenticationKind>();
-
-    public IReadOnlyList<MailTransportSecurity> SecurityOptions { get; } =
-        Enum.GetValues<MailTransportSecurity>();
-
-    [ObservableProperty]
-    private ProviderProfile selectedProvider = DefaultProviderProfile;
-
-    [ObservableProperty]
-    private MailAuthenticationKind selectedAuthenticationKind = DefaultProviderProfile.SupportedAuthentication[0];
-
-    [ObservableProperty]
-    private string displayName = string.Empty;
-
-    [ObservableProperty]
-    private string emailAddress = string.Empty;
-
-    [ObservableProperty]
-    private string identityName = string.Empty;
-
-    [ObservableProperty]
-    private string aliasList = string.Empty;
-
-    [ObservableProperty]
-    private string credentialUserName = string.Empty;
-
-    [ObservableProperty]
-    private string secret = string.Empty;
-
-    [ObservableProperty]
-    private string incomingHost = DefaultProviderProfile.Imap.Host;
-
-    [ObservableProperty]
-    private string incomingPort = DefaultProviderProfile.Imap.Port.ToString();
-
-    [ObservableProperty]
-    private MailTransportSecurity incomingSecurity = DefaultProviderProfile.Imap.Security;
-
-    [ObservableProperty]
-    private string outgoingHost = DefaultProviderProfile.Smtp.Host;
-
-    [ObservableProperty]
-    private string outgoingPort = DefaultProviderProfile.Smtp.Port.ToString();
-
-    [ObservableProperty]
-    private MailTransportSecurity outgoingSecurity = DefaultProviderProfile.Smtp.Security;
-
-    [ObservableProperty]
-    private int maxMessagesPerFolder = 250;
-
-    [ObservableProperty]
-    private bool downloadBodies = true;
-
-    [ObservableProperty]
-    private bool isAdvancedServerSettingsOpen;
-
-    [ObservableProperty]
-    private bool isProviderDiagnosticsVisible;
-
-    [ObservableProperty]
-    private string providerRecommendation = "Enter your email and Tapal will suggest the calmest setup path.";
-
-    [ObservableProperty]
-    private string providerDiagnosticsSummary = string.Empty;
-
-    [ObservableProperty]
-    private ProviderSetupChoiceViewModel? selectedProviderChoice;
-
-    public ObservableCollection<ProviderDiagnosticItemViewModel> ProviderDiagnostics { get; } = [];
-
-    public string ProviderNotes => SelectedProvider.Notes;
-
-    public bool HasUsableEmailAddress =>
-        !string.IsNullOrWhiteSpace(EmailAddress) &&
-        EmailAddress.Contains('@', StringComparison.Ordinal);
-
-    public bool IsProviderSelectionVisible => HasUsableEmailAddress || IsAdvancedServerSettingsOpen;
-
-    public bool IsProviderChoiceCardsVisible => IsProviderSelectionVisible && IsAdvancedServerSettingsOpen;
-
-    public bool IsCredentialEntryVisible => HasUsableEmailAddress || IsAdvancedServerSettingsOpen;
-
-    public bool IsNativeOAuthProvider =>
-        SelectedProvider.Id is "gmail" or "microsoft-graph";
-
-    public bool IsSecretEntryVisible => IsCredentialEntryVisible && !IsNativeOAuthProvider;
-
-    public string ConnectAccountLabel => SelectedProvider.Id switch
-    {
-        "gmail" => "Continue with Google",
-        "microsoft-graph" => "Continue with Microsoft",
-        _ => "Connect Account"
-    };
-
-    public bool IsSetupRecommendationVisible => HasUsableEmailAddress && !IsAdvancedServerSettingsOpen;
-
-    public bool IsAuthenticationSummaryVisible => IsCredentialEntryVisible && !IsAdvancedServerSettingsOpen;
-
-    public bool IsAuthenticationOptionsVisible => IsCredentialEntryVisible && IsAdvancedServerSettingsOpen;
-
-    public bool IsManualServerEntry =>
-        string.Equals(SelectedProvider.Id, CustomProviderProfile.Id, StringComparison.OrdinalIgnoreCase);
-
-    public bool IsManualServerSettingsVisible => IsAdvancedServerSettingsOpen && IsManualServerEntry;
-
-    public string ManualServerCardTitle => "Other mail host details";
-
-    public string ManualServerCardDetail =>
-        "Use this only when your mail provider gives you incoming and outgoing server settings. Common Gmail, Outlook, iCloud, Yahoo, Fastmail, and GoDaddy accounts should stay on the recommended sign-in path.";
-
-    public string ManualServerIncomingSummary => string.IsNullOrWhiteSpace(IncomingHost)
-        ? "Incoming mail host not entered yet"
-        : $"Incoming mail: {IncomingHost.Trim()}:{IncomingPort.Trim()}";
-
-    public string ManualServerOutgoingSummary => string.IsNullOrWhiteSpace(OutgoingHost)
-        ? "Outgoing mail host not entered yet"
-        : $"Outgoing mail: {OutgoingHost.Trim()}:{OutgoingPort.Trim()}";
-
-    public string ManualServerSecuritySummary =>
-        $"Security: incoming {FriendlySecurityLabel(IncomingSecurity)}, outgoing {FriendlySecurityLabel(OutgoingSecurity)}";
-
-    public string ManualServerReadinessLabel =>
-        string.IsNullOrWhiteSpace(IncomingHost) || string.IsNullOrWhiteSpace(OutgoingHost)
-            ? "Waiting for host details"
-            : "Ready for setup check";
-
-    public string ManualServerAccessibilityLabel =>
-        $"{ManualServerCardTitle}. {ManualServerReadinessLabel}. {ManualServerIncomingSummary}. {ManualServerOutgoingSummary}. {ManualServerSecuritySummary}";
-
-    public string ProviderSummaryTitle => IsManualServerEntry
-        ? "Details needed from your mail host"
-        : "Recommended setup path";
-
-    private string SelectedMailServiceLabel => SelectedProviderChoice?.Title ?? SelectedProvider.DisplayName;
-
-    public string ProviderPathSummary => !HasUsableEmailAddress
-        ? "Start with the address you already use."
-        : IsManualServerEntry
-            ? "Tapal can still connect this mailbox. Open service options only if your mail host gives you incoming and outgoing details."
-            : SelectedAuthenticationKind == MailAuthenticationKind.OAuth2Bearer
-                ? "Tapal found a secure sign-in path. Advanced mail-service details stay hidden unless sign-in needs attention."
-                : "Tapal found the mail service. Use the password type shown below; advanced details stay hidden unless setup needs attention.";
-
-    public string AuthenticationChoiceLabel => SelectedAuthenticationKind switch
-    {
-        MailAuthenticationKind.OAuth2Bearer => "Secure sign-in",
-        MailAuthenticationKind.AppPassword => "App password",
-        MailAuthenticationKind.BasicPassword => "Password",
-        _ => SelectedAuthenticationKind.ToString()
-    };
-
-    public string CredentialHelpText => SelectedAuthenticationKind switch
-    {
-        MailAuthenticationKind.OAuth2Bearer when IsNativeOAuthProvider =>
-            "Tapal will open your provider's secure sign-in page. Your password is entered only with Google or Microsoft, never into Tapal.",
-        MailAuthenticationKind.OAuth2Bearer =>
-            "Use the secure sign-in method supported by your mail host. Manual OAuth configuration is available only in service options.",
-        MailAuthenticationKind.AppPassword =>
-            "Use the app password from your mail service. Tapal stores it locally and uses it only to sync this account.",
-        MailAuthenticationKind.BasicPassword =>
-            "Use the password your mail host allows for mail apps. Tapal stores it locally and uses it only to sync this account.",
-        _ =>
-            "Use the sign-in detail required by your mail service. Tapal stores it locally and uses it only to sync this account."
-    };
-
-    public bool IsProviderRecoveryGuidanceVisible => IsCredentialEntryVisible;
-
-    public string ProviderRecoveryTitle => SelectedProvider.Id switch
-    {
-        "gmail" => "Continue securely with Google",
-        "microsoft-graph" => "Continue securely with Microsoft",
-        "gmail-imap" => "Use Google sign-in first",
-        "outlook-imap" or "godaddy-microsoft-365" => "Use Microsoft sign-in first",
-        "icloud" => "Use an Apple app-specific password",
-        "yahoo" => "Use a Yahoo app password",
-        "fastmail" => "Use a Fastmail app password",
-        "godaddy-professional" => "Use GoDaddy's sign-in method",
-        "custom-imap-smtp" => "Use your mail host's setup details",
-        _ => SelectedAuthenticationKind switch
-        {
-            MailAuthenticationKind.AppPassword => "Use a provider app password",
-            MailAuthenticationKind.OAuth2Bearer => "Use secure sign-in first",
-            _ => "Use your provider's mail password"
-        }
-    };
-
-    public string ProviderRecoveryPrimaryText => SelectedProvider.Id switch
-    {
-        "gmail" =>
-            "Tapal opens Google in your browser and receives only the permission result. It stores refreshable access securely on this Mac.",
-        "microsoft-graph" =>
-            "Tapal opens Microsoft in your browser and receives only the permission result. Your organization may ask an administrator to approve mail access.",
-        "gmail-imap" =>
-            "Tapal's production path is Sign in with Google. App passwords stay as a fallback only when secure sign-in is not available.",
-        "outlook-imap" or "godaddy-microsoft-365" =>
-            "Tapal's production path is Microsoft sign-in for Outlook.com and Microsoft 365. Some organizations may ask an admin to approve mail access.",
-        "icloud" =>
-            "Create an app-specific password at account.apple.com under Sign-In and Security, then paste it into Tapal.",
-        "yahoo" =>
-            "Create an app password from Yahoo Account Security, then paste the generated one-time password into Tapal.",
-        "fastmail" =>
-            "Create a Fastmail app password in Settings, Privacy & Security, Connected apps & API tokens, then choose mail access.",
-        "godaddy-professional" =>
-            "Use the password or app password your GoDaddy mailbox allows. If sending fails, confirm authenticated SMTP is enabled for the mailbox.",
-        "custom-imap-smtp" =>
-            "Keep your provider's help page nearby for incoming server, outgoing server, ports, security, and password type.",
-        _ => SelectedAuthenticationKind switch
-        {
-            MailAuthenticationKind.AppPassword =>
-                "Create the app password in your mail provider's security settings, then paste it into Tapal.",
-            MailAuthenticationKind.OAuth2Bearer =>
-                "Use the provider's secure sign-in path first. Tapal will keep advanced mail-service details hidden unless sign-in needs attention.",
-            _ =>
-                "Use the password your mail host allows for desktop mail apps."
-        }
-    };
-
-    public string ProviderRecoverySecondaryText => SelectedProvider.Id switch
-    {
-        "gmail" =>
-            "You can cancel before approval. Tapal does not create the account until Google completes secure sign-in.",
-        "microsoft-graph" =>
-            "You can cancel before approval. Tapal does not create the account until Microsoft completes secure sign-in.",
-        "gmail-imap" =>
-            "If you must use an app password, Google requires 2-Step Verification and may hide the option for work, school, security-key-only, or Advanced Protection accounts.",
-        "outlook-imap" or "godaddy-microsoft-365" =>
-            "If IMAP is disabled by policy, Tapal should guide a Microsoft reconnect instead of asking you to debug server settings.",
-        "icloud" =>
-            "Changing your Apple Account password revokes app-specific passwords, so Tapal should ask for a new one if sync stops.",
-        "yahoo" =>
-            "If Yahoo does not show the option, try a browser you normally use without private browsing; Yahoo controls eligibility.",
-        "fastmail" =>
-            "Fastmail uses one password per third-party app, so you can revoke Tapal without changing your main password.",
-        "godaddy-professional" =>
-            "Microsoft 365 hosted accounts should use the Microsoft sign-in path when it is available.",
-        "custom-imap-smtp" =>
-            "Tapal will hide these details again after setup so the mailbox feels simple day to day.",
-        _ => SelectedAuthenticationKind switch
-        {
-            MailAuthenticationKind.AppPassword =>
-                "If the provider rejects the password, create a fresh app password and paste it once.",
-            MailAuthenticationKind.OAuth2Bearer =>
-                "If sign-in expires later, Tapal should show a reconnect prompt instead of a technical error.",
-            _ =>
-                "If the provider rejects the password, check whether it requires an app password for third-party mail apps."
-        }
-    };
-
-    public bool IsProviderDiagnosticsPromptVisible => HasUsableEmailAddress && !IsNativeOAuthProvider;
-
-    public bool IsProviderDiagnosticsPanelVisible => IsProviderDiagnosticsVisible && HasUsableEmailAddress;
-
-    public string ProviderSelectionStatus =>
-        !HasUsableEmailAddress
-            ? "Type your email to get the simplest setup path."
-            : IsManualServerEntry
-                ? "Other mail host selected. Tapal will guide mail-service details only when they are needed."
-                : $"{SelectedMailServiceLabel} selected. Tapal will ask only for the details needed to connect.";
-
-    public string SecretWatermark => SelectedAuthenticationKind switch
-    {
-        MailAuthenticationKind.OAuth2Bearer => "Secure sign-in token",
-        MailAuthenticationKind.AppPassword => "App password",
-        MailAuthenticationKind.BasicPassword => "Mail password",
-        _ => "Sign-in secret"
-    };
-
-    private static OnboardingSetupGuideStepViewModel BuildSetupGuideStep(
-        string number,
-        string label,
-        bool isReady,
-        bool isCurrent,
-        string detail)
-    {
-        var state = isCurrent
-            ? "Now"
-            : isReady
-                ? "Ready"
-                : "Later";
-
-        return new OnboardingSetupGuideStepViewModel(
-            number,
-            label,
-            state,
-            detail,
-            isCurrent,
-            isReady);
-    }
-
-    private static string FriendlySecurityLabel(MailTransportSecurity security) => security switch
-    {
-        MailTransportSecurity.SslTls => "SSL/TLS",
-        MailTransportSecurity.StartTls => "STARTTLS",
-        MailTransportSecurity.None => "none",
-        _ => security.ToString()
-    };
-
-    private void NotifySetupGuideChanged()
-    {
-        OnPropertyChanged(nameof(SetupGuideStageLabel));
-        OnPropertyChanged(nameof(SetupGuideTitle));
-        OnPropertyChanged(nameof(SetupGuideDetail));
-        OnPropertyChanged(nameof(SetupGuideNextStep));
-        OnPropertyChanged(nameof(SetupGuideSafetyNote));
-        OnPropertyChanged(nameof(SetupGuideAccessibilityLabel));
-        OnPropertyChanged(nameof(SetupGuideSteps));
-        OnPropertyChanged(nameof(IsSetupGuideTimelineVisible));
-    }
-
-    private void NotifyManualServerCardChanged()
-    {
-        OnPropertyChanged(nameof(ManualServerCardTitle));
-        OnPropertyChanged(nameof(ManualServerCardDetail));
-        OnPropertyChanged(nameof(ManualServerIncomingSummary));
-        OnPropertyChanged(nameof(ManualServerOutgoingSummary));
-        OnPropertyChanged(nameof(ManualServerSecuritySummary));
-        OnPropertyChanged(nameof(ManualServerReadinessLabel));
-        OnPropertyChanged(nameof(ManualServerAccessibilityLabel));
-    }
-
-    partial void OnSelectedProviderChanged(ProviderProfile value)
-    {
-        IncomingHost = value.Imap.Host;
-        IncomingPort = value.Imap.Port.ToString();
-        IncomingSecurity = value.Imap.Security;
-        OutgoingHost = value.Smtp.Host;
-        OutgoingPort = value.Smtp.Port.ToString();
-        OutgoingSecurity = value.Smtp.Security;
-        SelectedAuthenticationKind = value.SupportedAuthentication[0];
-        OnPropertyChanged(nameof(ProviderNotes));
-        OnPropertyChanged(nameof(IsManualServerEntry));
-        OnPropertyChanged(nameof(IsManualServerSettingsVisible));
-        OnPropertyChanged(nameof(ProviderSelectionStatus));
-        OnPropertyChanged(nameof(ProviderSummaryTitle));
-        OnPropertyChanged(nameof(ProviderPathSummary));
-        OnPropertyChanged(nameof(IsNativeOAuthProvider));
-        OnPropertyChanged(nameof(IsSecretEntryVisible));
-        OnPropertyChanged(nameof(ConnectAccountLabel));
-        NotifyManualServerCardChanged();
-        NotifyProviderRecoveryGuidanceChanged();
-        NotifySetupGuideChanged();
-        SyncSelectedProviderChoice(value.Id);
-        RefreshProviderDiagnostics();
-    }
-
-    partial void OnSelectedProviderChoiceChanged(ProviderSetupChoiceViewModel? value)
-    {
-        if (isSyncingProviderChoice || value is null)
-        {
-            return;
-        }
-
-        var provider = ProviderOptions.FirstOrDefault(
-            item => string.Equals(item.Id, value.ProviderId, StringComparison.OrdinalIgnoreCase));
-        if (provider is null)
-        {
-            return;
-        }
-
-        SelectedProvider = provider;
-        if (value.IsManualSetup)
-        {
-            IsAdvancedServerSettingsOpen = true;
-        }
-    }
-
-    partial void OnSelectedAuthenticationKindChanged(MailAuthenticationKind value)
-    {
-        OnPropertyChanged(nameof(SecretWatermark));
-        OnPropertyChanged(nameof(AuthenticationChoiceLabel));
-        OnPropertyChanged(nameof(CredentialHelpText));
-        OnPropertyChanged(nameof(ProviderPathSummary));
-        NotifyProviderRecoveryGuidanceChanged();
-        NotifySetupGuideChanged();
-        RefreshProviderDiagnostics();
-    }
-
-    partial void OnEmailAddressChanged(string value)
-    {
-        SyncCredentialUserName(value);
-        OnPropertyChanged(nameof(HasUsableEmailAddress));
-        OnPropertyChanged(nameof(IsProviderSelectionVisible));
-        OnPropertyChanged(nameof(IsProviderChoiceCardsVisible));
-        OnPropertyChanged(nameof(IsCredentialEntryVisible));
-        OnPropertyChanged(nameof(IsSecretEntryVisible));
-        OnPropertyChanged(nameof(IsSetupRecommendationVisible));
-        OnPropertyChanged(nameof(IsAuthenticationSummaryVisible));
-        OnPropertyChanged(nameof(IsAuthenticationOptionsVisible));
-        OnPropertyChanged(nameof(ProviderSupportSummary));
-        OnPropertyChanged(nameof(ProviderSelectionStatus));
-        OnPropertyChanged(nameof(ProviderSummaryTitle));
-        OnPropertyChanged(nameof(ProviderPathSummary));
-        NotifyProviderRecoveryGuidanceChanged();
-        NotifySetupGuideChanged();
-
-        if (string.IsNullOrWhiteSpace(value) || !value.Contains('@', StringComparison.Ordinal))
-        {
-            ProviderRecommendation = "Enter your email and Tapal will suggest the calmest setup path.";
-            IsProviderDiagnosticsVisible = false;
-            OnPropertyChanged(nameof(IsProviderDiagnosticsPromptVisible));
-            OnPropertyChanged(nameof(IsProviderDiagnosticsPanelVisible));
-            NotifySetupGuideChanged();
-            RefreshProviderDiagnostics();
-            return;
-        }
-
-        var discovery = ProviderProfileResolver.Discover(value);
-        var setup = ProviderProfileResolver.Resolve(value);
-        var provider = ResolveSetupProvider(discovery, setup);
-        ProviderRecommendation = BuildProviderRecommendation(discovery, setup, provider);
-
-        if (provider is not null && provider != SelectedProvider)
-        {
-            SelectedProvider = provider;
-        }
-
-        OnPropertyChanged(nameof(ProviderSelectionStatus));
-        OnPropertyChanged(nameof(IsProviderDiagnosticsPromptVisible));
-        OnPropertyChanged(nameof(IsProviderDiagnosticsPanelVisible));
-        NotifySetupGuideChanged();
-
-        RefreshProviderDiagnostics();
-    }
-
-    partial void OnIsAdvancedServerSettingsOpenChanged(bool value)
-    {
-        OnPropertyChanged(nameof(IsProviderSelectionVisible));
-        OnPropertyChanged(nameof(IsProviderChoiceCardsVisible));
-        OnPropertyChanged(nameof(IsCredentialEntryVisible));
-        OnPropertyChanged(nameof(IsSecretEntryVisible));
-        OnPropertyChanged(nameof(IsSetupRecommendationVisible));
-        OnPropertyChanged(nameof(IsAuthenticationSummaryVisible));
-        OnPropertyChanged(nameof(IsAuthenticationOptionsVisible));
-        OnPropertyChanged(nameof(IsManualServerSettingsVisible));
-        OnPropertyChanged(nameof(ProviderPathSummary));
-        NotifyManualServerCardChanged();
-        NotifyProviderRecoveryGuidanceChanged();
-        NotifySetupGuideChanged();
-    }
-
-    partial void OnIsProviderDiagnosticsVisibleChanged(bool value)
-    {
-        OnPropertyChanged(nameof(IsProviderDiagnosticsPanelVisible));
-        NotifySetupGuideChanged();
-    }
-
-    partial void OnIncomingHostChanged(string value)
-    {
-        NotifyManualServerCardChanged();
-        RefreshProviderDiagnostics();
-    }
-
-    partial void OnIncomingPortChanged(string value)
-    {
-        NotifyManualServerCardChanged();
-        RefreshProviderDiagnostics();
-    }
-
-    partial void OnIncomingSecurityChanged(MailTransportSecurity value)
-    {
-        NotifyManualServerCardChanged();
-        RefreshProviderDiagnostics();
-    }
-
-    partial void OnOutgoingHostChanged(string value)
-    {
-        NotifyManualServerCardChanged();
-        RefreshProviderDiagnostics();
-    }
-
-    partial void OnOutgoingPortChanged(string value)
-    {
-        NotifyManualServerCardChanged();
-        RefreshProviderDiagnostics();
-    }
-
-    partial void OnOutgoingSecurityChanged(MailTransportSecurity value)
-    {
-        NotifyManualServerCardChanged();
-        RefreshProviderDiagnostics();
-    }
-
-    private void RefreshProviderDiagnostics()
-    {
-        var report = ProviderSetupDiagnostics.Analyze(
-            CreateProviderDiagnosticsRequest());
-
-        ApplyProviderDiagnosticsReport(report);
-    }
-
-    public ProviderDiagnosticsRequest CreateProviderDiagnosticsRequest() =>
-        new(
-            EmailAddress,
-            SelectedProvider,
-            new MailServerEndpoint(
-                IncomingHost,
-                TryParsePort(IncomingPort),
-                IncomingSecurity),
-            new MailServerEndpoint(
-                OutgoingHost,
-                TryParsePort(OutgoingPort),
-                OutgoingSecurity),
-            SelectedAuthenticationKind,
-            CredentialUserName,
-            Secret);
-
-    public void ApplyProviderDiagnosticsReport(ProviderDiagnosticsReport report)
-    {
-        ProviderDiagnostics.Clear();
-        foreach (var item in report.Items)
-        {
-            ProviderDiagnostics.Add(new ProviderDiagnosticItemViewModel(item));
-        }
-
-        ProviderDiagnosticsSummary = report.Summary;
-    }
-
-    partial void OnCredentialUserNameChanged(string value)
-    {
-        if (isSyncingCredentialUserName)
-        {
-            return;
-        }
-
-        credentialUserNameWasEdited = !string.IsNullOrWhiteSpace(value);
-    }
-
-    private static int TryParsePort(string value) =>
-        int.TryParse(value, out var port) ? port : 0;
-
-    private void NotifyProviderRecoveryGuidanceChanged()
-    {
-        OnPropertyChanged(nameof(IsProviderRecoveryGuidanceVisible));
-        OnPropertyChanged(nameof(ProviderRecoveryTitle));
-        OnPropertyChanged(nameof(ProviderRecoveryPrimaryText));
-        OnPropertyChanged(nameof(ProviderRecoverySecondaryText));
-    }
-
-    private ProviderProfile? ResolveSetupProvider(
-        ProviderDiscoveryResult discovery,
-        ProviderSetupRecommendation setup)
-    {
-        var discoveryProvider = ProviderOptions.FirstOrDefault(
-            item => string.Equals(item.Id, discovery.Id, StringComparison.OrdinalIgnoreCase));
-        if (discoveryProvider is not null)
-        {
-            return discoveryProvider;
-        }
-
-        if (setup.Profile is not null)
-        {
-            return ProviderOptions.FirstOrDefault(
-                item => string.Equals(item.Id, setup.Profile.Id, StringComparison.OrdinalIgnoreCase));
-        }
-
-        return ProviderOptions.FirstOrDefault(
-            item => string.Equals(item.Id, setup.Id, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private void SyncSelectedProviderChoice(string providerId)
-    {
-        var choice = ProviderChoiceCards.FirstOrDefault(
-            item => string.Equals(item.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
-        if (choice == SelectedProviderChoice)
-        {
-            return;
-        }
-
-        isSyncingProviderChoice = true;
-        try
-        {
-            SelectedProviderChoice = choice;
-        }
-        finally
-        {
-            isSyncingProviderChoice = false;
-        }
-    }
-
-    private static string BuildProviderRecommendation(
-        ProviderDiscoveryResult discovery,
-        ProviderSetupRecommendation setup,
-        ProviderProfile? selectedProvider)
-    {
-        if (setup.RequiresManualServerEntry)
-        {
-            return "Other mail host: use the details from your mail provider. Tapal keeps advanced details closed so common accounts stay simple.";
-        }
-
-        return discovery.SetupFlow == AccountSetupFlow.OAuth
-            ? $"{discovery.DisplayName}: secure provider sign-in is ready. {discovery.UserAction}"
-            : $"{discovery.DisplayName}: {discovery.UserAction}";
-    }
-
-    private void SyncCredentialUserName(string value)
-    {
-        if (credentialUserNameWasEdited)
-        {
-            return;
-        }
-
-        try
-        {
-            isSyncingCredentialUserName = true;
-            CredentialUserName = value;
-        }
-        finally
-        {
-            isSyncingCredentialUserName = false;
-        }
-    }
-}
-
 public sealed partial class MailClientSettingsViewModel : ViewModelBase
 {
     [ObservableProperty]
@@ -5103,11 +5971,156 @@ public sealed partial class MailClientSettingsViewModel : ViewModelBase
     [ObservableProperty]
     private bool downloadAttachments;
 
-    [ObservableProperty]
     private string signatureHtml = string.Empty;
 
-    [ObservableProperty]
     private string aliases = string.Empty;
+    private string recipientIdentityId = string.Empty;
+    private string automaticCc = string.Empty;
+    private string automaticBcc = string.Empty;
+
+    public string RecipientIdentityId
+    {
+        get => recipientIdentityId;
+        set => _ = SetIdentityField(ref recipientIdentityId, value, nameof(RecipientIdentityId));
+    }
+    public string AutomaticCc
+    {
+        get => automaticCc;
+        set => _ = SetIdentityField(ref automaticCc, value, nameof(AutomaticCc));
+    }
+    public string AutomaticBcc
+    {
+        get => automaticBcc;
+        set => _ = SetIdentityField(ref automaticBcc, value, nameof(AutomaticBcc));
+    }
+
+    // Every ordinary editor attempt invalidates an older async identity
+    // read before equality or PropertyChanging observers can reenter. A
+    // projection checks both this revision and its account owner before
+    // storing either field, rather than relying on a post-setter check.
+    private long identityEditRevision;
+    internal long IdentityEditRevision => Volatile.Read(ref identityEditRevision);
+    private int identityInputTransitionDepth;
+    internal bool IsIdentityInputTransitionInProgress => Volatile.Read(ref identityInputTransitionDepth) != 0;
+    private Action<long, bool>? identityRecoveryCapture;
+    private Action? identityRecoveryTransitionExited;
+    internal void BindIdentityRecoveryCapture(Action<long, bool> capture, Action transitionExited)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+        ArgumentNullException.ThrowIfNull(transitionExited);
+        if (identityRecoveryCapture is not null && (!identityRecoveryCapture.Equals(capture) ||
+                identityRecoveryTransitionExited?.Equals(transitionExited) != true))
+            throw new InvalidOperationException("The original identity editor already has a recovery owner.");
+        identityRecoveryCapture = capture;
+        identityRecoveryTransitionExited = transitionExited;
+    }
+    internal void UnbindIdentityRecoveryCapture(Action<long, bool> capture)
+    {
+        if (identityRecoveryCapture?.Equals(capture) != true) return;
+        identityRecoveryCapture = null; identityRecoveryTransitionExited = null;
+    }
+
+    public string SignatureHtml
+    {
+        get => signatureHtml;
+        set => _ = SetIdentityField(ref signatureHtml, value, nameof(SignatureHtml));
+    }
+
+    public string Aliases
+    {
+        get => aliases;
+        set => _ = SetIdentityField(ref aliases, value, nameof(Aliases));
+    }
+
+    internal bool TryPublishIdentitySettings(
+        string signature, string aliasText, long expectedEditRevision,
+        Func<bool> stillOwns, Action<long> recordOwnAttempt,
+        string? defaultsIdentityId = null, string? defaultCc = null, string? defaultBcc = null)
+    {
+        ArgumentNullException.ThrowIfNull(stillOwns);
+        ArgumentNullException.ThrowIfNull(recordOwnAttempt);
+        if (IdentityEditRevision != expectedEditRevision || !stillOwns()) return false;
+        return SetIdentityField(ref signatureHtml, signature, nameof(SignatureHtml),
+                stillOwns, recordOwnAttempt) &&
+            SetIdentityField(ref aliases, aliasText, nameof(Aliases),
+                stillOwns, recordOwnAttempt) &&
+            TryPublishRecipientDefaults(defaultsIdentityId, defaultCc, defaultBcc,
+                IdentityEditRevision, stillOwns, recordOwnAttempt);
+    }
+
+    internal bool TryPublishRecipientDefaults(string? identityId, string? cc, string? bcc,
+        long expectedEditRevision, Func<bool> stillOwns, Action<long> recordOwnAttempt, Action? completedProjection = null)
+    {
+        if (IdentityEditRevision != expectedEditRevision || !stillOwns()) return false;
+        // Keep the original editor transition across the whole identity/Cc/Bcc
+        // projection. Exit observers cannot Save a partly displayed identity.
+        Interlocked.Increment(ref identityInputTransitionDepth);
+        var accepted = false;
+        try
+        {
+            accepted = SetIdentityField(ref recipientIdentityId, identityId!, nameof(RecipientIdentityId), stillOwns, recordOwnAttempt) &&
+                SetIdentityField(ref automaticCc, cc!, nameof(AutomaticCc), stillOwns, recordOwnAttempt) &&
+                SetIdentityField(ref automaticBcc, bcc!, nameof(AutomaticBcc), stillOwns, recordOwnAttempt) && stillOwns();
+            if (accepted) completedProjection?.Invoke();
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref identityInputTransitionDepth) == 0)
+                identityRecoveryTransitionExited?.Invoke();
+        }
+        return accepted && stillOwns();
+    }
+
+    internal bool TryPublishAliases(string aliasText, long expectedEditRevision,
+        Func<bool> stillOwns, Action<long> recordOwnAttempt)
+    {
+        if (IdentityEditRevision != expectedEditRevision || !stillOwns()) return false;
+        return SetIdentityField(ref aliases, aliasText, nameof(Aliases), stillOwns, recordOwnAttempt);
+    }
+
+    private bool SetIdentityField(
+        ref string field, string value, string propertyName,
+        Func<bool>? stillOwns = null, Action<long>? recordOwnAttempt = null)
+    {
+        // Entry custody precedes every callback, including recordOwnAttempt.
+        // Nested attempts retain the outer transition until its own finally.
+        Interlocked.Increment(ref identityInputTransitionDepth);
+        long attempt = 0;
+        var accepted = false;
+        try
+        {
+            attempt = Interlocked.Increment(ref identityEditRevision);
+            recordOwnAttempt?.Invoke(attempt);
+            if (EqualityComparer<string>.Default.Equals(field, value))
+            {
+                if (attempt == IdentityEditRevision && stillOwns?.Invoke() != false)
+                {
+                    identityRecoveryCapture?.Invoke(attempt, recordOwnAttempt is not null);
+                    accepted = attempt == IdentityEditRevision && stillOwns?.Invoke() != false;
+                }
+            }
+            else if (stillOwns?.Invoke() != false)
+            {
+                OnPropertyChanging(propertyName);
+                if (attempt == IdentityEditRevision && stillOwns?.Invoke() != false)
+                {
+                    field = value;
+                    identityRecoveryCapture?.Invoke(attempt, recordOwnAttempt is not null);
+                    OnPropertyChanged(propertyName);
+                    accepted = attempt == IdentityEditRevision && stillOwns?.Invoke() != false;
+                }
+            }
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref identityInputTransitionDepth) == 0)
+                identityRecoveryTransitionExited?.Invoke();
+        }
+        // Exit notification may admit a newer operation after the raw store.
+        // Check that ownership again before a multi-field projection continues.
+        if (!accepted || attempt != IdentityEditRevision || stillOwns?.Invoke() == false) return false;
+        return attempt == IdentityEditRevision;
+    }
 }
 
 public sealed class ProviderCapabilityViewModel
@@ -5330,7 +6343,7 @@ public sealed class ProviderCapabilityViewModel
         var syncDetail = native
             ? "Mailbox sync, pagination, rate limits, and delta/retry behavior must be verified for this service."
             : guided
-                ? "Folder discovery, message-state tracking, live updates or polling, rate limits, and partial-failure recovery must be verified."
+                ? "Folder discovery, message-state tracking, scheduled polling, rate limits, and partial-failure recovery must be verified."
                 : "Mailbox sync behavior must be verified for this setup path.";
 
         return
@@ -5429,10 +6442,12 @@ public sealed class ProviderCapabilityViewModel
             "Categories mapped to Tapal labels" => "Maps Microsoft categories to Tapal labels",
             "Custom IMAP/SMTP supported" => "Manual mail-host details supported",
             "POP3 import mode" => "Legacy POP retrieval remains hidden by default",
-            "iCloud, Yahoo, Fastmail setup profiles" => "Includes common iCloud, Yahoo, and Fastmail setup profiles",
+            "iCloud, Yahoo, Fastmail, and Zoho setup profiles" => "Includes common iCloud, Yahoo, Fastmail, and Zoho setup profiles",
             "IMAP/SMTP with Apple app-specific password" => "Uses an Apple app-specific password",
             "IMAP/SMTP with app password or OAuth2 where available" => "Uses an app password or provider sign-in where available",
             "IMAP/SMTP with Fastmail app password" => "Uses a Fastmail app password",
+            "IMAP/SMTP with Zoho app-specific password" => "Uses a Zoho app-specific password when account policy requires it",
+            "Account-specific datacenter settings remain authoritative" => "Uses the exact server details shown in the Zoho account",
             "Works through the generic provider engine" => "Uses the manual mail-host setup path",
             "IMAP/SMTP through secureserver.net" => "Uses GoDaddy mail-host settings",
             "Requires provider password or app password" => "Requires the service password or an app password",
@@ -5508,27 +6523,6 @@ public sealed class ProviderDiagnosticItemViewModel
     public string Severity { get; }
 
     public string Detail { get; }
-}
-
-public sealed record ProviderSetupChoiceViewModel(
-    string ProviderId,
-    string Title,
-    string Detail,
-    string Badge,
-    bool IsManualSetup = false)
-{
-    public string AccessibilityLabel => $"{Title}: {Detail}";
-}
-
-public sealed record OnboardingSetupGuideStepViewModel(
-    string Number,
-    string Label,
-    string State,
-    string Detail,
-    bool IsCurrent,
-    bool IsReady)
-{
-    public string AccessibilityLabel => $"{Number} {Label}: {State}. {Detail}";
 }
 
 public sealed class AuditLogEntryViewModel
@@ -5612,7 +6606,7 @@ public sealed class AuditLogEntryViewModel
 
         if (string.Equals(action, "MCP one-time token cleared", StringComparison.OrdinalIgnoreCase))
         {
-            return "One-time helper pass cleared";
+            return "Selected helper pass cleared";
         }
 
         if (string.Equals(action, "MCP client created", StringComparison.OrdinalIgnoreCase))
@@ -5655,8 +6649,7 @@ public sealed class AuditLogEntryViewModel
 
     private static string BuildDisplayTarget(string action, string target)
     {
-        if (string.Equals(action, "Store initialized", StringComparison.OrdinalIgnoreCase) ||
-            target.Contains("SQLite", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(action, "Store initialized", StringComparison.OrdinalIgnoreCase))
         {
             return "Local mail index ready";
         }
@@ -5785,8 +6778,6 @@ public sealed partial class McpClientViewModel : ViewModelBase
 
     public string TokenPreview { get; }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasOneTimeToken))]
     private string oneTimeToken;
 
     public string PolicyLabel { get; }
@@ -5805,10 +6796,7 @@ public sealed partial class McpClientViewModel : ViewModelBase
 
     public bool HasOneTimeToken => !string.IsNullOrWhiteSpace(OneTimeToken);
 
-    [ObservableProperty]
     private bool isRevoked;
-
-    partial void OnIsRevokedChanged(bool value) => OnPropertyChanged(nameof(StatusLabel));
 
     public void MarkRevoked() => IsRevoked = true;
 
@@ -5876,9 +6864,12 @@ public sealed partial class McpConnectionTargetViewModel : ViewModelBase
         Name = profile.DisplayName;
         Description = profile.Description;
         InstallPath = profile.ConfigPath;
+        NeedsBridge = profile.InstallMode == McpConfigInstallMode.BridgeRequired;
         IsAutomatic = profile.IsAutomatic;
         RestartHint = profile.RestartHint;
-        Status = profile.IsAutomatic ? "Ready to configure" : "Bridge required";
+        Status = IsAutomatic ? "Automatic setup held: external-file custody and batch recovery pending."
+            : NeedsBridge ? "Bridge required"
+            : "Automatic setup unavailable on this platform.";
     }
 
     public McpConfigTarget Target { get; }
@@ -5891,9 +6882,12 @@ public sealed partial class McpConnectionTargetViewModel : ViewModelBase
 
     public bool IsAutomatic { get; }
 
+    public bool NeedsBridge { get; }
+
     public string RestartHint { get; }
 
-    public string CapabilityLabel => IsAutomatic ? "Automatic" : "Needs bridge";
+    public string CapabilityLabel => IsAutomatic ? "Automatic setup held"
+        : NeedsBridge ? "Needs bridge" : "Automatic setup unavailable";
 
     [ObservableProperty]
     private string status;
@@ -5915,7 +6909,8 @@ public sealed partial class McpConnectionTargetViewModel : ViewModelBase
     public void MarkRollback()
     {
         Status = IsAutomatic
-            ? "Rolled back last install. Preview changes before configuring again."
-            : "Bridge required";
+            ? "Rolled back last install. Automatic setup remains held; review the target manually."
+            : NeedsBridge ? "Bridge required"
+            : "Automatic setup unavailable on this platform.";
     }
 }

@@ -1,7 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Tapal.Core.Security;
 using Tapal.Platform;
 
@@ -25,6 +23,9 @@ public interface IMcpClientRegistry
         string? token,
         CancellationToken cancellationToken);
 
+    // Read current registration/policy without publishing LastSeen telemetry.
+    Task<AgentClient?> RevalidateAsync(string? token, CancellationToken cancellationToken);
+
     Task RevokeAsync(
         string clientId,
         CancellationToken cancellationToken);
@@ -32,13 +33,14 @@ public interface IMcpClientRegistry
 
 public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
 {
-    private const string SecretName = "tapal.mcp.clients.v1";
+    private const string SecretName = SecretRegistryStorage.Name;
 
     private readonly ISecretStore secretStore;
     private readonly SemaphoreSlim gate = new(1, 1);
 
     public SecretStoreMcpClientRegistry(ISecretStore secretStore)
     {
+        ArgumentNullException.ThrowIfNull(secretStore);
         this.secretStore = secretStore;
     }
 
@@ -47,25 +49,33 @@ public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
         McpClientPolicyPreset preset,
         CancellationToken cancellationToken)
     {
+        McpClientRegistryLimits.RequireRegistrationName(displayName);
+        McpClientRegistryLimits.RequireRegistrationPreset(preset);
         var safeDisplayName = string.IsNullOrWhiteSpace(displayName)
             ? "Agent"
             : displayName.Trim();
-        var clientId = $"agent-{Guid.NewGuid():N}";
-        var token = GenerateToken();
-        var client = new AgentClient(
-            Id: clientId,
-            DisplayName: safeDisplayName,
-            TokenHash: HashToken(token),
-            Policy: McpClientPolicies.Create(preset, clientId, safeDisplayName),
-            CreatedAt: DateTimeOffset.UtcNow,
-            RevokedAt: null);
+        AgentClient client;
+        string token;
 
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var clients = (await LoadAsync(cancellationToken)).ToList();
+            await using var transaction = await AcquireSupportedBackendTransactionAsync(cancellationToken);
+            var clients = (await LoadAsync(transaction, cancellationToken)).ToList();
+            // Revoked records are retained. Refuse a full/unsupported registry
+            // before issuing a new pass or requesting any registry publication.
+            McpClientRegistryLimits.RequireRegistrationCapacity(clients.Count);
+            var clientId = $"agent-{Guid.NewGuid():N}";
+            token = GenerateToken();
+            client = new AgentClient(
+                Id: clientId,
+                DisplayName: safeDisplayName,
+                TokenHash: HashToken(token),
+                Policy: McpClientPolicies.Create(preset, clientId, safeDisplayName),
+                CreatedAt: DateTimeOffset.UtcNow,
+                RevokedAt: null);
             clients.Add(client);
-            await SaveAsync(clients, cancellationToken);
+            await SaveAsync(transaction, clients, cancellationToken);
         }
         finally
         {
@@ -80,7 +90,8 @@ public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
         await gate.WaitAsync(cancellationToken);
         try
         {
-            return await LoadAsync(cancellationToken);
+            await using var transaction = await AcquireSupportedBackendTransactionAsync(cancellationToken);
+            return await LoadAsync(transaction, cancellationToken);
         }
         finally
         {
@@ -92,7 +103,8 @@ public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
         string? token,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(token))
+        if (token is null || token.Length > McpClientRegistryLimits.MaximumTokenUnits ||
+            string.IsNullOrWhiteSpace(token))
         {
             return null;
         }
@@ -100,7 +112,8 @@ public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var clients = (await LoadAsync(cancellationToken)).ToList();
+            await using var transaction = await AcquireSupportedBackendTransactionAsync(cancellationToken);
+            var clients = (await LoadAsync(transaction, cancellationToken)).ToList();
             var index = clients.FindIndex(client =>
                 client.RevokedAt is null && TokenMatches(client.TokenHash, token));
             if (index < 0)
@@ -110,8 +123,30 @@ public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
 
             var updated = clients[index] with { LastSeenAt = DateTimeOffset.UtcNow };
             clients[index] = updated;
-            await SaveAsync(clients, cancellationToken);
+            await SaveAsync(transaction, clients, cancellationToken);
             return updated;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    public async Task<AgentClient?> RevalidateAsync(
+        string? token,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (token is null || token.Length > McpClientRegistryLimits.MaximumTokenUnits ||
+            string.IsNullOrWhiteSpace(token)) return null;
+
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var transaction = await AcquireSupportedBackendTransactionAsync(cancellationToken);
+            var clients = await LoadAsync(transaction, cancellationToken);
+            return clients.FirstOrDefault(client =>
+                client.RevokedAt is null && TokenMatches(client.TokenHash, token));
         }
         finally
         {
@@ -126,12 +161,13 @@ public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var clients = (await LoadAsync(cancellationToken)).ToList();
+            await using var transaction = await AcquireSupportedBackendTransactionAsync(cancellationToken);
+            var clients = (await LoadAsync(transaction, cancellationToken)).ToList();
             var index = clients.FindIndex(client => client.Id == clientId);
             if (index >= 0 && clients[index].RevokedAt is null)
             {
                 clients[index] = clients[index] with { RevokedAt = DateTimeOffset.UtcNow };
-                await SaveAsync(clients, cancellationToken);
+                await SaveAsync(transaction, clients, cancellationToken);
             }
         }
         finally
@@ -140,67 +176,34 @@ public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
         }
     }
 
-    private async Task<IReadOnlyList<AgentClient>> LoadAsync(CancellationToken cancellationToken)
-    {
-        var json = await secretStore.ReadAsync(SecretName, cancellationToken);
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return [];
-        }
+    // Staged backend migration: only an explicit provider capability grants shared
+    // ownership. Non-capable native backends still use the historical instance gate;
+    // that legacy path does NOT protect against other wrappers/processes (A10 open).
+    // Never fall back after a capable backend rejects admission or publication.
+    private async ValueTask<ISecretRegistryTransaction?> AcquireSupportedBackendTransactionAsync(
+        CancellationToken cancellationToken) =>
+        secretStore is ISecretRegistryTransactionProvider provider
+            ? (await provider.AcquireRegistryAsync(cancellationToken)) ??
+                throw new InvalidOperationException("The secret provider did not establish registry ownership.")
+            : null;
 
-        var storedClients = JsonSerializer.Deserialize(
-            json,
-            McpClientRegistryJsonSerializerContext.Default.StoredAgentClientArray) ?? [];
-        return storedClients.Select(ToAgentClient).ToArray();
-    }
+    private async Task<IReadOnlyList<AgentClient>> LoadAsync(
+        ISecretRegistryTransaction? transaction,
+        CancellationToken cancellationToken) =>
+        StrictMcpClientRegistryCodec.Read(transaction is not null
+            ? await transaction.ReadAsync(cancellationToken)
+            : await secretStore.ReadAsync(SecretName, cancellationToken));
 
     private Task SaveAsync(
+        ISecretRegistryTransaction? transaction,
         IReadOnlyList<AgentClient> clients,
         CancellationToken cancellationToken)
     {
-        var storedClients = clients.Select(ToStoredClient).ToArray();
-        return secretStore.SaveAsync(
-            SecretName,
-            JsonSerializer.Serialize(
-                storedClients,
-                McpClientRegistryJsonSerializerContext.Default.StoredAgentClientArray),
-            cancellationToken);
+        var value = StrictMcpClientRegistryCodec.Write(clients);
+        return transaction is not null
+            ? transaction.PublishAsync(value, cancellationToken)
+            : secretStore.SaveAsync(SecretName, value, cancellationToken);
     }
-
-    private static AgentClient ToAgentClient(StoredAgentClient client)
-    {
-        var permissions = client.Permissions
-            .Select(value => Enum.Parse<AgentPermission>(value))
-            .ToHashSet();
-        var policy = new AgentAccessPolicy(
-            client.Id,
-            client.DisplayName,
-            permissions,
-            Enum.Parse<SendActionMode>(client.SendActions),
-            Enum.Parse<DestructiveActionMode>(client.DestructiveActions),
-            client.RequestsPerMinute);
-        return new AgentClient(
-            client.Id,
-            client.DisplayName,
-            client.TokenHash,
-            policy,
-            client.CreatedAt,
-            client.RevokedAt,
-            client.LastSeenAt);
-    }
-
-    private static StoredAgentClient ToStoredClient(AgentClient client) =>
-        new(
-            client.Id,
-            client.DisplayName,
-            client.TokenHash,
-            client.Policy.Permissions.Select(permission => permission.ToString()).Order(StringComparer.Ordinal).ToArray(),
-            client.Policy.SendActions.ToString(),
-            client.Policy.DestructiveActions.ToString(),
-            client.Policy.RequestsPerMinute,
-            client.CreatedAt,
-            client.RevokedAt,
-            client.LastSeenAt);
 
     private static string GenerateToken()
     {
@@ -233,22 +236,4 @@ public sealed partial class SecretStoreMcpClientRegistry : IMcpClientRegistry
         return CryptographicOperations.FixedTimeEquals(expected, actual);
     }
 
-    private sealed record StoredAgentClient(
-        string Id,
-        string DisplayName,
-        string TokenHash,
-        string[] Permissions,
-        string SendActions,
-        string DestructiveActions,
-        int RequestsPerMinute,
-        DateTimeOffset CreatedAt,
-        DateTimeOffset? RevokedAt,
-        DateTimeOffset? LastSeenAt);
-
-    [JsonSourceGenerationOptions(
-        GenerationMode = JsonSourceGenerationMode.Metadata,
-        PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-        WriteIndented = true)]
-    [JsonSerializable(typeof(StoredAgentClient[]))]
-    private sealed partial class McpClientRegistryJsonSerializerContext : JsonSerializerContext;
 }

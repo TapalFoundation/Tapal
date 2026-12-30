@@ -6,10 +6,9 @@ report="$(mktemp "${TMPDIR:-/tmp}/tapal-vulnerable-packages.XXXXXX.json")"
 trap 'rm -f "$report"' EXIT
 
 cd "$root"
-if ! dotnet list Tapal.Desktop.slnx package \
-  --vulnerable \
-  --include-transitive \
-  --format json > "$report"; then
+# stdoutStep selects the genuine terminal package-list JSON, after shared cleanup.
+# The bootstrap preparation receipt goes to stderr; all report checks stay below.
+if ! bash scripts/tapal-sdk-phase.sh vulnerabilities > "$report"; then
   cat "$report" >&2
   exit 1
 fi

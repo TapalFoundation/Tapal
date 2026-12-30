@@ -34,6 +34,7 @@ public sealed class ProviderDescriptorTests
         Assert.Contains("microsoft-graph", matrix.Keys);
         Assert.Contains("icloud", matrix.Keys);
         Assert.Contains("yahoo", matrix.Keys);
+        Assert.Contains("zoho", matrix.Keys);
         Assert.Contains("godaddy-professional", matrix.Keys);
         Assert.Contains("godaddy-microsoft-365", matrix.Keys);
         Assert.Contains("imap-smtp", matrix.Keys);
@@ -53,11 +54,15 @@ public sealed class ProviderDescriptorTests
         var yahoo = ProviderProfileResolver.Resolve("reader@yahoo.com");
         var gmail = ProviderProfileResolver.Resolve("reader@gmail.com");
         var godaddy = ProviderProfileResolver.Resolve("reader@godaddy.com");
+        var zoho = ProviderProfileResolver.Resolve("reader@zoho.com");
         var custom = ProviderProfileResolver.Resolve("reader@example.invalid");
 
         Assert.Equal("icloud", icloud.Id);
         Assert.Equal("yahoo", yahoo.Id);
         Assert.Equal("godaddy-professional", godaddy.Id);
+        Assert.Equal("zoho", zoho.Id);
+        Assert.False(zoho.RequiresManualServerEntry);
+        Assert.Equal("imap.zoho.com", zoho.Profile?.Imap.Host);
         Assert.Equal(MailProviderKind.Gmail, gmail.PreferredProviderKind);
         Assert.True(custom.RequiresManualServerEntry);
     }
@@ -69,6 +74,7 @@ public sealed class ProviderDescriptorTests
         var gmail = service.Resolve("reader@gmail.com");
         var microsoft = service.Resolve("reader@outlook.com");
         var godaddyProfessional = service.Resolve("reader@godaddy.com");
+        var zoho = service.Resolve("reader@zohomail.com");
         var custom = service.Resolve("reader@example.invalid");
 
         Assert.Equal("gmail", gmail.Id);
@@ -84,6 +90,13 @@ public sealed class ProviderDescriptorTests
         Assert.Equal("godaddy-professional", godaddyProfessional.Id);
         Assert.Equal(AccountSetupFlow.AppPassword, godaddyProfessional.SetupFlow);
         Assert.Equal("imap.secureserver.net", godaddyProfessional.Incoming?.Host);
+
+        Assert.Equal("zoho", zoho.Id);
+        Assert.Equal(AccountSetupFlow.AppPassword, zoho.SetupFlow);
+        Assert.Equal("imap.zoho.com", zoho.Incoming?.Host);
+        Assert.Equal(993, zoho.Incoming?.Port);
+        Assert.Equal("smtp.zoho.com", zoho.Outgoing?.Host);
+        Assert.Equal(465, zoho.Outgoing?.Port);
 
         Assert.True(custom.RequiresManualServerEntry);
         Assert.Equal(ProviderDiscoverySource.Manual, custom.Source);

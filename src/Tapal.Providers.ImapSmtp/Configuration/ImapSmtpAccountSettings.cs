@@ -1,4 +1,5 @@
 using Tapal.Core.Domain;
+using Tapal.Core.Contracts;
 
 namespace Tapal.Providers.ImapSmtp.Configuration;
 
@@ -29,7 +30,13 @@ public sealed record ImapSmtpAccountSettings(
     MailServerEndpoint? Pop3,
     MailCredentialReference Credential,
     bool PreferPop3Import = false,
-    int MaxMessagesPerFolder = 250);
+    int MaxMessagesPerFolder = 250)
+{
+    public string? WriterGeneration { get; init; }
+    public string? AccountIncarnationId { get; init; }
+    public MailSpecialFolderViewPolicy? InitialSpecialFolderPolicy { get; init; }
+    public bool? InitialSpecialFolderBaselineNewInstall { get; init; }
+}
 
 public sealed record ProviderProfile(
     string Id,
@@ -64,6 +71,27 @@ public static class WellKnownProviderProfiles
             new MailServerEndpoint("smtp.fastmail.com", 465, MailTransportSecurity.SslTls),
             [MailAuthenticationKind.AppPassword],
             "Fastmail app passwords are the recommended Tapal setup path."),
+        new(
+            "zoho",
+            "Zoho Mail",
+            new MailServerEndpoint("imap.zoho.com", 993, MailTransportSecurity.SslTls),
+            new MailServerEndpoint("smtp.zoho.com", 465, MailTransportSecurity.SslTls),
+            [MailAuthenticationKind.AppPassword, MailAuthenticationKind.BasicPassword],
+            "Use the exact server details shown by Zoho for this account. Two-factor and federated sign-in accounts require an app-specific password."),
+        new(
+            "gmx-com",
+            "GMX.com",
+            new MailServerEndpoint("imap.gmx.com", 993, MailTransportSecurity.SslTls),
+            new MailServerEndpoint("mail.gmx.com", 587, MailTransportSecurity.StartTls),
+            [MailAuthenticationKind.BasicPassword, MailAuthenticationKind.AppPassword],
+            "Enable POP3/IMAP access in GMX Email settings first; it is off by default and may turn off after long inactivity. The mail password can be used without two-factor authentication; create an application-specific password when two-factor authentication is enabled."),
+        new(
+            "mailbox-org",
+            "mailbox.org",
+            new MailServerEndpoint("imap.mailbox.org", 993, MailTransportSecurity.SslTls),
+            new MailServerEndpoint("smtp.mailbox.org", 465, MailTransportSecurity.SslTls),
+            [MailAuthenticationKind.AppPassword, MailAuthenticationKind.BasicPassword],
+            "Use your main mailbox email address as the username. With two-factor authentication, create a dedicated email app password that allows both IMAP and SMTP; without it, an app password or the mailbox password may be used."),
         new(
             "gmail-imap",
             "Gmail over IMAP",

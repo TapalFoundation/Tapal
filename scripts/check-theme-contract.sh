@@ -134,7 +134,22 @@ contrast_pairs = [
     ("High Contrast primary", "TapalBrushHighContrastText", "TapalBrushHighContrastSurface", 7.0),
     ("High Contrast muted", "TapalBrushHighContrastMuted", "TapalBrushHighContrastSurface", 7.0),
     ("High Contrast focus", "TapalBrushHighContrastFocus", "TapalBrushHighContrastSurface", 4.5),
+    ("Liquid Light primary text", "TapalBrushLiquidLightText", "TapalBrushLiquidLightSurface", 4.5),
+    ("Liquid Light secondary text", "TapalBrushLiquidLightSecondary", "TapalBrushLiquidLightSurface", 4.5),
+    ("Liquid Light muted text", "TapalBrushLiquidLightMuted", "TapalBrushLiquidLightSurface", 4.5),
+    ("Liquid Light Rust CTA text", "TapalBrushLiquidOnAccent", "TapalBrushLiquidRust", 4.5),
+    ("Liquid Dark primary text", "TapalBrushLiquidDarkText", "TapalBrushLiquidDarkCanvas", 4.5),
+    ("Liquid Dark secondary text", "TapalBrushLiquidDarkSecondary", "TapalBrushLiquidDarkSurface", 4.5),
+    ("Liquid Dark muted text", "TapalBrushLiquidDarkMuted", "TapalBrushLiquidDarkSurface", 4.5),
+    ("Liquid Dark Coral on obsidian", "TapalBrushLiquidCoral", "TapalBrushLiquidDarkCanvas", 4.5),
 ]
+
+forbidden_legacy = ("193528", "E7F0DB")
+for target_name, target_text in (("TapalTheme.axaml", theme_path.read_text(encoding="utf-8")), ("MainWindow.axaml", main_window_path.read_text(encoding="utf-8"))):
+    upper_text = target_text.upper()
+    for bad in forbidden_legacy:
+        if bad in upper_text:
+            errors.append(f"{target_name} contains forbidden legacy green hex #{bad}")
 
 results = []
 for label, foreground_key, background_key, minimum in contrast_pairs:

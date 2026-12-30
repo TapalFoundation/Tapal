@@ -2,7 +2,7 @@ using Tapal.Core.Domain;
 
 namespace Tapal.Core.Contacts;
 
-public static class VCardContactParser
+public static partial class VCardContactParser
 {
     public static IReadOnlyList<Contact> Parse(string rawVCard)
     {
@@ -12,19 +12,53 @@ public static class VCardContactParser
             return [];
         }
 
-        return rawVCard
-            .Split("BEGIN:VCARD", StringSplitOptions.RemoveEmptyEntries)
-            .Select(block => ParseBlock("BEGIN:VCARD" + block))
-            .Where(contact => contact is not null)
-            .Select(contact => contact!)
-            .ToArray();
+        var contacts = new List<Contact>();
+        var start = FindBeginLine(rawVCard, 0);
+        while (start >= 0)
+        {
+            var next = FindBeginLine(rawVCard, start + 1);
+            var contact = ParseBlock(rawVCard[start..(next < 0 ? rawVCard.Length : next)]);
+            if (contact is not null)
+            {
+                contacts.Add(contact);
+            }
+
+            start = next;
+        }
+
+        return contacts.ToArray();
+    }
+
+    private static int FindBeginLine(string text, int offset)
+    {
+        for (var start = offset; start < text.Length;)
+        {
+            var end = text.IndexOfAny(['\r', '\n'], start);
+            if (end < 0)
+                end = text.Length;
+
+            // A leading SP/HTAB is a folded continuation, not a new card.
+            var line = start == 0 && text[0] == '\uFEFF'
+                ? text[1..end]
+                : text[start..end];
+            if (string.Equals(line, "BEGIN:VCARD", StringComparison.OrdinalIgnoreCase))
+                return start;
+
+            start = end;
+            while (start < text.Length && text[start] is '\r' or '\n')
+                start++;
+        }
+
+        return -1;
     }
 
     private static Contact? ParseBlock(string block)
     {
         var unfolded = block
             .Replace("\r\n ", string.Empty, StringComparison.Ordinal)
-            .Replace("\n ", string.Empty, StringComparison.Ordinal);
+            .Replace("\r\n\t", string.Empty, StringComparison.Ordinal)
+            .Replace("\n ", string.Empty, StringComparison.Ordinal)
+            .Replace("\n\t", string.Empty, StringComparison.Ordinal);
         var lines = unfolded.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var emails = new List<string>();
         var fullName = string.Empty;

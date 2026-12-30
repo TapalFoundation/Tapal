@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using System.Xml.Linq;
-using Tapal.App.Views;
+using Innvt.Framework.Avalonia.Controls;
 
 namespace Tapal.UiTests;
 
@@ -45,14 +45,14 @@ public sealed class DeferredContentControlTests
         var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
 
         Assert.Contains(
-            "<views:DeferredContentControl IsActive=\"{Binding IsMailWorkspaceVisible}\"",
+            "<innvt:DeferredContentControl IsActive=\"{Binding IsMailWorkspaceVisible}\"",
             xaml,
             StringComparison.Ordinal);
         Assert.Contains(
             "<DataTemplate x:DataType=\"vm:MainWindowViewModel\">",
             xaml,
             StringComparison.Ordinal);
-        Assert.Contains("Classes=\"MailWindow\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Classes=\"MailWindow LiquidGlassShell\"", xaml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -151,9 +151,12 @@ public sealed class DeferredContentControlTests
             "{Binding IsExecutiveHomeVisible}",
             "{Binding IsInboxMailLayoutVisible}",
             "{Binding IsCompanionInspectorOpen}",
-            "{Binding IsCalendarInspector}",
+            "{Binding IsCalendarWorkspaceVisible}",
+            "{Binding IsJournalWorkspaceVisible}",
+            "{Binding IsTasksWorkspaceVisible}",
+            "{Binding IsPeerChatWorkspaceVisible}",
             "{Binding IsContactsInspector}",
-            "{Binding IsTasksInspector}",
+            "{Binding IsTasksCompanionVisible}",
             "{Binding IsFilesInspector}",
             "{Binding IsAiInspector}",
             "{Binding IsLocalTaskEditorSurfaceActive}",
@@ -163,7 +166,7 @@ public sealed class DeferredContentControlTests
             "{Binding IsSettingsSection}",
             "{Binding IsComposerRecoveryBannerVisible}",
             "{Binding IsComposerOpen}",
-            "{Binding IsDestructiveConfirmationOpen}",
+            "{Binding DestructiveConfirmation.IsOpen}",
             "{Binding IsCommandPaletteOpen}",
             "{Binding IsShortcutOverlayOpen}"
         };
@@ -187,9 +190,9 @@ public sealed class DeferredContentControlTests
             .Where(element => element.Name.LocalName == nameof(DeferredContentControl))
             .Where(element => element.Attributes().Any(attribute =>
                 attribute.Name.LocalName == "IsActive" &&
-                (string.Equals(attribute.Value, "{Binding IsCalendarInspector}", StringComparison.Ordinal) ||
+                (string.Equals(attribute.Value, "{Binding IsCalendarWorkspaceVisible}", StringComparison.Ordinal) ||
                  string.Equals(attribute.Value, "{Binding IsContactsInspector}", StringComparison.Ordinal) ||
-                 string.Equals(attribute.Value, "{Binding IsTasksInspector}", StringComparison.Ordinal) ||
+                 string.Equals(attribute.Value, "{Binding IsTasksCompanionVisible}", StringComparison.Ordinal) ||
                  string.Equals(attribute.Value, "{Binding IsFilesInspector}", StringComparison.Ordinal) ||
                  string.Equals(attribute.Value, "{Binding IsAiInspector}", StringComparison.Ordinal))))
             .Where(element => element.Attributes().Any(attribute =>
@@ -198,9 +201,9 @@ public sealed class DeferredContentControlTests
             .Select(element => element.Attributes().Single(attribute => attribute.Name.LocalName == "IsActive").Value)
             .ToHashSet(StringComparer.Ordinal);
         Assert.Equal(5, releasableCompanionBindings.Count);
-        Assert.Contains("{Binding IsCalendarInspector}", releasableCompanionBindings);
+        Assert.Contains("{Binding IsCalendarWorkspaceVisible}", releasableCompanionBindings);
         Assert.Contains("{Binding IsContactsInspector}", releasableCompanionBindings);
-        Assert.Contains("{Binding IsTasksInspector}", releasableCompanionBindings);
+        Assert.Contains("{Binding IsTasksCompanionVisible}", releasableCompanionBindings);
         Assert.Contains("{Binding IsFilesInspector}", releasableCompanionBindings);
         Assert.Contains("{Binding IsAiInspector}", releasableCompanionBindings);
     }

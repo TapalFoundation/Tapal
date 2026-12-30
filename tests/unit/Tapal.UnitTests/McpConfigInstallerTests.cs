@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json.Nodes;
 using Tapal.Mcp;
 
@@ -6,36 +7,27 @@ namespace Tapal.UnitTests;
 public sealed class McpConfigInstallerTests
 {
     [Fact]
-    public async Task Installer_writes_supported_agent_configs_and_skips_ollama_bridge_targets()
+    public async Task Installer_holds_automatic_publication_and_leaves_files_unchanged()
     {
         var home = Directory.CreateTempSubdirectory("tapal-mcp-install-").FullName;
         try
         {
             var installer = CreateInstaller(home);
 
-            var results = await installer.InstallAllAsync("tapal_secret", CancellationToken.None);
+            var approval = await installer.PreviewForApprovalAsync("tapal_secret", CancellationToken.None);
+            Assert.Null(approval.ApprovalTicket);
+            Assert.Contains("Automatic helper app setup is held", approval.Detail, StringComparison.Ordinal);
 
-            Assert.Contains(results, result => result.Target == McpConfigTarget.CodexDesktop && result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.CodexTerminal && result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.ClaudeCodeDesktop && result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.ClaudeCodeTerminal && result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.ClaudeDesktop && result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.AntigravityDesktop && result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.AntigravityCli && result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.LmStudio && result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.OllamaDesktop && !result.IsInstalled);
-            Assert.Contains(results, result => result.Target == McpConfigTarget.OllamaCli && !result.IsInstalled);
+            var results = await installer.InstallApprovedAsync("tapal_secret", approval.ApprovalTicket, CancellationToken.None);
+            Assert.NotEmpty(results);
+            Assert.All(results, result => Assert.False(result.IsInstalled));
+            Assert.All(results, result =>
+                Assert.Contains("Automatic helper app setup is held", result.Detail, StringComparison.Ordinal));
 
-            var codexToml = await File.ReadAllTextAsync(Path.Combine(home, ".codex", "config.toml"));
-            Assert.Contains("[mcp_servers.tapal]", codexToml, StringComparison.Ordinal);
-            Assert.Contains("TAPAL_MCP_TOKEN", codexToml, StringComparison.Ordinal);
-
-            AssertJsonServer(Path.Combine(home, ".claude.json"));
-            AssertJsonServer(Path.Combine(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"));
-            AssertJsonServer(Path.Combine(home, ".gemini", "antigravity", "mcp_config.json"));
-            AssertJsonServer(Path.Combine(home, ".gemini", "antigravity-cli", "plugins", "tapal-mcp", "mcp_config.json"));
-            AssertJsonServer(Path.Combine(home, ".lmstudio", "mcp.json"));
-            Assert.True(File.Exists(Path.Combine(home, ".gemini", "antigravity-cli", "plugins", "tapal-mcp", "plugin.json")));
+            Assert.False(File.Exists(Path.Combine(home, ".codex", "config.toml")));
+            Assert.False(File.Exists(Path.Combine(home, ".claude.json")));
+            Assert.False(File.Exists(Path.Combine(home, ".gemini", "antigravity", "mcp_config.json")));
+            Assert.False(File.Exists(Path.Combine(home, ".lmstudio", "mcp.json")));
         }
         finally
         {
@@ -53,7 +45,7 @@ public sealed class McpConfigInstallerTests
     }
 
     [Fact]
-    public async Task Preview_lists_exact_paths_redacts_token_and_does_not_write_files()
+    public async Task Preview_holds_approval_ticket_and_does_not_write_files()
     {
         var home = Directory.CreateTempSubdirectory("tapal-mcp-preview-").FullName;
         try
@@ -61,18 +53,21 @@ public sealed class McpConfigInstallerTests
             var installer = CreateInstaller(home);
             var codexPath = Path.Combine(home, ".codex", "config.toml");
 
-            var previews = await installer.PreviewAllAsync("tapal_secret", CancellationToken.None);
+            var approval = await installer.PreviewForApprovalAsync("tapal_secret", CancellationToken.None);
+            Assert.Null(approval.ApprovalTicket);
+            Assert.Contains("Automatic helper app setup is held", approval.Detail, StringComparison.Ordinal);
+            var previews = approval.Previews;
             var codex = previews.Single(result => result.Target == McpConfigTarget.CodexTerminal);
-            var operation = Assert.Single(codex.Operations);
 
-            Assert.True(codex.CanInstall);
+            Assert.False(codex.CanInstall);
             Assert.Equal(codexPath, codex.Path);
-            Assert.Equal(codexPath, operation.Path);
-            Assert.False(operation.ExistedBefore);
-            Assert.Null(operation.OriginalContent);
-            Assert.Contains("[mcp_servers.tapal]", operation.SanitizedPreview, StringComparison.Ordinal);
-            Assert.Contains("<redacted-token>", operation.SanitizedPreview, StringComparison.Ordinal);
-            Assert.DoesNotContain("tapal_secret", operation.SanitizedPreview, StringComparison.Ordinal);
+            Assert.Empty(codex.Operations);
+            var operationType = typeof(McpConfigFileOperation);
+            const BindingFlags allInstanceMembers = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            Assert.DoesNotContain(operationType.GetFields(allInstanceMembers),
+                field => field.FieldType == typeof(byte[]));
+            Assert.DoesNotContain(operationType.GetProperties(allInstanceMembers),
+                property => property.PropertyType == typeof(byte[]));
             Assert.False(File.Exists(codexPath));
             Assert.False(Directory.Exists(Path.Combine(home, ".codex")));
             Assert.Contains(
@@ -98,7 +93,7 @@ public sealed class McpConfigInstallerTests
     }
 
     [Fact]
-    public async Task Rollback_restores_previous_config_and_removes_created_files()
+    public async Task Rollback_returns_false_when_automatic_install_is_held_and_preserves_existing_files()
     {
         var home = Directory.CreateTempSubdirectory("tapal-mcp-rollback-").FullName;
         try
@@ -109,24 +104,18 @@ public sealed class McpConfigInstallerTests
             Directory.CreateDirectory(codexDirectory);
             await File.WriteAllTextAsync(codexPath, "original config\n");
 
-            var results = await installer.InstallAllAsync("tapal_secret", CancellationToken.None);
-            var installedCodex = results.Single(result => result.Target == McpConfigTarget.CodexTerminal);
+            var approval = await installer.PreviewForApprovalAsync("tapal_secret", CancellationToken.None);
+            Assert.Null(approval.ApprovalTicket);
+            var results = await installer.InstallApprovedAsync("tapal_secret", approval.ApprovalTicket, CancellationToken.None);
+            Assert.All(results, result => Assert.False(result.IsInstalled));
 
-            Assert.True(installedCodex.IsInstalled);
-            Assert.NotEqual("original config\n", await File.ReadAllTextAsync(codexPath));
-            Assert.True(File.Exists(Path.Combine(home, ".claude.json")));
-            Assert.True(File.Exists(Path.Combine(home, ".gemini", "antigravity-cli", "plugins", "tapal-mcp", "plugin.json")));
-
-            var rollback = await installer.RollbackLastInstallAsync(CancellationToken.None);
-
-            Assert.True(rollback.Succeeded);
-            Assert.Contains(codexPath, rollback.Paths);
             Assert.Equal("original config\n", await File.ReadAllTextAsync(codexPath));
             Assert.False(File.Exists(Path.Combine(home, ".claude.json")));
             Assert.False(File.Exists(Path.Combine(home, ".gemini", "antigravity-cli", "plugins", "tapal-mcp", "plugin.json")));
 
-            var secondRollback = await installer.RollbackLastInstallAsync(CancellationToken.None);
-            Assert.False(secondRollback.Succeeded);
+            var rollback = await installer.RollbackLastInstallAsync(CancellationToken.None);
+            Assert.False(rollback.Succeeded);
+            Assert.Equal("original config\n", await File.ReadAllTextAsync(codexPath));
         }
         finally
         {

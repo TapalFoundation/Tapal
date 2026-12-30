@@ -25,6 +25,24 @@ public static class GmailSearchQueryBuilder
 
     private static string? BuildParts(MailSearchQuery query)
     {
+        if (query.VipContactsOnly)
+            throw new NotSupportedException("Gmail server search cannot apply local VIP contact markers. No provider sync was started.");
+        _ = MailSearchImportancePolicy.Resolve(query.Importance);
+        if (query.Importance != MailSearchImportance.Any)
+            throw new NotSupportedException("Gmail server search cannot apply the local MIME Importance observation. No provider sync was started.");
+        if (query.DraftsOnly)
+            throw new NotSupportedException(
+                "Gmail server search cannot apply the locally recognized Drafts-folder filter. No provider sync was started.");
+        _ = MailSearchQuery.ResolveReadState(query.UnreadOnly, query.ReadOnly);
+        if (query.ReadOnly)
+            throw new NotSupportedException(
+                "Gmail server search cannot apply the local Read-only filter. No provider sync was started.");
+        if (query.ExpectedAccountIncarnationId is not null)
+            throw new NotSupportedException(
+                "Gmail server search cannot verify a saved local account incarnation. No provider sync was started.");
+        if (!string.IsNullOrWhiteSpace(query.Subject))
+            throw new NotSupportedException(
+                "Gmail server search cannot apply the local literal subject filter. No provider sync was started.");
         var parts = new List<string>();
         foreach (var token in query.Query.Split(
                      [' ', '\t', '\r', '\n'],

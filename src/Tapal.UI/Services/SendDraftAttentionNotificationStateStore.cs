@@ -54,8 +54,30 @@ public sealed class SendDraftAttentionNotificationStateStore
         path = Path.Combine(platformServices.Paths.ConfigDirectory, "send-draft-attention-notifications.json");
     }
 
-    public async Task<SendDraftAttentionObservationResult> ObserveAsync(
+    public Task<SendDraftAttentionObservationResult> ObserveAsync(
         IReadOnlyCollection<QueuedMailOperation> operations,
+        bool isCompleteSnapshot,
+        DateTimeOffset observedAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ObserveAsyncProfileDocumentCore1(operations, isCompleteSnapshot, observedAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<SendDraftAttentionObservationResult> ObserveAsyncProfileDocumentCore1(
+        IReadOnlyCollection<QueuedMailOperation> operations,
+        bool isCompleteSnapshot,
+        DateTimeOffset observedAtUtc,
+        CancellationToken cancellationToken) =>
+        await ObserveSummariesAsync(operations.Select(QueuedMailOperationSummary.FromOperation).ToArray(),
+            isCompleteSnapshot, observedAtUtc, cancellationToken);
+
+    public Task<SendDraftAttentionObservationResult> ObserveSummariesAsync(
+        IReadOnlyCollection<QueuedMailOperationSummary> operations,
+        bool isCompleteSnapshot,
+        DateTimeOffset observedAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ObserveSummariesAsyncProfileDocumentCore2(operations, isCompleteSnapshot, observedAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<SendDraftAttentionObservationResult> ObserveSummariesAsyncProfileDocumentCore2(
+        IReadOnlyCollection<QueuedMailOperationSummary> operations,
         bool isCompleteSnapshot,
         DateTimeOffset observedAtUtc,
         CancellationToken cancellationToken)
@@ -64,6 +86,8 @@ public sealed class SendDraftAttentionNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var states = (await ListCoreAsync(cancellationToken))
                 .GroupBy(state => state.OperationFingerprint, StringComparer.Ordinal)
                 .ToDictionary(
@@ -71,7 +95,8 @@ public sealed class SendDraftAttentionNotificationStateStore
                     group => group.OrderByDescending(state => state.UpdatedAtUtc).First(),
                     StringComparer.Ordinal);
             var outgoing = operations
-                .Where(operation => operation.Kind is MessageOperationKind.Send or MessageOperationKind.SaveDraft)
+                .Where(operation => operation.IdentityAvailable &&
+                                    operation.Kind is (MessageOperationKind.Send or MessageOperationKind.SaveDraft))
                 .GroupBy(operation => operation.Id, StringComparer.Ordinal)
                 .Select(group => group.First())
                 .ToArray();
@@ -160,7 +185,13 @@ public sealed class SendDraftAttentionNotificationStateStore
         }
     }
 
-    public async Task<bool> MarkDeliveredAsync(
+    public Task<bool> MarkDeliveredAsync(
+        IReadOnlyCollection<SendDraftAttentionNotificationCandidate> delivered,
+        DateTimeOffset deliveredAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => MarkDeliveredAsyncProfileDocumentCore3(delivered, deliveredAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<bool> MarkDeliveredAsyncProfileDocumentCore3(
         IReadOnlyCollection<SendDraftAttentionNotificationCandidate> delivered,
         DateTimeOffset deliveredAtUtc,
         CancellationToken cancellationToken)
@@ -173,6 +204,8 @@ public sealed class SendDraftAttentionNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var states = (await ListCoreAsync(cancellationToken))
                 .GroupBy(state => state.OperationFingerprint, StringComparer.Ordinal)
                 .ToDictionary(
@@ -216,13 +249,20 @@ public sealed class SendDraftAttentionNotificationStateStore
         }
     }
 
-    public async Task<IReadOnlyList<SendDraftAttentionNotificationState>> ListAsync(
+    public Task<IReadOnlyList<SendDraftAttentionNotificationState>> ListAsync(
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ListAsyncProfileDocumentCore4(cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<SendDraftAttentionNotificationState>> ListAsyncProfileDocumentCore4(
         CancellationToken cancellationToken) =>
         (await ListCoreAsync(cancellationToken))
             .OrderByDescending(state => state.UpdatedAtUtc)
             .ToArray();
 
     public static SendDraftAttentionState? ResolveAttention(QueuedMailOperation operation)
+        => ResolveAttention(QueuedMailOperationSummary.FromOperation(operation));
+
+    public static SendDraftAttentionState? ResolveAttention(QueuedMailOperationSummary operation)
     {
         if (operation.Kind is not (MessageOperationKind.Send or MessageOperationKind.SaveDraft))
         {
@@ -240,28 +280,68 @@ public sealed class SendDraftAttentionNotificationStateStore
     private async Task<IReadOnlyList<SendDraftAttentionNotificationState>> ListCoreAsync(
         CancellationToken cancellationToken)
     {
-        if (!File.Exists(path))
-        {
-            return [];
-        }
-
+        // Only a genuinely absent document is first use. Inaccessible, linked,
+        // malformed or unsupported state must retain its bytes and hold alerts.
+        var text = await NotificationStateFileReader.ReadExistingTextAsync(path, cancellationToken);
+        if (text is null) return [];
         try
         {
-            var text = await File.ReadAllTextAsync(path, cancellationToken);
-            if (string.IsNullOrWhiteSpace(text))
+            using var parsedOwner = ProfileDocumentPhysicalScope<JsonDocument>.Acquire(() => JsonDocument.Parse(text));
+            var parsed = parsedOwner.Actual;
+            try
             {
-                return [];
-            }
+                if (parsed.RootElement.ValueKind != JsonValueKind.Object ||
+                    !parsed.RootElement.TryGetProperty("schemaVersion", out var schema) ||
+                    schema.ValueKind != JsonValueKind.Number ||
+                    !schema.TryGetInt32(out var version) ||
+                    version != CurrentSchemaVersion ||
+                    !parsed.RootElement.TryGetProperty("states", out var states) ||
+                    states.ValueKind != JsonValueKind.Array ||
+                    states.GetArrayLength() > MaxOperations ||
+                    states.EnumerateArray().Any(state => !HasRequiredStateFields(state)))
+                    throw NotificationStateFileReader.Unavailable();
 
-            var document = AppJsonSerializer.Deserialize<SendDraftAttentionNotificationStateDocument>(text, JsonOptions);
-            return document?.SchemaVersion == CurrentSchemaVersion ? document.States : [];
+                var document = AppJsonSerializer.Deserialize<SendDraftAttentionNotificationStateDocument>(text, JsonOptions);
+                if (document is not { SchemaVersion: CurrentSchemaVersion, States: not null } ||
+                    document.States.Count > MaxOperations ||
+                    document.States.Any(state => state is null ||
+                        string.IsNullOrWhiteSpace(state.OperationFingerprint) ||
+                        !Enum.IsDefined(state.Kind) ||
+                        state.LastObservedState is { } observed && !Enum.IsDefined(observed) ||
+                        state.PendingState is { } pending && !Enum.IsDefined(pending) ||
+                        state.DeliveredState is { } delivered && !Enum.IsDefined(delivered)))
+                    throw NotificationStateFileReader.Unavailable();
+
+                return document.States;
+            }
+            catch (Exception documentBodyFailure)
+            {
+                parsedOwner.RecordBodyFailure(documentBodyFailure);
+                throw;
+            }
         }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+            exception is JsonException or NotSupportedException)
         {
-            return [];
+            throw NotificationStateFileReader.Unavailable();
         }
     }
+
+    private static bool HasRequiredStateFields(JsonElement state) =>
+        state.ValueKind == JsonValueKind.Object &&
+        state.TryGetProperty("operationFingerprint", out var fingerprint) &&
+        fingerprint.ValueKind == JsonValueKind.String &&
+        state.TryGetProperty("kind", out var kind) &&
+        kind.ValueKind == JsonValueKind.String &&
+        state.TryGetProperty("lastObservedState", out var observed) &&
+        observed.ValueKind is JsonValueKind.String or JsonValueKind.Null &&
+        state.TryGetProperty("pendingState", out var pending) &&
+        pending.ValueKind is JsonValueKind.String or JsonValueKind.Null &&
+        state.TryGetProperty("deliveredState", out var delivered) &&
+        delivered.ValueKind is JsonValueKind.String or JsonValueKind.Null &&
+        state.TryGetProperty("updatedAtUtc", out var updated) &&
+        updated.ValueKind == JsonValueKind.String &&
+        updated.TryGetDateTimeOffset(out _);
 
     private async Task<bool> TryWriteAsync(
         IReadOnlyList<SendDraftAttentionNotificationState> states,

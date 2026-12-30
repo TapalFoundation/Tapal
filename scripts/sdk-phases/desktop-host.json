@@ -1,0 +1,19 @@
+{
+  "schema": "innvt.prepared-sdk-phase.v1",
+  "project": "src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj",
+  "properties": {
+    "TargetFramework": "net10.0"
+  },
+  "steps": [
+    {
+      "kind": "restore",
+      "disableParallel": true,
+      "timeout": 1200
+    },
+    {
+      "kind": "build",
+      "maxCpuCount": 1,
+      "timeout": 2400
+    }
+  ]
+}

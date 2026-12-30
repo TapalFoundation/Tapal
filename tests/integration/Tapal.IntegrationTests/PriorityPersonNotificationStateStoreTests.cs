@@ -117,41 +117,65 @@ public sealed class PriorityPersonNotificationStateStoreTests
     }
 
     [Fact]
-    public async Task Corrupt_state_recovers_as_a_private_baseline_and_state_is_bounded()
+    public async Task Corrupt_state_fails_closed_preserving_bytes_and_clean_state_is_bounded()
     {
         var root = Directory.CreateTempSubdirectory("tapal-priority-corrupt-").FullName;
         try
         {
             var platform = new LocalDevelopmentPlatformServices(root);
             Directory.CreateDirectory(platform.Paths.ConfigDirectory);
-            var path = Path.Combine(platform.Paths.ConfigDirectory, "priority-person-notifications.json");
-            await File.WriteAllTextAsync(path, "{broken-json");
-            var store = new PriorityPersonNotificationStateStore(platform);
+            var corruptPath = Path.Combine(platform.Paths.ConfigDirectory, "priority-person-notifications.json");
+            await File.WriteAllTextAsync(corruptPath, "{broken-json");
+            var corruptStore = new PriorityPersonNotificationStateStore(platform);
             var now = DateTimeOffset.UtcNow;
 
-            for (var batch = 0; batch < 5; batch++)
-            {
-                var candidates = Enumerable.Range(0, PriorityPersonNotificationStateStore.MaxCandidates)
-                    .Select(index => Candidate(
-                        $"private-message-{batch}-{index}",
-                        $"Private subject {batch}-{index}"))
-                    .ToArray();
-                await store.ObserveAsync(
-                    candidates,
-                    isCompleteSnapshot: false,
-                    suppressNewCandidates: true,
-                    now.AddMinutes(batch),
-                    CancellationToken.None);
-            }
+            await Assert.ThrowsAsync<InvalidDataException>(() => corruptStore.ListAsync(CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidDataException>(() => corruptStore.ObserveAsync(
+                [Candidate("corrupt-private-message", "Corrupt private subject")],
+                isCompleteSnapshot: false,
+                suppressNewCandidates: true,
+                now,
+                CancellationToken.None));
+            Assert.Equal("{broken-json", await File.ReadAllTextAsync(corruptPath));
 
-            Assert.Equal(
-                PriorityPersonNotificationStateStore.MaxStates,
-                (await store.ListAsync(CancellationToken.None)).Count);
-            var json = await File.ReadAllTextAsync(path);
-            Assert.DoesNotContain("private-message-", json, StringComparison.Ordinal);
-            Assert.DoesNotContain("Private subject", json, StringComparison.Ordinal);
-            Assert.DoesNotContain("priority-private@example.com", json, StringComparison.Ordinal);
-            Assert.Contains("messageFingerprint", json, StringComparison.Ordinal);
+            var cleanRoot = Directory.CreateTempSubdirectory("tapal-priority-clean-").FullName;
+            try
+            {
+                var cleanPlatform = new LocalDevelopmentPlatformServices(cleanRoot);
+                var path = Path.Combine(cleanPlatform.Paths.ConfigDirectory, "priority-person-notifications.json");
+                var store = new PriorityPersonNotificationStateStore(cleanPlatform);
+
+                for (var batch = 0; batch < 5; batch++)
+                {
+                    var candidates = Enumerable.Range(0, PriorityPersonNotificationStateStore.MaxCandidates)
+                        .Select(index => Candidate(
+                            $"private-message-{batch}-{index}",
+                            $"Private subject {batch}-{index}"))
+                        .ToArray();
+                    await store.ObserveAsync(
+                        candidates,
+                        isCompleteSnapshot: false,
+                        suppressNewCandidates: true,
+                        now.AddMinutes(batch),
+                        CancellationToken.None);
+                }
+
+                Assert.Equal(
+                    PriorityPersonNotificationStateStore.MaxStates,
+                    (await store.ListAsync(CancellationToken.None)).Count);
+                var json = await File.ReadAllTextAsync(path);
+                Assert.DoesNotContain("private-message-", json, StringComparison.Ordinal);
+                Assert.DoesNotContain("Private subject", json, StringComparison.Ordinal);
+                Assert.DoesNotContain("priority-private@example.com", json, StringComparison.Ordinal);
+                Assert.Contains("messageFingerprint", json, StringComparison.Ordinal);
+            }
+            finally
+            {
+                if (Directory.Exists(cleanRoot))
+                {
+                    Directory.Delete(cleanRoot, recursive: true);
+                }
+            }
         }
         finally
         {

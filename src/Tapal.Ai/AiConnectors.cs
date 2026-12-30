@@ -31,6 +31,11 @@ public interface IAiEmbeddingGenerator
         CancellationToken cancellationToken);
 }
 
+/// <summary>Trusted local implementations keep input text on this device.</summary>
+public interface ILocalAiEmbeddingGenerator : IAiEmbeddingGenerator
+{
+}
+
 public sealed class LocalHeuristicTextConnector : ILocalLanguageModelConnector
 {
     public AiConnectorDescriptor Descriptor { get; } =
@@ -95,7 +100,7 @@ public sealed class LocalHeuristicTextConnector : ILocalLanguageModelConnector
     }
 }
 
-public sealed class HashingEmbeddingGenerator : IAiEmbeddingGenerator
+public sealed class HashingEmbeddingGenerator : ILocalAiEmbeddingGenerator
 {
     public int Dimensions { get; }
 

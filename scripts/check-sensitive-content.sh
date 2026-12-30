@@ -6,8 +6,12 @@ if [ "$#" -gt 1 ]; then
   exit 2
 fi
 
-default_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-target_root="${1:-$default_root}"
+if [ -n "${1:-}" ]; then
+  target_root="$1"
+else
+  default_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  target_root="$default_root"
+fi
 if [ ! -d "$target_root" ]; then
   echo "Sensitive-content scan root does not exist: $target_root" >&2
   exit 2

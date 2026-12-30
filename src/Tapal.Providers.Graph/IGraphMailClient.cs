@@ -28,6 +28,10 @@ public interface IGraphMailClient
         string messageId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Observes acceptance of this sendMail request, not delivery or a Sent
+    /// message identity. The HTTP adapter requires exactly 202 Accepted.
+    /// </summary>
     Task<GraphSendResult> SendAsync(
         GraphAccountSettings settings,
         string accessToken,

@@ -77,6 +77,7 @@ public sealed class AccountHealthNotificationStateStoreTests
     public async Task Transient_states_stay_quiet_and_corrupt_state_recovers_on_write()
     {
         var root = Directory.CreateTempSubdirectory("tapal-account-health-corrupt-").FullName;
+        var validRoot = Directory.CreateTempSubdirectory("tapal-account-health-transient-").FullName;
         try
         {
             var platform = new LocalDevelopmentPlatformServices(root);
@@ -84,12 +85,33 @@ public sealed class AccountHealthNotificationStateStoreTests
             var path = Path.Combine(platform.Paths.ConfigDirectory, "account-health-notifications.json");
             await File.WriteAllTextAsync(path, "{broken-json");
             var store = new AccountHealthNotificationStateStore(platform);
-            Assert.False(await store.MarkDeliveredAsync(
+            var markException = await Assert.ThrowsAsync<InvalidDataException>(() => store.MarkDeliveredAsync(
+                [new AccountHealthNotificationCandidate("missing-account", SyncHealthState.AuthExpired)],
+                DateTimeOffset.UtcNow,
+                CancellationToken.None));
+            Assert.Contains("Private notification state is unavailable", markException.Message, StringComparison.Ordinal);
+
+            var observeException = await Assert.ThrowsAsync<InvalidDataException>(() => store.ObserveAsync(
+                new Dictionary<string, SyncHealth>
+                {
+                    ["account-offline"] = Health(SyncHealthState.Offline),
+                    ["account-limited"] = Health(SyncHealthState.RateLimited),
+                    ["account-paused"] = Health(SyncHealthState.Paused)
+                },
+                DateTimeOffset.UtcNow,
+                CancellationToken.None));
+            Assert.Contains("Private notification state is unavailable", observeException.Message, StringComparison.Ordinal);
+            Assert.Equal("{broken-json", await File.ReadAllTextAsync(path));
+
+            var validPlatform = new LocalDevelopmentPlatformServices(validRoot);
+            var validPath = Path.Combine(validPlatform.Paths.ConfigDirectory, "account-health-notifications.json");
+            var validStore = new AccountHealthNotificationStateStore(validPlatform);
+            Assert.False(await validStore.MarkDeliveredAsync(
                 [new AccountHealthNotificationCandidate("missing-account", SyncHealthState.AuthExpired)],
                 DateTimeOffset.UtcNow,
                 CancellationToken.None));
 
-            var transient = await store.ObserveAsync(
+            var transient = await validStore.ObserveAsync(
                 new Dictionary<string, SyncHealth>
                 {
                     ["account-offline"] = Health(SyncHealthState.Offline),
@@ -101,14 +123,14 @@ public sealed class AccountHealthNotificationStateStoreTests
 
             Assert.True(transient.Persisted);
             Assert.Empty(transient.Pending);
-            Assert.Equal(3, (await store.ListAsync(CancellationToken.None)).Count);
+            Assert.Equal(3, (await validStore.ListAsync(CancellationToken.None)).Count);
             Assert.Equal(
                 AccountHealthNotificationStateStore.CurrentSchemaVersion,
-                JsonDocument.Parse(await File.ReadAllTextAsync(path))
+                JsonDocument.Parse(await File.ReadAllTextAsync(validPath))
                     .RootElement.GetProperty("schemaVersion").GetInt32());
-            var unchangedJson = await File.ReadAllTextAsync(path);
+            var unchangedJson = await File.ReadAllTextAsync(validPath);
 
-            await store.ObserveAsync(
+            await validStore.ObserveAsync(
                 new Dictionary<string, SyncHealth>
                 {
                     ["account-offline"] = Health(SyncHealthState.Offline),
@@ -118,11 +140,12 @@ public sealed class AccountHealthNotificationStateStoreTests
                 DateTimeOffset.UtcNow.AddHours(1),
                 CancellationToken.None);
 
-            Assert.Equal(unchangedJson, await File.ReadAllTextAsync(path));
+            Assert.Equal(unchangedJson, await File.ReadAllTextAsync(validPath));
         }
         finally
         {
             DeleteTemporaryRoot(root);
+            DeleteTemporaryRoot(validRoot);
         }
     }
 

@@ -84,23 +84,20 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
                     token),
                 cancellationToken);
             var capabilities = DescribeImapCapabilities(client.Capabilities);
-            await client.DisconnectAsync(quit: true, cancellationToken);
+            await WithTimeout(
+                token => client.DisconnectAsync(quit: true, token),
+                cancellationToken);
             return new ProviderDiagnosticItem(
                 "Live IMAP capability report",
                 ProviderDiagnosticSeverity.Pass,
                 $"Connected to {request.Imap.Host}:{request.Imap.Port}. Capabilities: {capabilities}.");
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            if (client.IsConnected)
-            {
-                await SafeDisconnectImapAsync(client);
-            }
-
             return new ProviderDiagnosticItem(
                 "Live IMAP capability report",
                 ProviderDiagnosticSeverity.Warning,
-                $"IMAP probe failed before authentication: {exception.Message}");
+                "IMAP capability probe could not complete before authentication. Check the server and TLS settings.");
         }
     }
 
@@ -121,23 +118,20 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
             var mechanisms = client.AuthenticationMechanisms.Count == 0
                 ? "no advertised auth mechanisms"
                 : string.Join(", ", client.AuthenticationMechanisms.OrderBy(value => value, StringComparer.OrdinalIgnoreCase));
-            await client.DisconnectAsync(quit: true, cancellationToken);
+            await WithTimeout(
+                token => client.DisconnectAsync(quit: true, token),
+                cancellationToken);
             return new ProviderDiagnosticItem(
                 "Live SMTP handshake",
                 ProviderDiagnosticSeverity.Pass,
                 $"Connected to {request.Smtp.Host}:{request.Smtp.Port}; {mechanisms}; no message was sent.");
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            if (client.IsConnected)
-            {
-                await SafeDisconnectSmtpAsync(client);
-            }
-
             return new ProviderDiagnosticItem(
                 "Live SMTP handshake",
                 ProviderDiagnosticSeverity.Warning,
-                $"SMTP probe failed before authentication and before sending mail: {exception.Message}");
+                "SMTP handshake could not complete before authentication or sending mail. Check the server and TLS settings.");
         }
     }
 
@@ -163,23 +157,21 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
                     MailKitSecurityMapper.ToMailKit(request.Imap.Security),
                     token),
                 cancellationToken);
+            MailKitSecurityMapper.RequireSecureConnection(client.IsSecure, client.IsEncrypted);
             await WithTimeout(
                 token => AuthenticateImapAsync(client, request, token),
                 cancellationToken);
-            await client.DisconnectAsync(quit: true, cancellationToken);
+            await WithTimeout(
+                token => client.DisconnectAsync(quit: true, token),
+                cancellationToken);
 
             return new ProviderDiagnosticItem(
                 "Authenticated IMAP sign-in",
                 ProviderDiagnosticSeverity.Pass,
-                $"Authenticated to {request.Imap.Host}:{request.Imap.Port} as {CredentialUserName(request)}.");
+                $"Authenticated to {request.Imap.Host}:{request.Imap.Port}.");
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            if (client.IsConnected)
-            {
-                await SafeDisconnectImapAsync(client);
-            }
-
             return new ProviderDiagnosticItem(
                 "Authenticated IMAP sign-in",
                 ProviderDiagnosticSeverity.Warning,
@@ -209,23 +201,21 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
                     MailKitSecurityMapper.ToMailKit(request.Smtp.Security),
                     token),
                 cancellationToken);
+            MailKitSecurityMapper.RequireSecureConnection(client.IsSecure, client.IsEncrypted);
             await WithTimeout(
                 token => AuthenticateSmtpAsync(client, request, token),
                 cancellationToken);
-            await client.DisconnectAsync(quit: true, cancellationToken);
+            await WithTimeout(
+                token => client.DisconnectAsync(quit: true, token),
+                cancellationToken);
 
             return new ProviderDiagnosticItem(
                 "Authenticated SMTP sign-in",
                 ProviderDiagnosticSeverity.Pass,
-                $"Authenticated to {request.Smtp.Host}:{request.Smtp.Port} as {CredentialUserName(request)}; no message was sent.");
+                $"Authenticated to {request.Smtp.Host}:{request.Smtp.Port}; no message was sent.");
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            if (client.IsConnected)
-            {
-                await SafeDisconnectSmtpAsync(client);
-            }
-
             return new ProviderDiagnosticItem(
                 "Authenticated SMTP sign-in",
                 ProviderDiagnosticSeverity.Warning,
@@ -239,7 +229,9 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ProbeTimeout);
-        return await operation(timeout.Token);
+        var result = await operation(timeout.Token).WaitAsync(timeout.Token);
+        timeout.Token.ThrowIfCancellationRequested();
+        return result;
     }
 
     private static async Task WithTimeout(
@@ -248,7 +240,8 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ProbeTimeout);
-        await operation(timeout.Token);
+        await operation(timeout.Token).WaitAsync(timeout.Token);
+        timeout.Token.ThrowIfCancellationRequested();
     }
 
     private static string DescribeImapCapabilities(ImapCapabilities capabilities)
@@ -282,6 +275,7 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
         ProviderDiagnosticsRequest request,
         CancellationToken cancellationToken)
     {
+        MailKitSecurityMapper.RequireSecureConnection(client.IsSecure, client.IsEncrypted);
         var userName = CredentialUserName(request);
         return request.AuthenticationKind == Core.Domain.MailAuthenticationKind.OAuth2Bearer
             ? client.AuthenticateAsync(new SaslMechanismOAuth2(userName, request.Secret), cancellationToken)
@@ -293,6 +287,7 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
         ProviderDiagnosticsRequest request,
         CancellationToken cancellationToken)
     {
+        MailKitSecurityMapper.RequireSecureConnection(client.IsSecure, client.IsEncrypted);
         var userName = CredentialUserName(request);
         return request.AuthenticationKind == Core.Domain.MailAuthenticationKind.OAuth2Bearer
             ? client.AuthenticateAsync(new SaslMechanismOAuth2(userName, request.Secret), cancellationToken)
@@ -333,32 +328,12 @@ public sealed class MailKitProviderNetworkDiagnosticsClient : IProviderNetworkDi
             Core.Domain.MailAuthenticationKind.AppPassword =>
                 "The app password may be wrong, revoked, or blocked by provider security settings.",
             _ =>
-                "The server rejected the primary password; this provider may require an app password or OAuth."
+                "Check the password and whether this provider requires an app password or OAuth."
         };
 
-        return $"{protocol} authenticated sign-in failed: {exception.Message} {guidance}";
-    }
-
-    private static async Task SafeDisconnectImapAsync(ImapClient client)
-    {
-        try
-        {
-            await client.DisconnectAsync(quit: true);
-        }
-        catch
-        {
-        }
-    }
-
-    private static async Task SafeDisconnectSmtpAsync(SmtpClient client)
-    {
-        try
-        {
-            await client.DisconnectAsync(quit: true);
-        }
-        catch
-        {
-        }
+        return exception is OperationCanceledException
+            ? $"{protocol} authenticated sign-in reached its per-step time limit. {guidance}"
+            : $"{protocol} authenticated sign-in could not be confirmed. {guidance}";
     }
 }
 
@@ -371,10 +346,23 @@ internal sealed class DnsMailExchangeLookupClient
         string domain,
         CancellationToken cancellationToken)
     {
-        var resolvers = GetSystemResolvers();
+        cancellationToken.ThrowIfCancellationRequested();
+        // /etc/resolv.conf is not the authoritative resolver configuration on
+        // macOS, Windows, or mobile hosts. Do not present a query against that
+        // file as a live system MX check on those platforms.
+        if (!OperatingSystem.IsLinux() || OperatingSystem.IsAndroid())
+        {
+            throw new PlatformNotSupportedException(
+                "Live MX lookup is unavailable on this host because Tapal has no supported system DNS resolver integration.");
+        }
+
+        // This is a direct query of nameserver entries in this file. It is not
+        // proof that glibc, systemd-resolved, a container or split DNS would
+        // route the same domain to the same server.
+        var resolvers = GetResolvConfResolvers();
         if (resolvers.Count == 0)
         {
-            throw new InvalidOperationException("No system DNS resolver was found for live MX lookup.");
+            throw new InvalidOperationException("No DNS nameserver was found in /etc/resolv.conf for this MX query.");
         }
 
         var asciiDomain = NormalizeDomain(domain);
@@ -395,10 +383,10 @@ internal sealed class DnsMailExchangeLookupClient
             }
         }
 
-        throw new InvalidOperationException("MX lookup failed against every configured DNS resolver.", lastException);
+        throw new InvalidOperationException("MX lookup failed against every nameserver listed in /etc/resolv.conf.", lastException);
     }
 
-    private static IReadOnlyList<IPAddress> GetSystemResolvers()
+    private static IReadOnlyList<IPAddress> GetResolvConfResolvers()
     {
         const string resolvConfPath = "/etc/resolv.conf";
         if (!File.Exists(resolvConfPath))

@@ -5,15 +5,23 @@ namespace Tapal.ContractTests;
 public sealed class ServerOpenApiContractTests
 {
     [Fact]
-    public void Promoted_server_contract_exposes_only_the_documented_version_surface()
+    public void Promoted_server_contract_exposes_only_the_documented_api_surface()
     {
         using var document = JsonDocument.Parse(File.ReadAllText(ContractPath()));
         var root = document.RootElement;
         var paths = root.GetProperty("paths");
 
         Assert.Equal("3.1.1", root.GetProperty("openapi").GetString());
-        Assert.Equal(["/api/version"], paths.EnumerateObject().Select(path => path.Name).ToArray());
+        Assert.Equal(
+            [
+                "/api/v1/assistant/text-transform",
+                "/api/v1/assistant/text-transform/capabilities",
+                "/api/version",
+            ],
+            paths.EnumerateObject().Select(path => path.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray());
         Assert.True(paths.GetProperty("/api/version").TryGetProperty("get", out _));
+        Assert.True(paths.GetProperty("/api/v1/assistant/text-transform/capabilities").TryGetProperty("get", out _));
+        Assert.True(paths.GetProperty("/api/v1/assistant/text-transform").TryGetProperty("post", out _));
     }
 
     [Fact]

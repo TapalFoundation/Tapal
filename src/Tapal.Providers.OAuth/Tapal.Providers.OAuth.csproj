@@ -11,6 +11,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tapal.UnitTests" />
+  </ItemGroup>
+
   <Target Name="GenerateOAuthBuildConfiguration" BeforeTargets="CoreCompile">
     <PropertyGroup>
       <_TapalOAuthBuildConfigurationFile>$(IntermediateOutputPath)GeneratedOAuthBuildConfiguration.g.cs</_TapalOAuthBuildConfigurationFile>

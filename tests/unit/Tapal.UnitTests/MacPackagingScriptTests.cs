@@ -22,17 +22,22 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("hdiutil create", script, StringComparison.Ordinal);
         Assert.Contains("ln -s /Applications", script, StringComparison.Ordinal);
         Assert.Contains("TAPAL_PACKAGE_USE_BUILD_OUTPUT", script, StringComparison.Ordinal);
-        Assert.Contains("bin/Release/net10.0/$rid", script, StringComparison.Ordinal);
+        Assert.Contains("win-x64|win-arm64", script, StringComparison.Ordinal);
         Assert.Contains("published_executable_name=\"Tapal\"", script, StringComparison.Ordinal);
+        Assert.Contains("published_executable_name=\"Tapal.exe\"", script, StringComparison.Ordinal);
         Assert.Contains("executable_name=\"Tapal\"", script, StringComparison.Ordinal);
         Assert.Contains("TAPAL_MACOS_AVALONIA_NATIVE_DYLIB", script, StringComparison.Ordinal);
-        Assert.Contains("artifacts/native/avalonia/$avalonia_native_version/libAvaloniaNative.dylib", script, StringComparison.Ordinal);
+        Assert.Contains("--print-source-policy defaultDylib", script, StringComparison.Ordinal);
+        Assert.Contains("libAvaloniaNative.dylib", script, StringComparison.Ordinal);
         Assert.Contains("Avalonia Native: $native_runtime_state", script, StringComparison.Ordinal);
+        Assert.Contains("nm -gU", script, StringComparison.Ordinal);
+        Assert.Contains("--print-source-policy requiredExports", script, StringComparison.Ordinal);
+        Assert.Contains("Run scripts/native/build-patched-avalonia-native.sh before packaging.", script, StringComparison.Ordinal);
         Assert.Contains("build-macos-notification-bridge.sh", script, StringComparison.Ordinal);
         Assert.Contains("libTapalNotifications.dylib", script, StringComparison.Ordinal);
         Assert.Contains("app-owned UserNotifications bridge", script, StringComparison.Ordinal);
         Assert.Contains("self-contained RID local build output", script, StringComparison.Ordinal);
-        Assert.Contains("dotnet build src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj --no-restore -c Release -r $rid --self-contained true --nologo", script, StringComparison.Ordinal);
+        Assert.Contains("rm -rf \"$publish_dir/publish\"", script, StringComparison.Ordinal);
         Assert.Contains("xattr -cr \"$app_root\"", script, StringComparison.Ordinal);
         Assert.Contains("rm -rf \"$dmg_stage\"", script, StringComparison.Ordinal);
         Assert.Contains("codesign", script, StringComparison.Ordinal);
@@ -41,7 +46,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("TapalGmailOAuthClientId", script, StringComparison.Ordinal);
         Assert.Contains("TapalMicrosoftOAuthClientId", script, StringComparison.Ordinal);
         Assert.Contains("TapalMicrosoftOAuthTenant", script, StringComparison.Ordinal);
-        Assert.Contains("-p:UseSharedCompilation=false", script, StringComparison.Ordinal);
+        Assert.Contains("check-shipping-assemblies.sh\" \"$publish_dir", script, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -88,7 +93,7 @@ public sealed class MacPackagingScriptTests
         Assert.DoesNotContain("tapal.unsubscribe", source, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("-framework UserNotifications", buildScript, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(root, "scripts", "smoke-macos-notification-bridge.sh")));
-        Assert.True(File.Exists(Path.Combine(root, "tests", "native", "macos-notification-bridge-probe.c")));
+        Assert.True(File.Exists(Path.Combine(root, "tests", "integration", "Tapal.IntegrationTests", "Native", "macos-notification-bridge-probe.c")));
         Assert.DoesNotContain("osascript", platform, StringComparison.Ordinal);
         Assert.DoesNotContain("display notification", platform, StringComparison.Ordinal);
     }
@@ -103,27 +108,40 @@ public sealed class MacPackagingScriptTests
         var applicationWindowsPatch = File.ReadAllText(Path.Combine(root, "patches", "avalonia-native", "macos-accessibility-application-windows.patch"));
 
         Assert.Contains("CVDisplayLinkCreateWithActiveCGDisplays", renderTimerPatch, StringComparison.Ordinal);
+        Assert.Contains("scripts/bootstrap-owned-sdk.py", script, StringComparison.Ordinal);
+        Assert.Contains("captured_source_sdk_policy", script, StringComparison.Ordinal);
+        Assert.Contains("'version': '12.1.4'", script, StringComparison.Ordinal);
+        Assert.Contains("'commit': '2d79ba55fae1b1e71c69f93a668080c9029e6a31'", script, StringComparison.Ordinal);
+        Assert.Contains("The current pinned Avalonia tree has no Numerge gitlink", script, StringComparison.Ordinal);
+        Assert.Contains("artifacts/native/avalonia", script, StringComparison.Ordinal);
         Assert.Contains("CVDisplayLinkCreateWithCGDisplay", renderTimerPatch, StringComparison.Ordinal);
         Assert.Contains("CGMainDisplayID", renderTimerPatch, StringComparison.Ordinal);
-        Assert.Contains("git -C \"$source_dir\" apply --recount --check", script, StringComparison.Ordinal);
+        Assert.Contains("'apply', '--recount', '--check'", script, StringComparison.Ordinal);
+        Assert.Contains("TapalSetAvaloniaNativeAccessibilityCommandPaletteCanRun", script, StringComparison.Ordinal);
         Assert.Contains("diff --git a/native/Avalonia.Native/src/OSX/AvnWindow.mm", accessibilityPatch, StringComparison.Ordinal);
         Assert.Contains("NSAccessibilityWindowRole", accessibilityPatch, StringComparison.Ordinal);
         Assert.Contains("accessibilityTopLevelUIElement", accessibilityPatch, StringComparison.Ordinal);
         Assert.Contains("accessibilityWindow", accessibilityPatch, StringComparison.Ordinal);
         Assert.DoesNotContain("diff --git a/native/Avalonia.Native/src/OSX/AvnWindow.mm", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("NSAccessibilityWindowsAttribute", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("NSAccessibilityFocusedWindowAttribute", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("NSAccessibilityMainWindowAttribute", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("#include \"InnvtNativeSurfaceAbi.mm\"", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("innvt::native_surface::application_hooks::Roots()", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("innvt::native_surface::application_hooks::Root(", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("TapalNativeSurfaceRootFactoryV1", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("TapalNativeSurfaceTreeRetireV1", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("NSAccessibilityEnabledAttribute", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("[NSThread isMainThread]", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("dispatch_once(&onceToken", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("TapalSetAvaloniaNativeAccessibilityCommandPaletteState", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("commandPaletteAccessibilityChildren", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalAccessibilityGetStartedElement", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("NSAccessibilityButtonRole", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("NSAccessibilityPressAction", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("TapalSetAvaloniaNativeAccessibilityActionCallback", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("TapalDispatchAccessibilityAction", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalSetAvaloniaNativeAccessibilityGetStartedVisible", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("s_tapalAccessibilityGetStartedVisible", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("NSAccessibilityLayoutChangedNotification", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("actionId:@\"get-started\"", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("s_tapalAccessibilityActionCallback([_actionId UTF8String])", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("originalCallback.Forward(", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalAccessibilitySetupActionElement", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalAccessibilitySetupEmailElement", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalAccessibilitySetupTextElement", applicationWindowsPatch, StringComparison.Ordinal);
@@ -183,6 +201,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("TapalAccessibilityCleanActionElement", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("s_tapalAccessibilityCleanVisible", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("clean-scan-all-mail", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("clean-cancel-scan", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("clean-connect-mail", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("clean-back-to-mail", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("clean-toggle-overview-details", applicationWindowsPatch, StringComparison.Ordinal);
@@ -197,6 +216,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("s_tapalAccessibilityCleanConfirmationOpen", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("s_tapalAccessibilityCleanOverviewDetailsExpanded", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("s_tapalAccessibilityCleanDecisionDetailsExpanded", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("s_tapalAccessibilityCleanScanRunning", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalAccessibilitySettingsNavElement", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("s_tapalAccessibilitySettingsVisible", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-open-accounts", applicationWindowsPatch, StringComparison.Ordinal);
@@ -286,7 +306,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("mailSearchAccessibilityChildren", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("mail-search:", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("mail-search-clear", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("Search mail", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("TapalShellLocalizationForWindow(_window)", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("Clear search filters", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("mailboxFilterAccessibilityChildren", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("mailSelectionAccessibilityChildren", applicationWindowsPatch, StringComparison.Ordinal);
@@ -347,14 +367,15 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("settings-privacy-toggle-attachment-confirmation", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-privacy-toggle-local-ai", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-privacy-toggle-local-embeddings", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-privacy-reset", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("Open privacy, remote content, attachment, and local Assistant suggestions settings.", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.DoesNotContain("Open privacy, remote content, attachment, and local AI settings.", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("Enable local-only Assistant suggestions", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("Lets Tapal summarize and suggest locally through Assistant without cloud assistance.", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("Allow private meaning search on this Mac", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("Lets Tapal build a private meaning-search index locally. Mail content stays on this Mac.", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("Cloud assistance remains off", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("Cloud assistance cannot be enabled from this alpha privacy panel.", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("Cloud AI unavailable in this release", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("Cloud AI is unavailable in this release; optional Assistant suggestions run locally.", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.DoesNotContain("Enable local-only AI suggestions", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.DoesNotContain("Lets Tapal summarize and suggest locally through Assistant without cloud AI.", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.DoesNotContain("Allow local embeddings on this device", applicationWindowsPatch, StringComparison.Ordinal);
@@ -372,6 +393,13 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("settings-general-use-dark-theme", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-general-toggle-reduced-motion", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-general-toggle-high-contrast", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-general-reset-appearance", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-general-reset-workspace-layout", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-safety-clear-sender-trust", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-safety-clear-sender-interruptions", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-safety-clear-contact-merge-learning", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-notifications-reset-daily-brief-learning", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-privacy-clear-remote-content-trust", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-mail-save-reminder-defaults", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-mail-reset-reminder-defaults", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-mail-refresh-reminders", applicationWindowsPatch, StringComparison.Ordinal);
@@ -385,6 +413,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("settings-composing-delete-template", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-composing-toggle-vacation", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-composing-save-vacation", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-composing-reset-vacation", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-composing-prepare-vacation-draft", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-rules-name:", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-rules-pattern:", applicationWindowsPatch, StringComparison.Ordinal);
@@ -409,6 +438,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("settings-safety-confirm-blocked-cleanup", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-safety-cancel-blocked-cleanup", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-cleanup-scan-all-mail", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-cleanup-cancel-scan", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-cleanup-open-workspace", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-cleanup-clear-preferences", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-cleanup-cancel-latest-replay", applicationWindowsPatch, StringComparison.Ordinal);
@@ -425,6 +455,8 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("settings-diagnostics-cancel-reviewed-retry", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-diagnostics-confirm-reviewed-retry", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-diagnostics-export-bundle", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-diagnostics-choose-import-file", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-diagnostics-choose-import-folder", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-viewing-density-comfortable", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-viewing-density-compact", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-viewing-density-high", applicationWindowsPatch, StringComparison.Ordinal);
@@ -445,6 +477,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("settings-viewing-use-quiet-unread", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-viewing-show-reader-summary", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("settings-viewing-hide-reader-summary", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("settings-viewing-reset", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalSetAvaloniaNativeAccessibilityGeneralSettingsVisible", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalSetAvaloniaNativeAccessibilityAccountsSettingsVisible", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalSetAvaloniaNativeAccessibilityMailSettingsVisible", applicationWindowsPatch, StringComparison.Ordinal);
@@ -460,7 +493,7 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("TapalSetAvaloniaNativeAccessibilityPrivacySettingsVisible", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalSetAvaloniaNativeAccessibilityPrivacyChoices", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalSetAvaloniaNativeAccessibilitySetupEmailValue", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("method_setImplementation", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("TapalCreateOriginalNativeRoot", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalAccessibilityWindowElement", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalAccessibilityRulesTextElement", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("TapalAccessibilitySafetyTextElement", applicationWindowsPatch, StringComparison.Ordinal);
@@ -471,18 +504,17 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("s_tapalAccessibilityDiagnosticsCanCancelBacklogItem", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("s_tapalAccessibilityDiagnosticsCanRetryBacklogItem", applicationWindowsPatch, StringComparison.Ordinal);
         Assert.Contains("s_tapalAccessibilityDiagnosticsRetryConfirmationOpen", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("TapalInstallAvaloniaNativeAccessibilityBridge", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("[window isVisible]", applicationWindowsPatch, StringComparison.Ordinal);
-        Assert.Contains("patch_dir=\"$root/patches/avalonia-native\"", script, StringComparison.Ordinal);
-        Assert.Contains("find \"$patch_dir\" -maxdepth 1 -name '*.patch'", script, StringComparison.Ordinal);
-        Assert.Contains("for patch_file in \"${patch_files[@]}\"", script, StringComparison.Ordinal);
-        Assert.Contains("apply --recount --reverse --check", script, StringComparison.Ordinal);
-        Assert.Contains("Avalonia Native patch is already applied", script, StringComparison.Ordinal);
-        Assert.Contains("git clone --depth 1 --branch \"$avalonia_version\"", script, StringComparison.Ordinal);
-        Assert.Contains("submodule update --init --depth 1 external/Numerge", script, StringComparison.Ordinal);
-        Assert.Contains("generate-headers.sh", script, StringComparison.Ordinal);
+        Assert.Contains("TapalAccessibilityWindowElement : InnvtNativeSurfaceElement", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("[NSApplication sharedApplication].windows", applicationWindowsPatch, StringComparison.Ordinal);
+        Assert.Contains("patches/avalonia-native", script, StringComparison.Ordinal);
+        Assert.Contains("macos-native-surface-registration.patch", script, StringComparison.Ordinal);
+        Assert.Contains("InnvtNativeSurfaceAbiV1", script, StringComparison.Ordinal);
+        Assert.Contains("TapalNativeSurfaceRootFactoryV1", script, StringComparison.Ordinal);
+        Assert.Contains("bootstrap-owned-sdk.py", script, StringComparison.Ordinal);
+        Assert.Contains("publish_native_source_pair", script, StringComparison.Ordinal);
+        Assert.Contains("'--branch'", script, StringComparison.Ordinal);
         Assert.Contains("xcodebuild", script, StringComparison.Ordinal);
-        Assert.Contains("artifacts/native/avalonia/$avalonia_version", script, StringComparison.Ordinal);
+        Assert.Contains("artifacts/native/avalonia", script, StringComparison.Ordinal);
         Assert.Contains("libAvaloniaNative.dylib", script, StringComparison.Ordinal);
     }
 
@@ -567,6 +599,8 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("TAPAL_SMOKE_WORKSPACE_SEQUENCE", script, StringComparison.Ordinal);
         Assert.Contains("Smoke workspace sequence: completed;", script, StringComparison.Ordinal);
         Assert.Contains("workspace_step_count * 3", script, StringComparison.Ordinal);
+        Assert.Contains("workspace_timeout_seconds", script, StringComparison.Ordinal);
+        Assert.Contains("exited before completing the requested smoke workspace sequence", script, StringComparison.Ordinal);
         Assert.Contains("Smoke mailbox seed: completed.", script, StringComparison.Ordinal);
         Assert.Contains("TAPAL_SMOKE_RESOURCE_TRACE", script, StringComparison.Ordinal);
         Assert.Contains("Resource snapshot: stage=main-window-opened;", script, StringComparison.Ordinal);
@@ -800,6 +834,18 @@ public sealed class MacPackagingScriptTests
         Assert.Contains("Tapal.app must enable Launch Services file quarantine", script, StringComparison.Ordinal);
         Assert.Contains("codesign --verify", script, StringComparison.Ordinal);
         Assert.Contains("spctl --assess", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Packaged_macos_app_zip_preserves_extended_attributes_with_ditto_without_norsrc()
+    {
+        var root = RepositoryRoot();
+        var script = File.ReadAllText(Path.Combine(root, "scripts", "package-tapal.sh"));
+
+        Assert.Contains("ditto -c -k --sequesterRsrc --keepParent \"$app_root\" \"$app_zip_path\"", script, StringComparison.Ordinal);
+        Assert.Contains("TAPAL_PACKAGE_SKIP_APP_ZIP", script, StringComparison.Ordinal);
+        Assert.Contains("$app_name-$version-$rid.app.zip", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("--norsrc", script, StringComparison.Ordinal);
     }
 
     private static string RepositoryRoot()

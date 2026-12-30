@@ -8,4 +8,8 @@ public sealed class LocalStoreRecoveryService(SqliteLocalMailStore store)
     public Task<LocalStoreRecoveryResult> PreserveAndRebuildAsync(
         CancellationToken cancellationToken) =>
         store.PreserveAndRebuildAsync(cancellationToken);
+
+    public Task<LocalStoreRecoveryResult> ArchiveMissingKeyCacheAndStartFreshAsync(
+        CancellationToken cancellationToken) =>
+        store.ArchiveMissingKeyCacheAndStartFreshAsync(cancellationToken);
 }

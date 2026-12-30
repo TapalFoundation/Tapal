@@ -1,51 +1,182 @@
 using System.Text.RegularExpressions;
+using Tapal.Platform;
 
 namespace Tapal.Import.Thunderbird;
 
 public sealed record ThunderbirdFilterRuleParseResult(
     IReadOnlyList<ThunderbirdFilterRule> Rules,
-    IReadOnlyList<string> Errors);
+    IReadOnlyList<string> Errors)
+{
+    public bool IsComplete { get; init; } = true;
+    public int ReviewCount { get; init; }
+    public int LimitObservationCount { get; init; }
+    public int ProcessedFileCount { get; init; }
+}
+
+/// <summary>Local resource policy, not a statement of Thunderbird format maxima.</summary>
+public sealed record ThunderbirdFilterRuleLimits(
+    LocalSourceTextLimits TextLimits,
+    int MaximumFiles,
+    int MaximumRules,
+    int MaximumFieldsPerRule,
+    int MaximumValuesPerRule,
+    int MaximumFieldCharacters,
+    int MaximumRetainedCharacters,
+    int MaximumErrors)
+{
+    public static ThunderbirdFilterRuleLimits Default { get; } = new(
+        new(4 * 1024 * 1024, 4 * 1024 * 1024, 64 * 1024, 100_000),
+        256, 10_000, 256, 2048, 64 * 1024, 16 * 1024 * 1024, 256);
+
+    public void Validate()
+    {
+        ArgumentNullException.ThrowIfNull(TextLimits);
+        TextLimits.Validate();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumFiles);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumRules);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumFieldsPerRule);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumValuesPerRule);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumFieldCharacters);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(MaximumFieldCharacters, TextLimits.MaximumLineCharacters);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumRetainedCharacters);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(MaximumRetainedCharacters, Array.MaxLength);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaximumErrors, 2);
+    }
+}
 
 public sealed class ThunderbirdFilterRuleParser
 {
     private static readonly Regex KeyValueRegex = new(
         @"^(?<key>[A-Za-z0-9_.-]+)\s*=\s*""(?<value>(?:\\""|[^""])*)""\s*$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
     private static readonly Regex ConditionRegex = new(
-        @"\((?<field>[^,\)]+),(?<operator>[^,\)]+),(?<value>[^\)]*)\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        @"\A(?:AND|OR)\s+\((?<field>[^,\)]+),(?<operator>[^,\)]+),(?<value>[^\)]*)\)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
-    public async Task<ThunderbirdFilterRuleParseResult> ParseAsync(
+    public Task<ThunderbirdFilterRuleParseResult> ParseAsync(
         IReadOnlyList<string> filterRuleFiles,
+        CancellationToken cancellationToken) =>
+        ParseAsync(filterRuleFiles, ThunderbirdFilterRuleLimits.Default, cancellationToken);
+
+    public Task<ThunderbirdFilterRuleParseResult> ParseAsync(
+        IReadOnlyList<string> filterRuleFiles,
+        ThunderbirdFilterRuleLimits limits,
         CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filterRuleFiles);
+        ArgumentNullException.ThrowIfNull(limits);
+        limits.Validate();
+        cancellationToken.ThrowIfCancellationRequested();
+        var snapshotLimits = limits with { TextLimits = limits.TextLimits with { } };
+        var count = filterRuleFiles.Count;
+        if (count > limits.MaximumFiles)
+            return Task.FromResult(new ThunderbirdFilterRuleParseResult(Array.Empty<ThunderbirdFilterRule>(),
+                Array.AsReadOnly(new[] { "Filter source file limit exceeded; no files were read." }))
+            { IsComplete = false, ReviewCount = 1, LimitObservationCount = 1 });
+        var files = new List<string>(count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var file = filterRuleFiles[index];
+            if (string.IsNullOrWhiteSpace(file) || file.Length > 32768 || file.Contains('\0'))
+                throw new ArgumentException("Filter source paths must be nonempty bounded local paths.", nameof(filterRuleFiles));
+            // Preserve lexical source strings for historical rule IDs. Ordinal
+            // deduplication does not collapse distinct case-sensitive filenames.
+            if (seen.Add(file)) files.Add(file);
+        }
+        return ParseCoreAsync(files.ToArray(), snapshotLimits, cancellationToken);
+    }
+
+    private static async Task<ThunderbirdFilterRuleParseResult> ParseCoreAsync(
+        string[] files, ThunderbirdFilterRuleLimits limits, CancellationToken cancellationToken)
     {
         var rules = new List<ThunderbirdFilterRule>();
         var errors = new List<string>();
-        foreach (var file in filterRuleFiles.Distinct(StringComparer.OrdinalIgnoreCase))
+        var reviewCount = 0;
+        var limitCount = 0;
+        var processed = 0;
+        long retainedCharacters = 0;
+        for (var index = 0; index < files.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (rules.Count >= limits.MaximumRules || retainedCharacters >= limits.MaximumRetainedCharacters)
+            {
+                RecordProblem(index, "aggregate-output-limit", isLimit: true);
+                break;
+            }
             try
             {
-                var lines = await File.ReadAllLinesAsync(file, cancellationToken);
-                rules.AddRange(ParseFile(file, lines));
+                var text = await BoundedLocalTextReader.ReadAsync(files[index], limits.TextLimits,
+                    SourceDirectoryLinkPolicy.Reject, cancellationToken);
+                var staged = ParseFile(files[index], text, limits, limits.MaximumRules - rules.Count,
+                    limits.MaximumRetainedCharacters - retainedCharacters, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                // No rule prefix from this file is published until the entire
+                // file has passed its input, semantic and remaining run budgets.
+                rules.AddRange(staged.Rules);
+                retainedCharacters += staged.RetainedCharacters;
+                processed++;
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (FilterBudgetException error)
             {
-                errors.Add($"{file}: filter rule import skipped: {exception.Message}");
+                cancellationToken.ThrowIfCancellationRequested();
+                processed++;
+                RecordProblem(index, error.Code, isLimit: true);
+                if (error.IsAggregate) break;
+            }
+            catch (Exception error) when (
+                (error is IOException or UnauthorizedAccessException or InvalidDataException or FormatException or RegexMatchTimeoutException) &&
+                error is not SourceAdmissionException { Reason: SourceAdmissionFailureReason.UnsupportedPlatform })
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                processed++;
+                var isLimit = error is RegexMatchTimeoutException or LocalSourceTextLimitException or
+                    SourceAdmissionException { Reason: SourceAdmissionFailureReason.TooLarge };
+                RecordProblem(index, error switch
+                {
+                    RegexMatchTimeoutException => "regex-work-limit",
+                    LocalSourceTextLimitException limit => $"source-text-limit-{limit.Reason}",
+                    SourceAdmissionException { Reason: SourceAdmissionFailureReason.TooLarge } => "source-byte-limit",
+                    _ => "source-unavailable-or-invalid"
+                }, isLimit);
             }
         }
 
-        return new ThunderbirdFilterRuleParseResult(rules, errors);
+        return new ThunderbirdFilterRuleParseResult(Array.AsReadOnly(rules.ToArray()), Array.AsReadOnly(errors.ToArray()))
+        {
+            IsComplete = reviewCount == 0,
+            ReviewCount = reviewCount,
+            LimitObservationCount = limitCount,
+            ProcessedFileCount = processed
+        };
+
+        void RecordProblem(int index, string code, bool isLimit)
+        {
+            reviewCount = checked(reviewCount + 1);
+            if (isLimit) limitCount = checked(limitCount + 1);
+            if (errors.Count < limits.MaximumErrors - 1)
+                errors.Add($"Filter source {index + 1}: {code}; this file's rules were not merged.");
+            else if (errors.Count == limits.MaximumErrors - 1)
+                errors.Add("Additional filter source diagnostics were omitted; exact review counters are retained.");
+        }
     }
 
-    private static IReadOnlyList<ThunderbirdFilterRule> ParseFile(
-        string file,
-        IReadOnlyList<string> lines)
+    private static ParsedFile ParseFile(string file, string text, ThunderbirdFilterRuleLimits limits,
+        int remainingRules, long remainingCharacters, CancellationToken cancellationToken)
     {
         var rules = new List<ThunderbirdFilterRule>();
         var current = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in lines)
+        IReadOnlyList<string> fileVersionValues = [];
+        var valueCount = 0;
+        long retained = 0;
+        using var lines = new StringReader(text);
+        while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            var line = lines.ReadLine();
+            if (line is null) break;
             var trimmed = line.Trim();
             if (string.IsNullOrWhiteSpace(trimmed) || trimmed.StartsWith('#'))
             {
@@ -53,48 +184,108 @@ public sealed class ThunderbirdFilterRuleParser
             }
 
             var match = KeyValueRegex.Match(trimmed);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!match.Success)
             {
-                continue;
+                // Ignoring an unrecognized line could drop an additional action
+                // or condition and activate a broader rule than the source.
+                throw new FormatException("Unsupported filter-file syntax.");
             }
 
             var key = match.Groups["key"].Value;
-            var value = Unescape(match.Groups["value"].Value);
+            var value = Unescape(match.Groups["value"].Value, cancellationToken);
             if (key.Equals("name", StringComparison.OrdinalIgnoreCase) && current.Count > 0)
             {
-                AddRule(file, current, rules);
+                AddCurrentRule();
                 current = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                valueCount = 0;
             }
 
-            AddValue(current, key, value);
+            AddValue(current, key, value, limits, ref valueCount);
         }
 
         if (current.Count > 0)
         {
-            AddRule(file, current, rules);
+            AddCurrentRule();
         }
 
-        return rules;
+        cancellationToken.ThrowIfCancellationRequested();
+        return new ParsedFile(rules, retained);
+
+        void AddCurrentRule()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var rule = ReadRule(file, current, rules.Count + 1, fileVersionValues, cancellationToken);
+            if (rule is null)
+            {
+                if (current.TryGetValue("version", out var versions))
+                    fileVersionValues = Array.AsReadOnly(versions.ToArray());
+                return;
+            }
+            if (rules.Count >= remainingRules)
+                throw new FilterBudgetException("aggregate-rule-limit", isAggregate: true);
+            var characters = RetainedCharacters(rule);
+            if (characters > remainingCharacters - retained)
+                throw new FilterBudgetException("aggregate-text-limit", isAggregate: true);
+            retained += characters;
+            rules.Add(rule);
+        }
     }
 
-    private static void AddRule(
+    private static ThunderbirdFilterRule? ReadRule(
         string file,
         IReadOnlyDictionary<string, List<string>> fields,
-        List<ThunderbirdFilterRule> rules)
+        int order, IReadOnlyList<string> fileVersionValues, CancellationToken cancellationToken)
     {
-        if (!TryFirst(fields, "name", out var name))
+        if (!TryFirst(fields, "name", out var name, cancellationToken))
         {
-            return;
+            if (fields.ContainsKey("name"))
+                throw new FormatException("Filter rule has no name.");
+            // Only the known file preamble may exist outside a named rule.
+            foreach (var (key, values) in fields)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Retain version evidence even when unsupported or duplicated;
+                // named rules from this file will be held rather than guessed.
+                if (!key.Equals("version", StringComparison.OrdinalIgnoreCase) &&
+                    !(key.Equals("logging", StringComparison.OrdinalIgnoreCase) &&
+                      values.Count == 1 && values[0] is "yes" or "no"))
+                    throw new FormatException("Unsupported filter-file preamble.");
+            }
+            return null;
         }
 
-        var order = rules.Count + 1;
-        var unsupportedReasons = new List<string>();
-        var condition = ParseCondition(fields, unsupportedReasons);
-        var action = ParseAction(fields, unsupportedReasons);
-        var enabled = !TryFirst(fields, "enabled", out var enabledValue) ||
-            !enabledValue.Equals("no", StringComparison.OrdinalIgnoreCase);
+        // Preserve historical identity normalization without trimming search text.
+        name = name.Trim();
 
-        rules.Add(new ThunderbirdFilterRule(
+        var unsupportedReasons = new List<string>();
+        if (fileVersionValues.Count != 1 || fileVersionValues[0] != "9")
+            unsupportedReasons.Add("Missing, ambiguous or unsupported file version needs manual review; no historical version conversion was inferred.");
+        foreach (var (key, values) in fields)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (key.ToLowerInvariant() is not ("name" or "enabled" or "type" or "description" or "condition" or "action" or "actionvalue"))
+                unsupportedReasons.Add($"Rule field '{key}' needs manual review.");
+            if (values.Count != 1)
+                unsupportedReasons.Add($"Repeated rule field '{key}' needs manual review.");
+        }
+        var condition = ParseCondition(fields, unsupportedReasons, cancellationToken);
+        var action = ParseAction(fields, unsupportedReasons, cancellationToken);
+        var hasEnabled = TryFirst(fields, "enabled", out var enabledValue, cancellationToken);
+        var enabled = hasEnabled && enabledValue.Equals("yes", StringComparison.OrdinalIgnoreCase);
+        if (!hasEnabled || !(enabledValue.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+                            enabledValue.Equals("no", StringComparison.OrdinalIgnoreCase)))
+            unsupportedReasons.Add("Missing or unsupported enabled flag needs manual review.");
+        if (!TryFirst(fields, "type", out var type, cancellationToken) || type is not ("1" or "16" or "17"))
+            unsupportedReasons.Add("Missing or unsupported filter execution type needs manual review.");
+        var typeValues = fields.TryGetValue("type", out var suppliedTypes)
+            ? Array.AsReadOnly(suppliedTypes.ToArray()) : Array.AsReadOnly(Array.Empty<string>());
+        uint? typeFlags = typeValues.Count == 1 && uint.TryParse(typeValues[0],
+            System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedFlags)
+            ? parsedFlags : null;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return new ThunderbirdFilterRule(
             SourceId: StableId(file, name, order.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             SourceFile: file,
             Name: name,
@@ -105,31 +296,46 @@ public sealed class ThunderbirdFilterRuleParser
             ActionKind: action.Kind,
             TargetName: action.TargetName,
             TargetProviderPath: action.TargetProviderPath,
-            StopProcessing: true,
-            UnsupportedReason: string.Join("; ", unsupportedReasons.Distinct(StringComparer.OrdinalIgnoreCase))));
+            // This legacy field does not encode Thunderbird's executor-specific
+            // MOVE continuation. MOVE and explicit multi-action rules remain held.
+            StopProcessing: action.Kind == ThunderbirdFilterRuleActionKind.MoveToFolder,
+            UnsupportedReason: string.Join("; ", unsupportedReasons.Distinct(StringComparer.OrdinalIgnoreCase)))
+        {
+            SourceFileVersionValues = fileVersionValues,
+            ExecutionTypeValues = typeValues,
+            ExecutionTypeFlags = typeFlags
+        };
     }
 
     private static ParsedCondition ParseCondition(
         IReadOnlyDictionary<string, List<string>> fields,
-        List<string> unsupportedReasons)
+        List<string> unsupportedReasons, CancellationToken cancellationToken)
     {
-        if (!TryFirst(fields, "condition", out var conditionValue))
+        if (!TryFirst(fields, "condition", out var conditionValue, cancellationToken))
         {
             unsupportedReasons.Add("No condition found.");
             return new ParsedCondition(ThunderbirdFilterRuleMatchField.AnyText, string.Empty);
         }
 
-        var matches = ConditionRegex.Matches(conditionValue);
-        if (matches.Count != 1)
+        cancellationToken.ThrowIfCancellationRequested();
+        var match = ConditionRegex.Match(conditionValue);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!match.Success)
         {
             unsupportedReasons.Add("Multiple or unsupported conditions need manual review.");
-            return new ParsedCondition(ThunderbirdFilterRuleMatchField.AnyText, ExtractFirstConditionValue(matches));
+            return new ParsedCondition(ThunderbirdFilterRuleMatchField.AnyText,
+                string.Empty);
         }
 
-        var match = matches[0];
         var field = match.Groups["field"].Value.Trim();
         var conditionOperator = match.Groups["operator"].Value.Trim();
-        var pattern = DecodeThunderbirdValue(match.Groups["value"].Value.Trim());
+        // Search text is not a URI. Percent decoding would change a literal
+        // condition, and local normalization cannot preserve edge whitespace.
+        var pattern = match.Groups["value"].Value;
+        if (pattern.StartsWith('"') || pattern.EndsWith('"'))
+            unsupportedReasons.Add("Quoted condition text needs manual review.");
+        if (!string.Equals(pattern, pattern.Trim(), StringComparison.Ordinal))
+            unsupportedReasons.Add("Match text with leading or trailing whitespace needs manual review.");
         if (string.IsNullOrWhiteSpace(pattern))
         {
             unsupportedReasons.Add("Condition has no match text.");
@@ -143,10 +349,12 @@ public sealed class ThunderbirdFilterRuleParser
         return new ParsedCondition(
             field.ToLowerInvariant() switch
             {
-                "from" or "sender" => ThunderbirdFilterRuleMatchField.From,
-                "to" or "to or cc" or "cc" => ThunderbirdFilterRuleMatchField.To,
+                "from" => ThunderbirdFilterRuleMatchField.From,
+                "to or cc" => ThunderbirdFilterRuleMatchField.To,
                 "subject" => ThunderbirdFilterRuleMatchField.Subject,
-                "body" => ThunderbirdFilterRuleMatchField.Body,
+                // Local To searches both recipient fields; Body searches only
+                // the preview. Neither represents these narrower/full scopes.
+                "to" or "cc" or "body" => UnsupportedField(field, unsupportedReasons),
                 _ => UnsupportedField(field, unsupportedReasons)
             },
             pattern);
@@ -154,37 +362,42 @@ public sealed class ThunderbirdFilterRuleParser
 
     private static ParsedAction ParseAction(
         IReadOnlyDictionary<string, List<string>> fields,
-        List<string> unsupportedReasons)
+        List<string> unsupportedReasons, CancellationToken cancellationToken)
     {
-        if (!TryFirst(fields, "action", out var actionValue))
+        if (!TryFirst(fields, "action", out var actionValue, cancellationToken))
         {
             unsupportedReasons.Add("No action found.");
             return new ParsedAction(ThunderbirdFilterRuleActionKind.MarkRead, null, null);
         }
 
-        TryFirst(fields, "actionValue", out var rawActionTarget);
-        var target = DecodeThunderbirdValue(rawActionTarget);
+        TryFirst(fields, "actionValue", out var rawActionTarget, cancellationToken);
+        var needsTarget = actionValue.Equals("move to folder", StringComparison.OrdinalIgnoreCase);
+        if (needsTarget)
+            unsupportedReasons.Add("Move execution has conditional stop behavior that the local rule evaluator cannot yet represent; set up and review this rule manually.");
+        if (needsTarget && string.IsNullOrWhiteSpace(rawActionTarget))
+            unsupportedReasons.Add("Move action has no destination.");
+        if (needsTarget && !string.Equals(rawActionTarget, rawActionTarget.Trim(), StringComparison.Ordinal))
+            unsupportedReasons.Add("Move destination has leading or trailing whitespace.");
+        if (!needsTarget && fields.ContainsKey("actionValue"))
+            unsupportedReasons.Add("Action parameters need manual review.");
         return actionValue.ToLowerInvariant() switch
         {
-            "mark read" or "markread" => new ParsedAction(ThunderbirdFilterRuleActionKind.MarkRead, null, null),
-            "mark flagged" or "markflagged" or "flag" => new ParsedAction(ThunderbirdFilterRuleActionKind.Flag, null, null),
-            "move to folder" or "movetofolder" => new ParsedAction(
+            "mark read" => new ParsedAction(ThunderbirdFilterRuleActionKind.MarkRead, null, null),
+            "mark flagged" => new ParsedAction(ThunderbirdFilterRuleActionKind.Flag, null, null),
+            "move to folder" => new ParsedAction(
                 ThunderbirdFilterRuleActionKind.MoveToFolder,
-                LastRuleTargetSegment(target),
-                target),
-            "addtag" or "add tag" or "label" => new ParsedAction(
-                ThunderbirdFilterRuleActionKind.ApplyLabel,
-                string.IsNullOrWhiteSpace(target) ? null : target,
-                target),
+                // Segment before decoding so an encoded slash remains part of
+                // the folder display name, rather than becoming another level.
+                LastRuleTargetSegment(rawActionTarget, cancellationToken),
+                rawActionTarget),
+            // Thunderbird tag keys have no proven local label identity mapping.
+            "addtag" or "add tag" or "label" => UnsupportedAction(actionValue, unsupportedReasons),
             _ => UnsupportedAction(actionValue, unsupportedReasons)
         };
     }
 
     private static bool IsSupportedOperator(string conditionOperator) =>
-        conditionOperator.Equals("contains", StringComparison.OrdinalIgnoreCase) ||
-        conditionOperator.Equals("is", StringComparison.OrdinalIgnoreCase) ||
-        conditionOperator.Equals("begins with", StringComparison.OrdinalIgnoreCase) ||
-        conditionOperator.Equals("ends with", StringComparison.OrdinalIgnoreCase);
+        conditionOperator.Equals("contains", StringComparison.OrdinalIgnoreCase);
 
     private static ThunderbirdFilterRuleMatchField UnsupportedField(
         string field,
@@ -202,10 +415,7 @@ public sealed class ThunderbirdFilterRuleParser
         return new ParsedAction(ThunderbirdFilterRuleActionKind.MarkRead, null, null);
     }
 
-    private static string ExtractFirstConditionValue(MatchCollection matches) =>
-        matches.Count == 0 ? string.Empty : DecodeThunderbirdValue(matches[0].Groups["value"].Value.Trim());
-
-    private static string LastRuleTargetSegment(string value)
+    private static string LastRuleTargetSegment(string value, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -213,19 +423,35 @@ public sealed class ThunderbirdFilterRuleParser
         }
 
         var normalized = value.Replace('\\', '/');
-        var segment = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? normalized;
+        var end = normalized.Length;
+        while (end > 0 && normalized[end - 1] == '/')
+        {
+            if ((end & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+            end--;
+        }
+        var start = end;
+        while (start > 0 && normalized[start - 1] != '/')
+        {
+            if ((start & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+            start--;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        var segment = end == 0 ? normalized : normalized[start..end];
         return DecodeThunderbirdValue(segment);
     }
 
     private static bool TryFirst(
         IReadOnlyDictionary<string, List<string>> fields,
         string key,
-        out string value)
+        out string value, CancellationToken cancellationToken)
     {
         if (fields.TryGetValue(key, out var values))
         {
-            value = values.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item)) ?? string.Empty;
-            return !string.IsNullOrWhiteSpace(value);
+            foreach (var item in values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!string.IsNullOrWhiteSpace(item)) { value = item; return true; }
+            }
         }
 
         value = string.Empty;
@@ -235,15 +461,36 @@ public sealed class ThunderbirdFilterRuleParser
     private static void AddValue(
         Dictionary<string, List<string>> fields,
         string key,
-        string value)
+        string value, ThunderbirdFilterRuleLimits limits, ref int valueCount)
     {
+        if (key.Length > limits.MaximumFieldCharacters || value.Length > limits.MaximumFieldCharacters)
+            throw new FilterBudgetException("field-character-limit", isAggregate: false);
+        if (valueCount >= limits.MaximumValuesPerRule)
+            throw new FilterBudgetException("rule-value-limit", isAggregate: false);
         if (!fields.TryGetValue(key, out var values))
         {
+            if (fields.Count >= limits.MaximumFieldsPerRule)
+                throw new FilterBudgetException("rule-field-limit", isAggregate: false);
             values = [];
             fields[key] = values;
         }
 
         values.Add(value);
+        valueCount++;
+    }
+
+    private static long RetainedCharacters(ThunderbirdFilterRule rule) =>
+        (long)rule.SourceId.Length + rule.SourceFile.Length + rule.Name.Length + rule.Pattern.Length +
+        (rule.TargetName?.Length ?? 0) + (rule.TargetProviderPath?.Length ?? 0) + rule.UnsupportedReason.Length +
+        rule.SourceFileVersionValues.Sum(value => (long)value.Length) +
+        rule.ExecutionTypeValues.Sum(value => (long)value.Length);
+
+    private sealed record ParsedFile(List<ThunderbirdFilterRule> Rules, long RetainedCharacters);
+
+    private sealed class FilterBudgetException(string code, bool isAggregate) : Exception(code)
+    {
+        public string Code { get; } = code;
+        public bool IsAggregate { get; } = isAggregate;
     }
 
     private static string DecodeThunderbirdValue(string value)
@@ -263,10 +510,23 @@ public sealed class ThunderbirdFilterRuleParser
         }
     }
 
-    private static string Unescape(string value) =>
-        value.Replace("\\\"", "\"", StringComparison.Ordinal)
-            .Replace("\\\\", "\\", StringComparison.Ordinal)
-            .Trim();
+    private static string Unescape(string value, CancellationToken cancellationToken)
+    {
+        var decoded = new System.Text.StringBuilder(value.Length);
+        for (var index = 0; index < value.Length; index++)
+        {
+            if ((index & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var character = value[index];
+            if (character == '\\')
+            {
+                if (++index == value.Length || value[index] is not ('\\' or '"'))
+                    throw new FormatException("Unsupported filter string escape.");
+                character = value[index];
+            }
+            decoded.Append(character);
+        }
+        return decoded.ToString();
+    }
 
     private static string StableId(params string[] parts)
     {

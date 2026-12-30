@@ -53,6 +53,36 @@ public sealed class DailyBriefPreferenceServiceTests
         }
     }
 
+    [Fact]
+    public async Task Clear_removes_every_local_sender_correction_and_survives_restart()
+    {
+        var root = Directory.CreateTempSubdirectory("tapal-daily-brief-reset-").FullName;
+        try
+        {
+            var platform = new LocalDevelopmentPlatformServices(root);
+            var service = new DailyBriefPreferenceService(platform);
+            await service.SaveSenderCorrectionAsync(
+                "leader@example.com",
+                "Leader",
+                DailyBriefLane.Now,
+                CancellationToken.None);
+            await service.SaveSenderCorrectionAsync(
+                "newsletter@example.com",
+                "Newsletter",
+                DailyBriefLane.Later,
+                CancellationToken.None);
+
+            await service.ClearAsync(CancellationToken.None);
+
+            Assert.Empty((await service.LoadAsync(CancellationToken.None)).SenderCorrections);
+            Assert.Empty((await new DailyBriefPreferenceService(platform).LoadAsync(CancellationToken.None)).SenderCorrections);
+        }
+        finally
+        {
+            DeleteTemporaryRoot(root);
+        }
+    }
+
     private static void DeleteTemporaryRoot(string root)
     {
         try

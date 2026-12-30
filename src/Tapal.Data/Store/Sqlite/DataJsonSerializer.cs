@@ -25,7 +25,10 @@ internal sealed record LocalStoreRecoveryEvidence(
     string RecoveryId,
     string PreservedAt,
     int ItemCount,
-    string Purpose);
+    string Purpose,
+    int FormatVersion,
+    string DatabaseDirectory,
+    string DatabaseFileName);
 
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(string[]))]

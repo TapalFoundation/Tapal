@@ -119,7 +119,10 @@ public sealed record AiSemanticSearchResult(
     string Query,
     string IndexStatus,
     string PrivacyNote,
-    IReadOnlyList<AiSemanticSearchHit> Hits);
+    IReadOnlyList<AiSemanticSearchHit> Hits)
+{
+    public bool IsEnabled { get; init; } = true;
+}
 
 public sealed record AiMailboxOverview(
     AiConnectorDescriptor Connector,
@@ -135,7 +138,32 @@ public sealed record AiMailboxOverview(
 public sealed record AiWorkflowRequest(
     AiWorkflowKind Kind,
     string? MessageId = null,
-    int Limit = 25);
+    int Limit = 25,
+    string? ExpectedAccountId = null)
+{
+    // Optional provenance for actual verified App reply workflows. Existing
+    // mailbox/MCP callers preserve their established constructor contract.
+    public string? ExpectedMessageLocalIncarnationToken { get; init; }
+}
+
+public enum AiCalendarContextStatus { Complete, Unavailable, NeedsReview }
+
+/// <summary>Calendar provenance is separate from mail IDs and never grants an occurrence mutation.</summary>
+public sealed record AiCalendarOccurrenceSource(
+    string OccurrenceKey, string MasterEventId, string SourceEventId, string? SourceAccountId,
+    DateTimeOffset StartsAt, DateTimeOffset EndsAt);
+
+public sealed record AiCalendarContext(
+    AiCalendarContextStatus Status, DateTimeOffset RangeStart, DateTimeOffset RangeEnd,
+    string ContextTimeZoneId, int? TotalOccurrences,
+    IReadOnlyList<AiCalendarOccurrenceSource> PresentedOccurrences)
+{
+    public string? SourceStatus { get; init; }
+    public string? SourceFailure { get; init; }
+    public string? ExpansionStatus { get; init; }
+    public IReadOnlyList<string> ObservationCodes { get; init; } = [];
+    public int ObservationCount { get; init; }
+}
 
 public sealed record AiWorkflowResult(
     AiWorkflowKind Kind,
@@ -145,6 +173,8 @@ public sealed record AiWorkflowResult(
     IReadOnlyList<string> Suggestions,
     IReadOnlyList<string> SourceMessageIds)
 {
+    public bool IsEnabled { get; init; } = true;
+
     public int ConfidencePercent { get; init; } = 50;
 
     public string Explanation { get; init; } = "Generated from local mailbox signals.";
@@ -152,6 +182,8 @@ public sealed record AiWorkflowResult(
     public string SuggestedAction { get; init; } = "Review suggestions";
 
     public IReadOnlyList<AiSourceMessage> SourceMessages { get; init; } = [];
+
+    public AiCalendarContext? CalendarContext { get; init; }
 }
 
 public sealed record AiTextGenerationRequest(

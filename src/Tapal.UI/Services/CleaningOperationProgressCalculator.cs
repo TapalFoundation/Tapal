@@ -1,4 +1,5 @@
 using System.Globalization;
+using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 
 namespace Tapal.App.Services;
@@ -21,9 +22,49 @@ public sealed record CleaningOperationProgress(
     public static CleaningOperationProgress Empty { get; } =
         new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null);
 
+    public int Unconfirmed { get; init; }
+
+    // Descriptive current-action projection; these values grant no replay or
+    // notification permission. Messages and selected action legs are distinct.
+    public bool UsesCurrentActionRows { get; init; }
+    public bool CurrentActionReceiptObserved { get; init; }
+    public bool CleanupHeld { get; init; }
+    public int ReadLegs { get; init; }
+    public int MoveLegs { get; init; }
+    public int ReadLocalAcknowledged { get; init; }
+    public int MoveOutcomeRecorded { get; init; }
+    public int MovePending { get; init; }
+    public int MoveNeedsReview { get; init; }
+    public int ReadProviderAcknowledged { get; init; }
+    public int ReadProviderAwaitingStatus { get; init; }
+    public int ReadSyncCancelled { get; init; }
+    public string CurrentActionDetail =>
+        $"{TotalItems.ToString(CultureInfo.InvariantCulture)} messages" +
+        (ReadLegs > 0 ? $" · Read {ReadLegs.ToString(CultureInfo.InvariantCulture)}" : string.Empty) +
+        (MoveLegs > 0 ? $" · Move {MoveLegs.ToString(CultureInfo.InvariantCulture)}" : string.Empty) + ". " +
+        (ReadLegs > 0
+            ? $"Read: {ReadLocalAcknowledged.ToString(CultureInfo.InvariantCulture)} confirmed here, " +
+              $"{ReadProviderAcknowledged.ToString(CultureInfo.InvariantCulture)} confirmed by email service, " +
+              $"{ReadProviderAwaitingStatus.ToString(CultureInfo.InvariantCulture)} awaiting confirmation" +
+              (ReadSyncCancelled > 0 ? $", {ReadSyncCancelled.ToString(CultureInfo.InvariantCulture)} sync cancelled. " : ". ")
+            : string.Empty) +
+        (MoveLegs > 0
+            ? $"Move: {MoveOutcomeRecorded.ToString(CultureInfo.InvariantCulture)} recorded, " +
+              $"{MovePending.ToString(CultureInfo.InvariantCulture)} waiting, " +
+              $"{MoveNeedsReview.ToString(CultureInfo.InvariantCulture)} needing review. "
+            : string.Empty) +
+        (Unconfirmed > 0 ? $"{Unconfirmed.ToString(CultureInfo.InvariantCulture)} message result(s) are unconfirmed. " : string.Empty) +
+        (CleanupHeld ? "Some work still needs attention. Review the saved results before trying again. " : string.Empty) +
+        (!CurrentActionReceiptObserved || !CorrelationComplete ? "Latest sync status is unavailable. Saved results are kept. " : string.Empty) +
+        "Sync controls affect only eligible queued work; saved mail changes are kept.";
+
+    // False only when a retained batch cannot be correlated as a whole.
+    // Local acknowledgements remain facts, but no provider outcome is inferred.
+    public bool CorrelationComplete { get; init; } = true;
+
     public bool IsVisible => TotalItems > 0;
 
-    public int ReviewCount => ProviderNeedsReview + ProviderUntracked + Failed;
+    public int ReviewCount => ProviderNeedsReview + ProviderUntracked + Failed + Unconfirmed;
 
     public int AttentionCount => ReviewCount + ProviderConflicts;
 
@@ -36,9 +77,21 @@ public sealed record CleaningOperationProgress(
     {
         get
         {
+            if (UsesCurrentActionRows)
+                return CurrentActionDetail;
             if (!IsVisible)
             {
                 return "Next: no provider replay is tracked for this cleanup batch.";
+            }
+
+            if (!CorrelationComplete)
+            {
+                return "Next: exact provider replay status is unavailable for this batch. Review its retained local receipt; no queue control or outcome alert was inferred.";
+            }
+
+            if (Unconfirmed > 0)
+            {
+                return $"Next: review {Unconfirmed.ToString(CultureInfo.InvariantCulture)} unconfirmed cleanup effect(s) in Cleaning Assistant history. Do not repeat the action until its result is confirmed.";
             }
 
             if (Cancelled == TotalItems || (Cancelled > 0 && ProviderReady == 0 && UserPaused == 0 && ProviderPaused == 0 && AttentionCount == 0))
@@ -91,16 +144,19 @@ public sealed record CleaningOperationProgress(
         }
     }
 
-    public string ShortDetail => !IsVisible
+    public string ShortDetail => UsesCurrentActionRows ? CurrentActionDetail : !IsVisible
         ? string.Empty
         : $"Replay: {ResolvedCount.ToString(CultureInfo.InvariantCulture)}/{TotalItems.ToString(CultureInfo.InvariantCulture)} resolved; " +
           $"{ProviderReady.ToString(CultureInfo.InvariantCulture)} ready, " +
           $"{UserPaused.ToString(CultureInfo.InvariantCulture)} user-paused, " +
           $"{ProviderPaused.ToString(CultureInfo.InvariantCulture)} paused, " +
           $"{ProviderConflicts.ToString(CultureInfo.InvariantCulture)} conflict, " +
-          $"{ReviewCount.ToString(CultureInfo.InvariantCulture)} review.";
+          $"{ReviewCount.ToString(CultureInfo.InvariantCulture)} review." +
+          (Unconfirmed > 0
+              ? $" {Unconfirmed.ToString(CultureInfo.InvariantCulture)} effect(s) unconfirmed."
+              : string.Empty);
 
-    public string Detail => !IsVisible
+    public string Detail => UsesCurrentActionRows ? CurrentActionDetail : !IsVisible
         ? "No Cleaning Assistant provider replay tracked yet."
         : $"Replay progress: {ResolvedCount.ToString(CultureInfo.InvariantCulture)}/{TotalItems.ToString(CultureInfo.InvariantCulture)} item(s) resolved; " +
           $"{ProviderResolved.ToString(CultureInfo.InvariantCulture)} provider replayed, " +
@@ -112,14 +168,31 @@ public sealed record CleaningOperationProgress(
           $"{ReviewCount.ToString(CultureInfo.InvariantCulture)} needs review, " +
           $"{Skipped.ToString(CultureInfo.InvariantCulture)} skipped, " +
           $"{Cancelled.ToString(CultureInfo.InvariantCulture)} cancelled. " +
+          (Unconfirmed > 0
+              ? $"{Unconfirmed.ToString(CultureInfo.InvariantCulture)} effect(s) unconfirmed. "
+              : string.Empty) +
           RecoveryLabel;
 }
+
+internal sealed record CurrentActionProgressRowSnapshot(
+    long Ordinal, MailSubscriptionReadLocalOutcome? ReadOutcome, bool ReadCleanup, bool ReadProviderCleanup,
+    bool ReadPhysicalKnown, string? ReadQueueId, bool ReadWitnessMatches,
+    MailSubscriptionReadProviderObservation? ReadProviderObservation, bool ReadTerminalKnown, bool ReadRetirementKnown,
+    CleaningOperationItemState? MoveState, string? MoveQueueId, string? MoveWitnessQueueId);
+internal sealed record CurrentActionProgressSnapshot(MailSubscriptionCurrentActions Actions,
+    IReadOnlyList<CurrentActionProgressRowSnapshot> Rows, bool CleanupHeld);
 
 public static class CleaningOperationProgressCalculator
 {
     public static CleaningOperationProgress Build(
         CleaningOperationBatchRecord? batch,
-        IReadOnlyList<QueuedMailOperation> pendingOperations,
+        IReadOnlyList<QueuedMailOperation> operations,
+        DateTimeOffset nowUtc) =>
+        BuildFromSummaries(batch, operations.Select(QueuedMailOperationSummary.FromOperation).ToArray(), nowUtc);
+
+    public static CleaningOperationProgress BuildFromSummaries(
+        CleaningOperationBatchRecord? batch,
+        IReadOnlyList<QueuedMailOperationSummary> operationSummaries,
         DateTimeOffset nowUtc)
     {
         if (batch is null)
@@ -127,89 +200,153 @@ public static class CleaningOperationProgressCalculator
             return CleaningOperationProgress.Empty;
         }
 
-        var pendingById = pendingOperations.ToDictionary(operation => operation.Id, StringComparer.Ordinal);
-        var localOnly = 0;
-        var providerResolved = 0;
-        var providerReady = 0;
-        var userPaused = 0;
-        var providerPaused = 0;
-        var providerNeedsReview = 0;
-        var providerConflicts = 0;
-        var providerUntracked = 0;
-        var skipped = 0;
-        var failed = 0;
-        var cancelled = 0;
-        DateTimeOffset? nextRetryAtUtc = null;
+        if (batch.CurrentActionsReceipt is not null)
+            return BuildCurrentActionsFromSummaries(batch, operationSummaries, nowUtc, receiptObserved: false);
+        var operations = Index(operationSummaries);
+        Span<int> counts = stackalloc int[12];
+        counts.Clear();
+        DateTimeOffset? retry = null;
         foreach (var item in batch.Items)
         {
-            switch (item.State)
-            {
-                case CleaningOperationItemState.CompletedLocalOnly:
-                    localOnly++;
-                    break;
-                case CleaningOperationItemState.Skipped:
-                    skipped++;
-                    break;
-                case CleaningOperationItemState.Failed:
-                    failed++;
-                    break;
-                case CleaningOperationItemState.Cancelled:
-                    cancelled++;
-                    break;
-                case CleaningOperationItemState.QueuedForProviderReplay:
-                    if (string.IsNullOrWhiteSpace(item.QueueOperationId))
-                    {
-                        providerUntracked++;
-                    }
-                    else if (!pendingById.TryGetValue(item.QueueOperationId, out var operation))
-                    {
-                        providerResolved++;
-                    }
-                    else if (operation.HasConflict)
-                    {
-                        providerConflicts++;
-                    }
-                    else if (operation.RequiresReview)
-                    {
-                        providerNeedsReview++;
-                    }
-                    else if (operation.IsPaused)
-                    {
-                        userPaused++;
-                    }
-                    else if (operation.AvailableAt is DateTimeOffset pausedUntilUtc && pausedUntilUtc > nowUtc)
-                    {
-                        providerPaused++;
-                        nextRetryAtUtc = nextRetryAtUtc is null || pausedUntilUtc < nextRetryAtUtc.Value
-                            ? pausedUntilUtc
-                            : nextRetryAtUtc;
-                    }
-                    else if (!string.IsNullOrWhiteSpace(operation.LastError))
-                    {
-                        providerNeedsReview++;
-                    }
-                    else
-                    {
-                        providerReady++;
-                    }
-
-                    break;
-            }
+            var observed = ObserveMove(item, operations, nowUtc);
+            counts[(int)observed.State]++;
+            IncludeRetry(ref retry, observed.Retry);
         }
-
-        return new CleaningOperationProgress(
-            batch.Items.Count,
-            localOnly,
-            providerResolved,
-            providerReady,
-            userPaused,
-            providerPaused,
-            providerNeedsReview,
-            providerConflicts,
-            providerUntracked,
-            skipped,
-            failed,
-            cancelled,
-            nextRetryAtUtc);
+        return Count(counts, batch.Items.Count, retry);
     }
+
+    internal static CurrentActionProgressSnapshot CaptureCurrentActionProgress(CleaningOperationBatchRecord batch)
+    {
+        if (!OriginalCleaningBatchPolicy.IsValidCurrentActionsBatch(batch))
+            throw new InvalidDataException("The saved current-action result is unavailable.");
+        var source=batch.CurrentActionsReceipt!;
+        var rows=new CurrentActionProgressRowSnapshot[source.Rows.Count];
+        for(var at=0;at<rows.Length;at++)
+        {
+            var row=source.Rows[at];var read=row.Read;
+            rows[at]=new(row.Ordinal,read?.LocalOutcome,read?.CleanupHeld ?? false,read?.ProviderCleanupHeld ?? false,
+                read?.PhysicalSettlementKnown ?? true,read?.QueueOperationId,
+                read?.OriginalWitness is { } witness && witness.QueueOperationId==read.QueueOperationId,
+                read?.ProviderObservation,read?.ProviderTerminalKnown ?? false,read?.ProviderRetirementKnown ?? false,
+                row.Move?.State,row.Move?.QueueOperationId,row.Move?.OriginalReplayWitness?.QueueOperationId);
+        }
+        return new(source.Link.Actions,rows,batch.CleanupHeld);
+    }
+
+    internal static CleaningOperationProgress BuildCurrentActionsFromSummaries(
+        CleaningOperationBatchRecord batch,IReadOnlyList<QueuedMailOperationSummary> summaries,DateTimeOffset nowUtc,bool receiptObserved) =>
+        OriginalCleaningBatchPolicy.IsValidCurrentActionsBatch(batch)
+            ? BuildCurrentActionProgress(CaptureCurrentActionProgress(batch),summaries,nowUtc,receiptObserved,exactReadSummaries:false)
+            : CleaningOperationProgress.Empty with { UsesCurrentActionRows=true,CorrelationComplete=false };
+
+    internal static CleaningOperationProgress BuildCurrentActionProgress(CurrentActionProgressSnapshot snapshot,
+        IReadOnlyList<QueuedMailOperationSummary> summaries,DateTimeOffset nowUtc,bool receiptObserved,bool exactReadSummaries)
+    {
+        var operations=Index(summaries);Span<int> counts=stackalloc int[12];counts.Clear();
+        var reads=0;var moves=0;var readLocal=0;var acknowledged=0;var awaiting=0;var readCancelled=0;
+        var moveRecorded=0;var movePending=0;var moveReview=0;var cleanup=snapshot.CleanupHeld;
+        DateTimeOffset? retry=null;
+        foreach(var row in snapshot.Rows)
+        {
+            var local=OriginalCleaningBatchPolicy.ClassifyCurrentActionRow(snapshot.Actions,row.ReadOutcome,row.MoveState,
+                row.ReadCleanup,providerCleanupHeld:row.ReadProviderCleanup);
+            var rowCleanup=local.CleanupHeld || (row.ReadOutcome is MailSubscriptionReadLocalOutcome.Committed or MailSubscriptionReadLocalOutcome.AlreadyRead) && !row.ReadPhysicalKnown;
+            cleanup|=rowCleanup;
+            if(row.ReadOutcome.HasValue)reads++;if(row.MoveState.HasValue)moves++;
+            if(row.ReadOutcome is MailSubscriptionReadLocalOutcome.Committed or MailSubscriptionReadLocalOutcome.AlreadyRead)readLocal++;
+            var readAck=receiptObserved && row.ReadWitnessMatches && row.ReadTerminalKnown && (row.ReadProviderObservation is
+                MailSubscriptionReadProviderObservation.Acknowledged or MailSubscriptionReadProviderObservation.PresentRead);
+            if(readAck)acknowledged++;
+            var readState=ReplayState.LocalOnly;
+            if(row.ReadQueueId is { } readId)
+            {
+                if(exactReadSummaries && operations.TryGetValue(readId,out var operation) && operation.Kind==MessageOperationKind.MarkRead && operation.IdentityAvailable)
+                {
+                    if(operation.QueueStatus=="cancelled") {readState=ReplayState.Cancelled;readCancelled++;}
+                    else if(operation.QueueStatus=="completed")
+                        readState=readAck && row.ReadRetirementKnown && row.ReadPhysicalKnown && !rowCleanup
+                            ?ReplayState.ProviderResolved:ReplayState.NeedsReview;
+                    else {var observed=ObserveQueueStatus(operation,nowUtc);readState=observed.State;IncludeRetry(ref retry,observed.Retry);}
+                }
+                else readState=ReplayState.Untracked;
+                if(!readAck && readState!=ReplayState.Cancelled)awaiting++;
+                if(row.ReadProviderObservation is MailSubscriptionReadProviderObservation.Held or MailSubscriptionReadProviderObservation.Unconfirmed)
+                    readState=ReplayState.NeedsReview;
+            }
+            var move=row.MoveState is null?(ReplayState.LocalOnly,(DateTimeOffset?)null):
+                ObserveMoveState(row.MoveState.Value,row.MoveQueueId,row.MoveWitnessQueueId,operations,nowUtc);
+            if(row.MoveState.HasValue)
+            {
+                if(move.Item1 is ReplayState.LocalOnly or ReplayState.ProviderResolved or ReplayState.Skipped or ReplayState.Cancelled or ReplayState.Failed)moveRecorded++;
+                else if(move.Item1 is ReplayState.Ready or ReplayState.UserPaused or ReplayState.ProviderPaused)movePending++;
+                else moveReview++;
+            }
+            IncludeRetry(ref retry,move.Item2);
+            var state=local.Unconfirmed?ReplayState.Unconfirmed:rowCleanup?ReplayState.NeedsReview:
+                local.Failed?ReplayState.Failed:local.Skipped?row.MoveState==CleaningOperationItemState.Cancelled?ReplayState.Cancelled:ReplayState.Skipped:
+                (ReplayState)Math.Max((int)readState,(int)move.Item1);
+            counts[(int)state]++;
+        }
+        return Count(counts,snapshot.Rows.Count,retry) with
+        {
+            UsesCurrentActionRows=true,CurrentActionReceiptObserved=receiptObserved,CorrelationComplete=receiptObserved,CleanupHeld=cleanup,
+            ReadLegs=reads,MoveLegs=moves,ReadLocalAcknowledged=readLocal,ReadProviderAcknowledged=acknowledged,
+            ReadProviderAwaitingStatus=awaiting,ReadSyncCancelled=readCancelled,
+            MoveOutcomeRecorded=moveRecorded,MovePending=movePending,MoveNeedsReview=moveReview
+        };
+    }
+
+    // One classifier for genuine existing Move items, shared by old batches
+    // and the Move leg of the new row graph. Read never becomes a Move DTO.
+    private enum ReplayState
+    { LocalOnly, ProviderResolved, Skipped, Cancelled, Ready, ProviderPaused, UserPaused,
+      Conflict, NeedsReview, Untracked, Failed, Unconfirmed }
+
+    private static Dictionary<string, QueuedMailOperationSummary> Index(IReadOnlyList<QueuedMailOperationSummary> summaries) =>
+        summaries.GroupBy(value => value.Id, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+
+    private static (ReplayState State, DateTimeOffset? Retry) ObserveMove(CleaningOperationBatchItem item,
+        IReadOnlyDictionary<string,QueuedMailOperationSummary> operations,DateTimeOffset nowUtc) =>
+        ObserveMoveState(item.State,item.QueueOperationId,item.OriginalReplayWitness?.QueueOperationId,operations,nowUtc);
+
+    private static (ReplayState State,DateTimeOffset? Retry) ObserveMoveState(CleaningOperationItemState state,
+        string? queueId,string? witnessQueueId,IReadOnlyDictionary<string,QueuedMailOperationSummary> operations,DateTimeOffset nowUtc)
+    {
+        switch(state)
+        {
+            case CleaningOperationItemState.CompletedLocalOnly:return(ReplayState.LocalOnly,null);
+            case CleaningOperationItemState.Skipped:return(ReplayState.Skipped,null);
+            case CleaningOperationItemState.Failed:return(ReplayState.Failed,null);
+            case CleaningOperationItemState.Cancelled:return(ReplayState.Cancelled,null);
+            case CleaningOperationItemState.EffectUnconfirmed:return(ReplayState.Unconfirmed,null);
+            case CleaningOperationItemState.QueuedForProviderReplay:
+                if(witnessQueueId is null || queueId!=witnessQueueId)return(ReplayState.Untracked,null);
+                return operations.TryGetValue(witnessQueueId,out var operation) && operation.IdentityAvailable
+                    ?ObserveQueueStatus(operation,nowUtc):(ReplayState.NeedsReview,null);
+            default:return(ReplayState.NeedsReview,null);
+        }
+    }
+
+    private static (ReplayState State,DateTimeOffset? Retry) ObserveQueueStatus(QueuedMailOperationSummary operation,DateTimeOffset nowUtc)
+    {
+        if(operation.QueueStatus=="completed")return(ReplayState.ProviderResolved,null);
+        if(operation.QueueStatus=="cancelled")return(ReplayState.Cancelled,null);
+        if(operation.QueueStatus is not("send_undo_hold" or "pending" or "paused" or "processing" or "review_required" or "conflict"))return(ReplayState.NeedsReview,null);
+        if(operation.HasConflict)return(ReplayState.Conflict,null);
+        if(operation.RequiresReview)return(ReplayState.NeedsReview,null);
+        if(operation.IsPaused)return(ReplayState.UserPaused,null);
+        if(operation.AvailableAt is DateTimeOffset until && until>nowUtc)return(ReplayState.ProviderPaused,until);
+        return !string.IsNullOrWhiteSpace(operation.LastError)?(ReplayState.NeedsReview,null):(ReplayState.Ready,null);
+    }
+
+    private static void IncludeRetry(ref DateTimeOffset? value, DateTimeOffset? next)
+    { if (next is not null && (value is null || next < value)) value = next; }
+
+    private static CleaningOperationProgress Count(ReadOnlySpan<int> counts, int total, DateTimeOffset? retry) => new(
+        total, counts[(int)ReplayState.LocalOnly], counts[(int)ReplayState.ProviderResolved],
+        counts[(int)ReplayState.Ready], counts[(int)ReplayState.UserPaused], counts[(int)ReplayState.ProviderPaused],
+        counts[(int)ReplayState.NeedsReview], counts[(int)ReplayState.Conflict], counts[(int)ReplayState.Untracked],
+        counts[(int)ReplayState.Skipped], counts[(int)ReplayState.Failed], counts[(int)ReplayState.Cancelled], retry)
+        { Unconfirmed = counts[(int)ReplayState.Unconfirmed] };
 }

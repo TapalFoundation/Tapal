@@ -17,7 +17,11 @@ public static class ProviderProfileResolver
     [
         "https://www.googleapis.com/auth/gmail.modify",
         "https://www.googleapis.com/auth/gmail.send",
-        "https://www.googleapis.com/auth/gmail.compose"
+        "https://www.googleapis.com/auth/gmail.compose",
+        "https://www.googleapis.com/auth/contacts",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "openid",
+        "email"
     ];
 
     private static readonly string[] MicrosoftOAuthScopes =
@@ -40,6 +44,10 @@ public static class ProviderProfileResolver
             ["ymail.com"] = "yahoo",
             ["rocketmail.com"] = "yahoo",
             ["fastmail.com"] = "fastmail",
+            ["zoho.com"] = "zoho",
+            ["zohomail.com"] = "zoho",
+            ["gmx.com"] = "gmx-com",
+            ["mailbox.org"] = "mailbox-org",
             ["gmail.com"] = "gmail-imap",
             ["googlemail.com"] = "gmail-imap",
             ["outlook.com"] = "outlook-imap",
@@ -205,9 +213,11 @@ public static class ProviderProfileResolver
         var setupFlow = PreferredKind(profile.Id) is MailProviderKind.Gmail or MailProviderKind.MicrosoftGraph
             && profile.SupportedAuthentication.Contains(MailAuthenticationKind.OAuth2Bearer)
             ? AccountSetupFlow.OAuth
-            : profile.SupportedAuthentication.Contains(MailAuthenticationKind.AppPassword)
-                ? AccountSetupFlow.AppPassword
-                : AccountSetupFlow.ManualPassword;
+            : profile.Id == "gmx-com"
+                ? AccountSetupFlow.ManualPassword
+                : profile.SupportedAuthentication.Contains(MailAuthenticationKind.AppPassword)
+                    ? AccountSetupFlow.AppPassword
+                    : AccountSetupFlow.ManualPassword;
 
         return new ProviderDiscoveryResult(
             Id: profile.Id,

@@ -1,5 +1,6 @@
 using System.Text;
 using Tapal.Core.Contracts;
+using Tapal.Core.Calendar;
 using Tapal.Core.Domain;
 using Tapal.Core.Intelligence;
 
@@ -32,6 +33,7 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
     private const int MaxAnalysisMessages = 200;
 
     private readonly IMailQueryService queryService;
+    private readonly IAiAnalysisPolicy? analysisPolicy;
     private readonly IPersonalInformationService? personalInformationService;
     private readonly IAiTextConnector textConnector;
     private readonly IAiEmbeddingGenerator embeddingGenerator;
@@ -41,9 +43,11 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         IMailQueryService queryService,
         IAiTextConnector textConnector,
         IAiEmbeddingGenerator embeddingGenerator,
-        IPersonalInformationService? personalInformationService = null)
+        IPersonalInformationService? personalInformationService = null,
+        IAiAnalysisPolicy? analysisPolicy = null)
     {
         this.queryService = queryService;
+        this.analysisPolicy = analysisPolicy;
         this.textConnector = textConnector;
         this.embeddingGenerator = embeddingGenerator;
         this.personalInformationService = personalInformationService;
@@ -53,14 +57,29 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         AiAnalysisOptions options,
         CancellationToken cancellationToken)
     {
-        var safeOptions = NormalizeOptions(options);
+        var safeOptions = await ResolveOptionsAsync(options, cancellationToken);
+        var connector = textConnector.Descriptor;
+        if (!safeOptions.IsEnabled)
+        {
+            return new AiMailboxOverview(
+                connector with { IsEnabled = false },
+                safeOptions,
+                new AiAccountDigest(0, 0, 0, 0, 0, 0, "Local Assistant suggestions are off."),
+                null,
+                [], [], [], [],
+                new AiEmbeddingIndexSummary(false, 0, 0, "Local Assistant suggestions are off; no index was built."));
+        }
+
         var messages = await FetchRecentMessagesAsync(safeOptions.Limit, cancellationToken);
         var digest = BuildDigest(messages);
-        var priority = BuildPriorityInbox(messages).Take(10).ToArray();
+        var inboxMessages = await FetchRecentMessagesAsync(
+            safeOptions.Limit, cancellationToken, WellKnownFolder.Inbox);
+        var priority = BuildPriorityInbox(inboxMessages).Take(10).ToArray();
         var followUps = BuildFollowUps(messages).Take(10).ToArray();
         var unsubscribe = BuildUnsubscribeSuggestions(messages).Take(10).ToArray();
         var meetings = BuildMeetingExtractions(messages).Take(10).ToArray();
-        var featuredThread = await SummarizeThreadFromMessagesAsync(
+        var textAvailable = CanUseTextConnector(safeOptions, connector);
+        var featuredThread = textAvailable ? await SummarizeThreadFromMessagesAsync(
             messages
                 .Where(message => !string.IsNullOrWhiteSpace(message.ThreadId))
                 .GroupBy(message => message.ThreadId!, StringComparer.Ordinal)
@@ -68,11 +87,11 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
                 .ThenByDescending(group => group.Max(message => message.Date))
                 .FirstOrDefault()
                 ?.ToArray() ?? [],
-            cancellationToken);
+            cancellationToken) : null;
         var embeddingIndex = await BuildEmbeddingIndexAsync(messages, safeOptions, cancellationToken);
 
         return new AiMailboxOverview(
-            textConnector.Descriptor,
+            connector with { IsEnabled = textAvailable },
             safeOptions,
             digest,
             featuredThread,
@@ -88,11 +107,14 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         AiAnalysisOptions options,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(threadId))
+        if (!options.IsEnabled || string.IsNullOrWhiteSpace(threadId))
         {
             return null;
         }
 
+        var safeOptions = await ResolveOptionsAsync(options, cancellationToken);
+        if (!safeOptions.IsEnabled) return null;
+        if (!CanUseTextConnector(safeOptions, textConnector.Descriptor)) return null;
         var messages = await FetchRecentMessagesAsync(MaxAnalysisMessages, cancellationToken);
         return await SummarizeThreadFromMessagesAsync(
             messages
@@ -107,8 +129,50 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         AiAnalysisOptions options,
         CancellationToken cancellationToken)
     {
-        var safeOptions = NormalizeOptions(options);
-        var messages = await FetchRecentMessagesAsync(request.Limit <= 0 ? safeOptions.Limit : request.Limit, cancellationToken);
+        var safeOptions = await ResolveOptionsAsync(options, cancellationToken);
+        if (!safeOptions.IsEnabled)
+        {
+            return new AiWorkflowResult(
+                request.Kind,
+                AiActionDisposition.SuggestOnly,
+                "Assistant disabled",
+                "Enable local Assistant suggestions before running workflows.",
+                [],
+                [])
+            {
+                ConfidencePercent = 0,
+                IsEnabled = false,
+                Explanation = "No Assistant workflow ran because local Assistant suggestions are disabled.",
+                SuggestedAction = "Enable local Assistant suggestions before using workflows"
+            };
+        }
+
+        if (request.Kind == AiWorkflowKind.SummarizeInbox &&
+            !CanUseTextConnector(safeOptions, textConnector.Descriptor))
+        {
+            return new AiWorkflowResult(
+                request.Kind,
+                AiActionDisposition.SuggestOnly,
+                "Inbox summary unavailable",
+                "The active text connector is not permitted for this analysis.",
+                [], [])
+            {
+                ConfidencePercent = 0,
+                Explanation = "No mailbox content was sent to the text connector.",
+                SuggestedAction = "Use a permitted local text connector"
+            };
+        }
+
+        var explicitReplyTarget = (request.Kind is AiWorkflowKind.PrepareReply or AiWorkflowKind.DraftReply) &&
+            !string.IsNullOrWhiteSpace(request.MessageId);
+        var inboxScope = request.Kind is AiWorkflowKind.SummarizeInbox or
+            AiWorkflowKind.TriageInbox or AiWorkflowKind.InboxZeroCoach;
+        IReadOnlyList<MailMessageSummary> messages = explicitReplyTarget
+            ? []
+            : await FetchRecentMessagesAsync(
+                request.Limit <= 0 ? safeOptions.Limit : request.Limit,
+                cancellationToken,
+                inboxScope ? WellKnownFolder.Inbox : null);
 
         return request.Kind switch
         {
@@ -143,6 +207,16 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         CancellationToken cancellationToken)
     {
         var query = request.Query.Trim();
+        var safeOptions = await ResolveOptionsAsync(options, cancellationToken);
+        if (!safeOptions.IsEnabled)
+        {
+            return new AiSemanticSearchResult(
+                query,
+                "Enable local Assistant suggestions before running semantic search.",
+                SemanticSearchPrivacyNote(),
+                []) { IsEnabled = false };
+        }
+
         if (query.Length == 0)
         {
             return new AiSemanticSearchResult(
@@ -152,12 +226,13 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
                 []);
         }
 
-        var safeOptions = NormalizeOptions(options);
-        if (!safeOptions.IsEnabled)
+        // Vectors are intentionally ephemeral. There is no existing index to
+        // reuse when this request declines a fresh local rebuild.
+        if (!request.RebuildIndex)
         {
             return new AiSemanticSearchResult(
                 query,
-                "Enable local Assistant suggestions before running semantic search.",
+                "No reusable semantic index is stored. Allow a fresh local rebuild to search; no vectors are persisted.",
                 SemanticSearchPrivacyNote(),
                 []);
         }
@@ -166,7 +241,9 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         {
             return new AiSemanticSearchResult(
                 query,
-                "Enable local embeddings to build an on-device semantic index for this search.",
+                embeddingGenerator is ILocalAiEmbeddingGenerator
+                    ? "Enable local embeddings to build an on-device semantic index for this search."
+                    : "A trusted local embedding generator is unavailable for semantic search.",
                 SemanticSearchPrivacyNote(),
                 []);
         }
@@ -229,16 +306,17 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         IReadOnlyList<MailMessageSummary> messages,
         CancellationToken cancellationToken)
     {
-        var target = string.IsNullOrWhiteSpace(request.MessageId)
-            ? messages.FirstOrDefault()
-            : messages.FirstOrDefault(message => string.Equals(message.Id, request.MessageId, StringComparison.Ordinal));
+        var (message, target) = await ReadReplyTargetAsync(request, messages, cancellationToken);
         if (target is null)
         {
             return EmptyWorkflow(AiWorkflowKind.PrepareReply, "No message is available for reply preparation.");
         }
 
-        var message = await queryService.ReadMessageAsync(target.Id, cancellationToken);
-        var body = message?.PlainTextBody ?? target.BodyPreview;
+        if (message is null || message.Summary.Id != target.Id ||
+            message.Summary.AccountId != target.AccountId || !message.HasUsableProjection)
+            return ContentUnavailableWorkflow(AiWorkflowKind.PrepareReply, target);
+        target = message.Summary;
+        var body = message.PlainTextBody;
         var suggestions = new[]
         {
             $"Acknowledge {target.From} and reference \"{target.Subject}\".",
@@ -253,7 +331,7 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
                 "Draft guidance prepared locally. No mail was sent or queued.",
                 suggestions,
                 [target.Id]),
-            "Reply guidance uses the selected message subject, sender, and readable local body preview.",
+            "Reply guidance uses the selected message subject, sender, and available local body.",
             78,
             "Create an editable draft after review",
             [target]);
@@ -264,23 +342,24 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         IReadOnlyList<MailMessageSummary> messages,
         CancellationToken cancellationToken)
     {
-        var target = string.IsNullOrWhiteSpace(request.MessageId)
-            ? messages.FirstOrDefault()
-            : messages.FirstOrDefault(message => string.Equals(message.Id, request.MessageId, StringComparison.Ordinal));
+        var (message, target) = await ReadReplyTargetAsync(request, messages, cancellationToken);
         if (target is null)
         {
             return EmptyWorkflow(AiWorkflowKind.DraftReply, "No message is available for reply drafting.");
         }
 
-        var message = await queryService.ReadMessageAsync(target.Id, cancellationToken);
-        var body = message?.PlainTextBody ?? target.BodyPreview;
+        if (message is null || message.Summary.Id != target.Id ||
+            message.Summary.AccountId != target.AccountId || !message.HasUsableProjection)
+            return ContentUnavailableWorkflow(AiWorkflowKind.DraftReply, target);
+        target = message.Summary;
+        var body = message.PlainTextBody;
         var draft = new StringBuilder()
             .AppendLine("Hi,")
             .AppendLine()
             .AppendLine($"Thanks for your note about {CleanSubject(target.Subject)}.")
             .AppendLine(FirstSentence(body) is { Length: > 0 } sentence
                 ? $"I saw the main point: {sentence}"
-                : "I reviewed the context and can follow up with the details.")
+                : "Could you share the details you would like me to address?")
             .AppendLine()
             .AppendLine("I will review this and get back to you with the next step.")
             .Append("Best,")
@@ -294,10 +373,58 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
                 "A local draft suggestion was prepared. It was not saved, queued, or sent.",
                 [draft, "Edit the draft before using it. Sending still requires the normal Tapal mail policy."],
                 [target.Id]),
-            "Draft text uses the selected message subject and readable local body preview.",
+            "Draft text uses the selected message subject and available local body.",
             73,
             "Review and edit the draft before sending",
             [target]);
+    }
+
+    private async Task<(MailMessage? Message, MailMessageSummary? Target)> ReadReplyTargetAsync(
+        AiWorkflowRequest request,
+        IReadOnlyList<MailMessageSummary> recentMessages,
+        CancellationToken cancellationToken)
+    {
+        // An explicit UI selection or authorized MCP message ID is a direct
+        // read target. It need not occur in the unrelated recent-mail page.
+        var explicitId = string.IsNullOrWhiteSpace(request.MessageId) ? null : request.MessageId;
+        if (LegacySampleMailboxIdentity.IsReservedAccountId(request.ExpectedAccountId))
+            return (null, null);
+
+        var target = explicitId is null ? recentMessages.FirstOrDefault() : null;
+        if (target is not null && request.ExpectedAccountId is not null &&
+            !string.Equals(target.AccountId, request.ExpectedAccountId, StringComparison.Ordinal))
+        {
+            return (null, null);
+        }
+        var id = explicitId ?? target?.Id;
+        if (id is null)
+        {
+            return (null, null);
+        }
+
+        var message = await queryService.ReadMessageAsync(id, cancellationToken);
+        // Historical sample rows lack authenticated fixture provenance. A
+        // direct message ID must not bypass the combined-search exclusion.
+        if (message is not null &&
+            LegacySampleMailboxIdentity.IsReservedAccountId(message.Summary.AccountId))
+            return (null, null);
+
+        if (explicitId is not null)
+        {
+            if (!string.Equals(message?.Summary.Id, explicitId, StringComparison.Ordinal) ||
+                (request.ExpectedAccountId is not null &&
+                    !string.Equals(message?.Summary.AccountId, request.ExpectedAccountId, StringComparison.Ordinal)) ||
+                (request.ExpectedMessageLocalIncarnationToken is not null &&
+                    !string.Equals(message?.Summary.LocalIncarnationToken,
+                        request.ExpectedMessageLocalIncarnationToken, StringComparison.Ordinal)))
+            {
+                return (null, null);
+            }
+
+            target = message!.Summary;
+        }
+
+        return (message, target);
     }
 
     private AiWorkflowResult TriageInboxWorkflow(IReadOnlyList<MailMessageSummary> messages)
@@ -371,15 +498,50 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
         CancellationToken cancellationToken)
     {
         var meetings = BuildMeetingExtractions(messages).Take(10).ToArray();
-        IReadOnlyList<CalendarEvent> upcoming = personalInformationService is null
-            ? []
-            : (await personalInformationService.ListCalendarEventsAsync(
-                new CalendarEventQuery(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(7), null),
-                new PageRequest(0, 10),
-                cancellationToken)).Items;
+        var context = TimeZoneInfo.Local;
+        var rangeStart = DateTimeOffset.UtcNow;
+        var rangeEnd = rangeStart.AddDays(7);
+        CalendarOccurrenceQueryResult? result = null;
+        if (personalInformationService is not null)
+        {
+            try
+            {
+                result = await CalendarOccurrenceQueryService.QueryAsync(personalInformationService,
+                    new CalendarOccurrenceSourceScope(CalendarOccurrenceAccountScope.AllAccounts, [], IncludeLocal: true),
+                    new CalendarOccurrenceQuery(rangeStart, rangeEnd, context),
+                    CalendarSourceReadLimits.Default, CalendarOccurrenceLimits.Default, cancellationToken);
+            }
+            catch (NotSupportedException)
+            {
+                // Older hosts cannot prove source closure. Do not substitute a stored-row page.
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        var upcoming = result?.IsComplete == true
+            ? result.Expansion!.Occurrences.Take(10).ToArray()
+            : Array.Empty<CalendarOccurrence>();
+        var calendarStatus = result is null ? AiCalendarContextStatus.Unavailable
+            : result.IsComplete ? AiCalendarContextStatus.Complete : AiCalendarContextStatus.NeedsReview;
+        var calendarNote = calendarStatus switch
+        {
+            AiCalendarContextStatus.Unavailable => "Calendar context is unavailable; meeting prep includes mail signals only.",
+            AiCalendarContextStatus.NeedsReview => "Calendar context needs review; no partial calendar suggestions are shown.",
+            _ => $"Showing {upcoming.Length} of {result!.Expansion!.Total} calendar occurrence(s) in the next seven days."
+        };
         var suggestions = meetings.Select(item => $"{item.Subject}: {item.Reason}").Concat(
-            upcoming.Select(item => $"Upcoming: {item.Summary} at {item.StartsAt.LocalDateTime:MMM d, HH:mm}")).ToArray();
-
+            upcoming.Select(item => $"Upcoming: {item.SourceEvent.Summary} · {CalendarMeetingTime(item, context)}")).ToArray();
+        var calendar = new AiCalendarContext(calendarStatus, rangeStart, rangeEnd, context.Id,
+            result?.IsComplete == true ? result.Expansion!.Total : null,
+            upcoming.Select(item => new AiCalendarOccurrenceSource(item.OccurrenceKey, item.MasterEventId,
+                item.SourceEventId, item.SourceAccountId, item.Timing.StartsAt, item.Timing.EndsAt)).ToArray())
+        {
+            SourceStatus = result?.SourceStatus.ToString(),
+            SourceFailure = result?.SourceFailure?.ToString(),
+            ExpansionStatus = result?.Expansion?.Status.ToString(),
+            ObservationCodes = result?.Expansion?.Observations.Select(item => item.Code.ToString()).Distinct().ToArray() ?? [],
+            ObservationCount = result?.Expansion?.ObservationCount ?? 0
+        };
         var sourceIds = meetings.Select(item => item.SourceMessageId).ToHashSet(StringComparer.Ordinal);
         var sources = messages.Where(message => sourceIds.Contains(message.Id)).ToArray();
         return ExplainWorkflow(
@@ -387,13 +549,20 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
                 AiWorkflowKind.MeetingPrep,
                 AiActionDisposition.SuggestOnly,
                 "Meeting prep",
-                suggestions.Length == 0 ? "No meeting prep context was found." : $"{suggestions.Length} meeting prep signal(s) found.",
+                $"{suggestions.Length} meeting prep signal(s) shown. {calendarNote}",
                 suggestions,
-                meetings.Select(item => item.SourceMessageId).ToArray()),
-            "Meeting prep combines local meeting-like mail signals with upcoming local calendar events when available.",
+                meetings.Select(item => item.SourceMessageId).ToArray()) { CalendarContext = calendar },
+            $"Meeting prep combines local meeting-like mail signals with complete upcoming calendar occurrences. {calendarNote}",
             suggestions.Length == 0 ? 35 : 73,
             "Review context before the meeting",
             sources);
+    }
+
+    private static string CalendarMeetingTime(CalendarOccurrence item, TimeZoneInfo context)
+    {
+        if (item.Timing.Start.Kind == CalendarTemporalKind.Date)
+            return $"All day, starting {item.Timing.Start.Value:MMM d, yyyy}";
+        return $"{TimeZoneInfo.ConvertTime(item.Timing.StartsAt, context):MMM d, yyyy HH:mm} ({context.Id})";
     }
 
     private AiWorkflowResult FollowUpWorkflow(IReadOnlyList<MailMessageSummary> messages)
@@ -551,7 +720,8 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
 
     private async Task<IReadOnlyList<MailMessageSummary>> FetchRecentMessagesAsync(
         int limit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        WellKnownFolder? folderKind = null)
     {
         var boundedLimit = Math.Clamp(limit, 1, MaxAnalysisMessages);
         var page = await queryService.SearchAsync(
@@ -563,10 +733,18 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
                 After: DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-60)),
                 Before: null,
                 UnreadOnly: false,
-                FlaggedOnly: false),
+                FlaggedOnly: false)
+            {
+                FolderKind = folderKind
+            },
             new PageRequest(0, boundedLimit),
             cancellationToken);
-        return page.Items;
+        // The production combined query also excludes this reserved account.
+        // Keep injected/alternate query implementations from passing legacy
+        // sample summaries to a connector or local embedding generator.
+        return page.Items
+            .Where(message => !LegacySampleMailboxIdentity.IsReservedAccountId(message.AccountId))
+            .ToArray();
     }
 
     private AiAccountDigest BuildDigest(IReadOnlyList<MailMessageSummary> messages)
@@ -624,9 +802,12 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
                     reasons.Add("newsletter-like");
                 }
 
-                var ageHours = Math.Max(0, (DateTimeOffset.UtcNow - message.Date).TotalHours);
-                score += Math.Max(0, 20 - (int)Math.Min(20, ageHours / 4));
-                var reasonText = string.Join(", ", reasons.DefaultIfEmpty("recent"));
+                if (message.HasKnownDate)
+                {
+                    var ageHours = Math.Max(0, (DateTimeOffset.UtcNow - message.Date).TotalHours);
+                    score += Math.Max(0, 20 - (int)Math.Min(20, ageHours / 4));
+                }
+                var reasonText = string.Join(", ", reasons.DefaultIfEmpty(message.HasKnownDate ? "recent" : "date unknown"));
                 return new AiPriorityInboxItem(message, score, reasonText)
                 {
                     ConfidencePercent = ConfidenceFromScore(score),
@@ -666,6 +847,7 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
 
     private static IEnumerable<AiMeetingExtraction> BuildMeetingExtractions(IReadOnlyList<MailMessageSummary> messages) =>
         messages
+            .Where(message => message.HasKnownDate)
             .Where(message => LooksMeeting(message.Subject, message.BodyPreview))
             .OrderByDescending(message => message.Date)
             .Select(message => new AiMeetingExtraction(
@@ -682,7 +864,10 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
     {
         if (!options.UseLocalEmbeddings)
         {
-            return new AiEmbeddingIndexSummary(false, 0, embeddingGenerator.Dimensions, "Embeddings are opt-in and currently disabled.");
+            return new AiEmbeddingIndexSummary(false, 0, embeddingGenerator.Dimensions,
+                embeddingGenerator is ILocalAiEmbeddingGenerator
+                    ? "Embeddings are opt-in and currently disabled."
+                    : "A trusted local embedding generator is unavailable.");
         }
 
         foreach (var message in messages)
@@ -738,6 +923,32 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
     private static string SemanticSearchPrivacyNote() =>
         "Semantic search runs on this device using local embeddings for the active search only. No mail content or vectors leave Tapal, and no semantic vectors are persisted.";
 
+    private async Task<AiAnalysisOptions> ResolveOptionsAsync(
+        AiAnalysisOptions requested, CancellationToken cancellationToken)
+    {
+        var permitted = analysisPolicy is null
+            ? requested
+            : await analysisPolicy.ApplyAsync(requested, cancellationToken);
+        var effective = NormalizeOptions(requested with
+        {
+            IsEnabled = requested.IsEnabled && permitted.IsEnabled,
+            UseLocalEmbeddings = requested.UseLocalEmbeddings && permitted.UseLocalEmbeddings &&
+                embeddingGenerator is ILocalAiEmbeddingGenerator,
+            AllowCloudConnectors = requested.AllowCloudConnectors && permitted.AllowCloudConnectors
+        });
+        return effective;
+    }
+
+    private bool CanUseTextConnector(AiAnalysisOptions options, AiConnectorDescriptor connector)
+    {
+        if (!connector.IsEnabled) return false;
+        var requiresCloudAdmission = textConnector is ICloudLanguageModelConnector ||
+            connector.Kind == AiConnectorKind.CloudLlm || connector.SendsMailContentOffDevice;
+        return !requiresCloudAdmission ||
+            (options.AllowCloudConnectors &&
+             textConnector is not ICloudLanguageModelConnector { RequiresExplicitContentConsent: true });
+    }
+
     private static AiAnalysisOptions NormalizeOptions(AiAnalysisOptions options) =>
         options.IsEnabled
             ? options with { Limit = Math.Clamp(options.Limit, 1, MaxAnalysisMessages) }
@@ -749,6 +960,16 @@ public sealed class AiMailboxIntelligenceService : IAiMailboxIntelligenceService
             ConfidencePercent = 0,
             Explanation = "No source messages were available for this local workflow.",
             SuggestedAction = "Try again after mail is synced"
+        };
+
+    private static AiWorkflowResult ContentUnavailableWorkflow(AiWorkflowKind kind, MailMessageSummary source) =>
+        new(kind, AiActionDisposition.SuggestOnly, "Message content unavailable",
+            "Reply assistance is held because the complete local message content is unavailable. No draft was generated.",
+            [], [source.Id])
+        {
+            ConfidencePercent = 0,
+            Explanation = "A message summary is not enough to claim that its body was reviewed.",
+            SuggestedAction = "Recover the message content before requesting reply assistance"
         };
 
     private static AiWorkflowResult ExplainWorkflow(

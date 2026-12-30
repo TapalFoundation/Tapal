@@ -1,0 +1,54 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:chat="using:Innvt.Framework.Modules.Chat"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             x:Class="Tapal.App.Views.AssistantWorkflowChatView"
+             x:DataType="vm:MainWindowViewModel"
+             Classes="AssistantWorkflowResult"
+             Classes.DarkSurface="{Binding IsDarkSurfaceTheme}"
+             Classes.HighContrast="{Binding IsHighContrastEnabled}">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <DataTemplate x:Key="WorkflowMessageTemplate" DataType="vm:AssistantWorkflowChatMessage">
+        <StackPanel Spacing="7">
+          <TextBlock Text="{Binding Result.Title}" Classes="PanelTitle"/>
+          <TextBlock Text="{Binding Result.Disposition}" Classes="MessageMailbox"/>
+          <TextBlock Text="{Binding Result.ConfidenceLabel}" Classes="InspectorRowDetail"/>
+          <TextBlock Text="{Binding Result.Summary}" Classes="InspectorBody" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding Result.Explanation}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding Result.SuggestedAction, StringFormat='Action: {0}'}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+          <ItemsControl ItemsSource="{Binding Result.Suggestions}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:CompileBindings="False"><TextBlock Text="{Binding}" Classes="InspectorRowDetail" TextWrapping="Wrap"/></DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ItemsControl ItemsSource="{Binding Result.SourceMessages}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:AiSourceMessageViewModel">
+                <Border Classes="InspectorListRow">
+                  <StackPanel Spacing="3">
+                    <TextBlock Text="{Binding Summary}" Classes="InspectorRowTitle" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Preview}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </DataTemplate>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <!-- Product palette only; canonical ChatView owns its component styles. -->
+    <Style Selector="chat|ChatView.TapalAssistantResult"><Setter Property="Foreground" Value="{DynamicResource TapalBrushTextPrimary}"/></Style>
+    <Style Selector=".AssistantWorkflowResult.DarkSurface chat|ChatView.TapalAssistantResult"><Setter Property="Foreground" Value="{DynamicResource TapalBrushDarkText}"/></Style>
+    <Style Selector=".AssistantWorkflowResult.HighContrast chat|ChatView.TapalAssistantResult"><Setter Property="Foreground" Value="{DynamicResource TapalBrushHighContrastText}"/></Style>
+  </UserControl.Styles>
+  <StackPanel>
+    <chat:ChatView x:Name="WorkflowChat" Classes="TapalAssistantResult" IsSolid="{Binding IsCanonicalSolidSurfaceRequired}" ShowConversationHistory="False" MinHeight="96"/>
+    <Button x:Name="RetryViewButton" Content="Retry workflow view" IsVisible="False" Classes="InlineMailButton"
+            AutomationProperties.Name="Retry Assistant workflow presentation"
+            AutomationProperties.HelpText="Retries held presentation cleanup only. No workflow, model, mail action or transport is started."/>
+  </StackPanel>
+</UserControl>

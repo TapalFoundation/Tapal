@@ -2,10 +2,35 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Tapal.App.App"
              Name="Tapal"
-             RequestedThemeVariant="Light">
+             RequestedThemeVariant="Default">
 
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://Innvt.Framework.Design/Themes/DesignTokens.axaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="InnvtAccentBrush" Color="#B54028"/>
+                    <SolidColorBrush x:Key="InnvtAccentSoftBrush" Color="#1AB54028"/>
+                    <SolidColorBrush x:Key="InnvtAccentBorderBrush" Color="#42B54028"/>
+                    <SolidColorBrush x:Key="InnvtOnAccentBrush" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="InnvtFocusBrush" Color="#E86043"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="InnvtAccentBrush" Color="#E86043"/>
+                    <SolidColorBrush x:Key="InnvtAccentSoftBrush" Color="#26E86043"/>
+                    <SolidColorBrush x:Key="InnvtAccentBorderBrush" Color="#57E86043"/>
+                    <SolidColorBrush x:Key="InnvtOnAccentBrush" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="InnvtFocusBrush" Color="#FFB0A1"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
     <Application.Styles>
         <FluentTheme />
+        <StyleInclude Source="avares://Innvt.Framework.Design/Themes/InnvtTheme.axaml"/>
         <StyleInclude Source="avares://Tapal.App/Styles/TapalTheme.axaml" />
+        <StyleInclude Source="avares://Innvt.Framework.Avalonia/Themes/DisclosureAndNotice.axaml"/>
     </Application.Styles>
 </Application>

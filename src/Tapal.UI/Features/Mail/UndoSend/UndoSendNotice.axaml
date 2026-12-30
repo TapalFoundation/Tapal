@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Tapal.App.ViewModels"
+             x:Class="Tapal.App.Views.UndoSendNotice"
+             x:DataType="vm:UndoSendItemViewModel"
+             HorizontalAlignment="Stretch">
+    <Border Classes="InspectorCard" Padding="12,8" Margin="8,4">
+        <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+            <TextBlock Text="{Binding Title}"
+                       Classes="InspectorRowTitle"
+                       TextTrimming="CharacterEllipsis"
+                       MaxLines="1"
+                       AutomationProperties.Name="{Binding Title}"/>
+            <TextBlock Name="UndoSendDetail"
+                       Grid.Row="1"
+                       Text="{Binding Detail}"
+                       Classes="InspectorRowDetail"
+                       TextWrapping="Wrap"
+                       AutomationProperties.Name="{Binding Detail}"/>
+            <WrapPanel Grid.Row="2" Orientation="Horizontal">
+                <Button Name="UndoSendButton"
+                        Content="Undo send"
+                        MinWidth="100" MinHeight="36"
+                        Margin="0,0,8,4"
+                        Classes="InlineMailButton"
+                        IsEnabled="{Binding CanUndo}"
+                        Command="{Binding UndoCommand}"
+                        AutomationProperties.Name="Undo this send"
+                        AutomationProperties.HelpText="Try to cancel this message while outgoing mail still allows cancellation."/>
+                <Button Content="Resume Undo window"
+                        MinHeight="36"
+                        Margin="0,0,0,4"
+                        Classes="InlineMailButton"
+                        IsVisible="{Binding CanResume}"
+                        IsEnabled="{Binding CanResume}"
+                        Command="{Binding ResumeCommand}"
+                        AutomationProperties.Name="Resume this send's Undo window"
+                        AutomationProperties.HelpText="Keep this notice visible for a new full Undo interval before queuing this message."/>
+            </WrapPanel>
+        </Grid>
+    </Border>
+</UserControl>

@@ -67,9 +67,30 @@ public sealed class SenderPreferenceService
 {
     public const int CurrentSchemaVersion = 3;
 
+    // Only the original pre-Mutate predicates below can create this retained
+    // owner-bound refusal. Text and a later UI/cleanup error confer no such fact.
+    private sealed class UnsubmittedInputFailure(SenderPreferenceService originalOwner, string message) : InvalidOperationException(message)
+    {
+        internal SenderPreferenceService OriginalOwner { get; } = originalOwner;
+    }
+    internal bool IsUnsubmittedInputFailure(Exception actual) => actual is UnsubmittedInputFailure failure &&
+        ReferenceEquals(failure.OriginalOwner, this);
+
+
+    private Task<T> RunMutationAsync<T>(Func<Task<T>> actualProducer, CancellationToken cancellationToken,
+        ProfileDocumentMutationOwnership.MutationSettlement? settlement) => settlement is null
+        ? ProfileDocumentMutationOwnership.RunAsync(this, actualProducer, cancellationToken)
+        : ProfileDocumentMutationOwnership.RunOptionalObservedAsync(this, actualProducer, cancellationToken, settlement);
+
+    private Task RunMutationAsync(Func<Task> actualProducer, CancellationToken cancellationToken,
+        ProfileDocumentMutationOwnership.MutationSettlement? settlement) => settlement is null
+        ? ProfileDocumentMutationOwnership.RunAsync(this, actualProducer, cancellationToken)
+        : ProfileDocumentMutationOwnership.RunOptionalObservedAsync(this, actualProducer, cancellationToken, settlement);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         Converters = { new JsonStringEnumConverter() }
     };
 
@@ -82,8 +103,95 @@ public sealed class SenderPreferenceService
             EndsAtUtc: null,
             DraftOnly: true);
 
+    public static PreferenceContract<VacationReplySettings> VacationReplyContract { get; } =
+        new(
+            "vacation-reply",
+            DefaultVacationReply,
+            PreferenceScope.Device,
+            PreferenceCommitMode.ExplicitApply,
+            PreferencePersistenceKind.EncryptedLocal,
+            PreferenceSynchronization.LocalOnly,
+            PreferenceTransferPolicy.NotAvailable,
+            PreferenceAuditPolicy.ContentFree,
+            PreferencePlatformAvailability.AllDeclaredHosts,
+            PreferenceLifecycleCapability.CurrentValue |
+            PreferenceLifecycleCapability.Apply |
+            PreferenceLifecycleCapability.Reset |
+            PreferenceLifecycleCapability.Restart |
+            PreferenceLifecycleCapability.Audit |
+            PreferenceLifecycleCapability.RedactedSupport,
+            "Vacation reply settings reset");
+
+    public static PreferenceContract<SenderPreference[]> SenderTrustContract { get; } =
+        new(
+            "sender-trust",
+            [],
+            PreferenceScope.Device,
+            PreferenceCommitMode.ExplicitApply,
+            PreferencePersistenceKind.EncryptedLocal,
+            PreferenceSynchronization.LocalOnly,
+            PreferenceTransferPolicy.NotAvailable,
+            PreferenceAuditPolicy.ContentFree,
+            PreferencePlatformAvailability.AllDeclaredHosts,
+            PreferenceLifecycleCapability.CurrentValue |
+            PreferenceLifecycleCapability.Apply |
+            PreferenceLifecycleCapability.Reset |
+            PreferenceLifecycleCapability.Restart |
+            PreferenceLifecycleCapability.Audit |
+            PreferenceLifecycleCapability.RedactedSupport,
+            "Sender trust cleared");
+
+    public static PreferenceContract<SenderNotificationPreference[]> SenderNotificationContract { get; } =
+        new(
+            "sender-notifications",
+            [],
+            PreferenceScope.Device,
+            PreferenceCommitMode.ExplicitApply,
+            PreferencePersistenceKind.EncryptedLocal,
+            PreferenceSynchronization.LocalOnly,
+            PreferenceTransferPolicy.NotAvailable,
+            PreferenceAuditPolicy.ContentFree,
+            PreferencePlatformAvailability.AllDeclaredHosts,
+            PreferenceLifecycleCapability.CurrentValue |
+            PreferenceLifecycleCapability.Apply |
+            PreferenceLifecycleCapability.Reset |
+            PreferenceLifecycleCapability.Restart |
+            PreferenceLifecycleCapability.Audit |
+            PreferenceLifecycleCapability.RedactedSupport,
+            "Sender interruptions cleared");
+
+    public static PreferenceContract<string[]> RemoteContentTrustContract { get; } =
+        new(
+            "remote-content-sender-trust",
+            [],
+            PreferenceScope.Device,
+            PreferenceCommitMode.ExplicitApply,
+            PreferencePersistenceKind.EncryptedLocal,
+            PreferenceSynchronization.LocalOnly,
+            PreferenceTransferPolicy.NotAvailable,
+            PreferenceAuditPolicy.ContentFree,
+            PreferencePlatformAvailability.AllDeclaredHosts,
+            PreferenceLifecycleCapability.CurrentValue |
+            PreferenceLifecycleCapability.Apply |
+            PreferenceLifecycleCapability.Reset |
+            PreferenceLifecycleCapability.Restart |
+            PreferenceLifecycleCapability.Audit |
+            PreferenceLifecycleCapability.RedactedSupport,
+            "Trusted remote-image senders cleared");
+
     private readonly EncryptedPrivateJsonFileStore fileStore;
     private readonly SemaphoreSlim mutationGate = new(1, 1);
+    private long mutationIntentRevision;
+    private long committedRevision;
+    private int pendingMutationCount;
+
+    public long MutationIntentRevision => Interlocked.Read(ref mutationIntentRevision);
+    public long CommittedRevision => Interlocked.Read(ref committedRevision);
+    public int PendingMutationCount => Volatile.Read(ref pendingMutationCount);
+
+    public sealed record ReadSnapshot(
+        SenderPreferenceDocument Document, long MutationIntentRevision,
+        long CommittedRevision, bool MutationWasPending);
 
     public SenderPreferenceService(IPlatformServices platformServices)
     {
@@ -91,10 +199,39 @@ public sealed class SenderPreferenceService
             platformServices,
             Path.Combine(platformServices.Paths.ConfigDirectory, "sender-preferences.json"),
             "tapal.sender-preferences.key.v1",
-            "Tapal.SenderPreferences.v1");
+            "Tapal.SenderPreferences.v1",
+            actualProfileOwner: this);
     }
 
-    public async Task<SenderPreferenceDocument> LoadAsync(CancellationToken cancellationToken)
+    public Task<SenderPreferenceDocument> LoadAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => LoadAsyncProfileDocumentCore1(cancellationToken), cancellationToken);
+
+    private async Task<SenderPreferenceDocument> LoadAsyncProfileDocumentCore1(CancellationToken cancellationToken)
+    {
+        await mutationGate.WaitAsync(cancellationToken);
+        try { return await LoadCoreAsync(cancellationToken); }
+        finally { mutationGate.Release(); }
+    }
+
+    public Task<ReadSnapshot> ReadSnapshotAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ReadSnapshotAsyncProfileDocumentCore2(cancellationToken), cancellationToken);
+
+    private async Task<ReadSnapshot> ReadSnapshotAsyncProfileDocumentCore2(CancellationToken cancellationToken)
+    {
+        await mutationGate.WaitAsync(cancellationToken);
+        try
+        {
+            var intentAtRead = MutationIntentRevision;
+            var committedAtRead = CommittedRevision;
+            var mutationWasPending = PendingMutationCount != 0;
+            var document = await LoadCoreAsync(cancellationToken);
+            return new ReadSnapshot(document, intentAtRead, committedAtRead,
+                mutationWasPending || PendingMutationCount != 0);
+        }
+        finally { mutationGate.Release(); }
+    }
+
+    private async Task<SenderPreferenceDocument> LoadCoreAsync(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<SenderPreferenceDocument>(
             AppJsonSerializer.TypeInfo<SenderPreferenceDocument>(JsonOptions),
@@ -132,7 +269,24 @@ public sealed class SenderPreferenceService
         return normalized;
     }
 
-    public async Task<SenderPreference> SavePreferenceAsync(
+    public Task<SenderPreference> SavePreferenceAsync(
+        string emailAddress,
+        string displayName,
+        SenderPreferenceKind kind,
+        string note,
+        CancellationToken cancellationToken)
+        => SavePreferenceAsync(emailAddress, displayName, kind, note, cancellationToken, null);
+
+    internal Task<SenderPreference> SavePreferenceAsync(
+        string emailAddress,
+        string displayName,
+        SenderPreferenceKind kind,
+        string note,
+        CancellationToken cancellationToken,
+        ProfileDocumentMutationOwnership.MutationSettlement? settlement)
+        => RunMutationAsync(() => SavePreferenceAsyncProfileDocumentCore3(emailAddress, displayName, kind, note, cancellationToken), cancellationToken, settlement);
+
+    private async Task<SenderPreference> SavePreferenceAsyncProfileDocumentCore3(
         string emailAddress,
         string displayName,
         SenderPreferenceKind kind,
@@ -142,7 +296,7 @@ public sealed class SenderPreferenceService
         var normalized = NormalizeEmail(emailAddress);
         if (string.IsNullOrWhiteSpace(normalized))
         {
-            throw new InvalidOperationException("A sender email address is required.");
+            throw new UnsubmittedInputFailure(this, "A sender email address is required.");
         }
 
         return await MutateAsync(
@@ -165,7 +319,10 @@ public sealed class SenderPreferenceService
             cancellationToken);
     }
 
-    public async Task RemovePreferenceAsync(string emailAddress, CancellationToken cancellationToken)
+    public Task RemovePreferenceAsync(string emailAddress, CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => RemovePreferenceAsyncProfileDocumentCore4(emailAddress, cancellationToken), cancellationToken);
+
+    private async Task RemovePreferenceAsyncProfileDocumentCore4(string emailAddress, CancellationToken cancellationToken)
     {
         var normalized = NormalizeEmail(emailAddress);
         await MutateAsync(
@@ -181,7 +338,30 @@ public sealed class SenderPreferenceService
             cancellationToken);
     }
 
-    public async Task<SenderNotificationPreference> SaveNotificationPreferenceAsync(
+    public Task ClearPreferencesAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ClearPreferencesAsyncProfileDocumentCore5(cancellationToken), cancellationToken);
+
+    private Task ClearPreferencesAsyncProfileDocumentCore5(CancellationToken cancellationToken) =>
+        MutateAsync(document => document with { Preferences = [] }, cancellationToken);
+
+    public Task<SenderNotificationPreference> SaveNotificationPreferenceAsync(
+        string emailAddress,
+        string displayName,
+        string mode,
+        string note,
+        CancellationToken cancellationToken)
+        => SaveNotificationPreferenceAsync(emailAddress, displayName, mode, note, cancellationToken, null);
+
+    internal Task<SenderNotificationPreference> SaveNotificationPreferenceAsync(
+        string emailAddress,
+        string displayName,
+        string mode,
+        string note,
+        CancellationToken cancellationToken,
+        ProfileDocumentMutationOwnership.MutationSettlement? settlement)
+        => RunMutationAsync(() => SaveNotificationPreferenceAsyncProfileDocumentCore6(emailAddress, displayName, mode, note, cancellationToken), cancellationToken, settlement);
+
+    private async Task<SenderNotificationPreference> SaveNotificationPreferenceAsyncProfileDocumentCore6(
         string emailAddress,
         string displayName,
         string mode,
@@ -191,13 +371,13 @@ public sealed class SenderPreferenceService
         var normalizedEmail = NormalizeEmail(emailAddress);
         if (string.IsNullOrWhiteSpace(normalizedEmail))
         {
-            throw new InvalidOperationException("A sender email address is required.");
+            throw new UnsubmittedInputFailure(this, "A sender email address is required.");
         }
 
         var normalizedMode = NotificationSenderPolicy.Normalize(mode);
         if (normalizedMode == NotificationSenderPolicy.UseGlobal)
         {
-            throw new InvalidOperationException("Choose Always Alert or Quiet, or remove the saved sender interruption.");
+            throw new UnsubmittedInputFailure(this, "Choose Always Alert or Quiet, or remove the saved sender interruption.");
         }
 
         return await MutateAsync(
@@ -223,7 +403,12 @@ public sealed class SenderPreferenceService
             cancellationToken);
     }
 
-    public async Task RemoveNotificationPreferenceAsync(
+    public Task RemoveNotificationPreferenceAsync(
+        string emailAddress,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => RemoveNotificationPreferenceAsyncProfileDocumentCore7(emailAddress, cancellationToken), cancellationToken);
+
+    private async Task RemoveNotificationPreferenceAsyncProfileDocumentCore7(
         string emailAddress,
         CancellationToken cancellationToken)
     {
@@ -241,7 +426,24 @@ public sealed class SenderPreferenceService
             cancellationToken);
     }
 
-    public async Task SaveVacationReplyAsync(
+    public Task ClearNotificationPreferencesAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ClearNotificationPreferencesAsyncProfileDocumentCore8(cancellationToken), cancellationToken);
+
+    private Task ClearNotificationPreferencesAsyncProfileDocumentCore8(CancellationToken cancellationToken) =>
+        MutateAsync(document => document with { NotificationPreferences = [] }, cancellationToken);
+
+    public Task SaveVacationReplyAsync(
+        VacationReplySettings settings,
+        CancellationToken cancellationToken)
+        => SaveVacationReplyAsync(settings, cancellationToken, null);
+
+    internal Task SaveVacationReplyAsync(
+        VacationReplySettings settings,
+        CancellationToken cancellationToken,
+        ProfileDocumentMutationOwnership.MutationSettlement? settlement)
+        => RunMutationAsync(() => SaveVacationReplyAsyncProfileDocumentCore9(settings, cancellationToken), cancellationToken, settlement);
+
+    private async Task SaveVacationReplyAsyncProfileDocumentCore9(
         VacationReplySettings settings,
         CancellationToken cancellationToken)
     {
@@ -250,7 +452,25 @@ public sealed class SenderPreferenceService
             cancellationToken);
     }
 
-    public async Task TrustRemoteContentSenderAsync(
+    public Task<VacationReplySettings> ResetVacationReplyAsync(CancellationToken cancellationToken)
+        => ResetVacationReplyAsync(cancellationToken, null);
+
+    internal Task<VacationReplySettings> ResetVacationReplyAsync(CancellationToken cancellationToken,
+        ProfileDocumentMutationOwnership.MutationSettlement? settlement)
+        => RunMutationAsync(() => ResetVacationReplyAsyncProfileDocumentCore10(cancellationToken), cancellationToken, settlement);
+
+    private Task<VacationReplySettings> ResetVacationReplyAsyncProfileDocumentCore10(CancellationToken cancellationToken) =>
+        MutateAsync(
+            document =>
+                (document with { VacationReply = DefaultVacationReply }, DefaultVacationReply),
+            cancellationToken);
+
+    public Task TrustRemoteContentSenderAsync(
+        string emailAddress,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => TrustRemoteContentSenderAsyncProfileDocumentCore11(emailAddress, cancellationToken), cancellationToken);
+
+    private async Task TrustRemoteContentSenderAsyncProfileDocumentCore11(
         string emailAddress,
         CancellationToken cancellationToken)
     {
@@ -272,7 +492,12 @@ public sealed class SenderPreferenceService
             cancellationToken);
     }
 
-    public async Task RemoveRemoteContentSenderTrustAsync(
+    public Task RemoveRemoteContentSenderTrustAsync(
+        string emailAddress,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => RemoveRemoteContentSenderTrustAsyncProfileDocumentCore12(emailAddress, cancellationToken), cancellationToken);
+
+    private async Task RemoveRemoteContentSenderTrustAsyncProfileDocumentCore12(
         string emailAddress,
         CancellationToken cancellationToken)
     {
@@ -286,6 +511,12 @@ public sealed class SenderPreferenceService
             },
             cancellationToken);
     }
+
+    public Task ClearRemoteContentSenderTrustAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ClearRemoteContentSenderTrustAsyncProfileDocumentCore13(cancellationToken), cancellationToken);
+
+    private Task ClearRemoteContentSenderTrustAsyncProfileDocumentCore13(CancellationToken cancellationToken) =>
+        MutateAsync(document => document with { RemoteContentTrustedSenders = [] }, cancellationToken);
 
     public static string NormalizeEmail(string value) => MailAddressIdentity.Normalize(value);
 
@@ -357,31 +588,39 @@ public sealed class SenderPreferenceService
         Func<SenderPreferenceDocument, (SenderPreferenceDocument Document, T Result)> mutation,
         CancellationToken cancellationToken)
     {
-        await mutationGate.WaitAsync(cancellationToken);
+        Interlocked.Increment(ref mutationIntentRevision);
+        Interlocked.Increment(ref pendingMutationCount);
         try
         {
-            var (document, result) = mutation(await LoadAsync(cancellationToken));
-            await WriteAsync(document, cancellationToken);
-            return result;
+            await mutationGate.WaitAsync(cancellationToken);
+            try
+            {
+                var (document, result) = mutation(await LoadCoreAsync(cancellationToken));
+                await WriteAsync(document, cancellationToken);
+                Interlocked.Increment(ref committedRevision);
+                return result;
+            }
+            finally { mutationGate.Release(); }
         }
-        finally
-        {
-            mutationGate.Release();
-        }
+        finally { Interlocked.Decrement(ref pendingMutationCount); }
     }
 
     private async Task MutateAsync(
         Func<SenderPreferenceDocument, SenderPreferenceDocument> mutation,
         CancellationToken cancellationToken)
     {
-        await mutationGate.WaitAsync(cancellationToken);
+        Interlocked.Increment(ref mutationIntentRevision);
+        Interlocked.Increment(ref pendingMutationCount);
         try
         {
-            await WriteAsync(mutation(await LoadAsync(cancellationToken)), cancellationToken);
+            await mutationGate.WaitAsync(cancellationToken);
+            try
+            {
+                await WriteAsync(mutation(await LoadCoreAsync(cancellationToken)), cancellationToken);
+                Interlocked.Increment(ref committedRevision);
+            }
+            finally { mutationGate.Release(); }
         }
-        finally
-        {
-            mutationGate.Release();
-        }
+        finally { Interlocked.Decrement(ref pendingMutationCount); }
     }
 }

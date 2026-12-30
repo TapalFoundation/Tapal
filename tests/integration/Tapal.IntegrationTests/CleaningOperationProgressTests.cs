@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Tapal.Core.Contracts;
 using Tapal.App.Services;
 using Tapal.Core.Domain;
 
@@ -12,13 +13,21 @@ public sealed class CleaningOperationProgressTests
         const int itemCount = 100_000;
         var now = new DateTimeOffset(2026, 7, 12, 8, 0, 0, TimeSpan.Zero);
         var items = Enumerable.Range(0, itemCount)
-            .Select(index => new CleaningOperationBatchItem(
-                $"message-{index:D6}",
-                "scale-account",
-                nameof(MessageOperationKind.Archive),
-                CleaningOperationItemState.QueuedForProviderReplay,
-                "Queued for provider replay.",
-                $"operation-{index:D6}"))
+            .Select(index =>
+            {
+                var messageId = $"message-{index:D6}";
+                var operationId = $"operation-{index:D6}";
+                return new CleaningOperationBatchItem(
+                    messageId,
+                    "scale-account",
+                    nameof(MessageOperationKind.Archive),
+                    CleaningOperationItemState.QueuedForProviderReplay,
+                    "Queued for provider replay.",
+                    operationId)
+                {
+                    OriginalReplayWitness = ReplayWitness(operationId, "scale-account", messageId, now)
+                };
+            })
             .ToArray();
         var batch = new CleaningOperationBatchRecord(
             "large-partial-conflict",
@@ -34,7 +43,7 @@ public sealed class CleaningOperationProgressTests
             0,
             0,
             items);
-        var pending = Enumerable.Range(0, 80_000)
+        var pending = Enumerable.Range(0, itemCount)
             .Select(index => new QueuedMailOperation(
                 $"operation-{index:D6}",
                 MessageOperationKind.Archive,
@@ -50,7 +59,8 @@ public sealed class CleaningOperationProgressTests
                         : null,
                 AvailableAt: index is >= 50_000 and < 70_000 ? now.AddMinutes(15) : null,
                 RequiresReview: index is >= 10_000 and < 20_000,
-                HasConflict: index < 10_000))
+                HasConflict: index < 10_000,
+                QueueStatus: index >= 80_000 ? "completed" : "pending"))
             .ToArray();
 
         var timer = Stopwatch.StartNew();
@@ -91,8 +101,14 @@ public sealed class CleaningOperationProgressTests
             0,
             0,
             [
-                new("message-user", "account", "Archive", CleaningOperationItemState.QueuedForProviderReplay, "Queued.", "operation-user"),
+                new("message-user", "account", "Archive", CleaningOperationItemState.QueuedForProviderReplay, "Queued.", "operation-user")
+                {
+                    OriginalReplayWitness = ReplayWitness("operation-user", "account", "message-user", now)
+                },
                 new("message-provider", "account", "Archive", CleaningOperationItemState.QueuedForProviderReplay, "Queued.", "operation-provider")
+                {
+                    OriginalReplayWitness = ReplayWitness("operation-provider", "account", "message-provider", now)
+                }
             ]);
         var operations = new[]
         {
@@ -123,4 +139,31 @@ public sealed class CleaningOperationProgressTests
         Assert.Contains("paused by you", progress.RecoveryLabel, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("1 paused by user", progress.Detail, StringComparison.OrdinalIgnoreCase);
     }
+
+    private static OriginalCleaningReplayWitness ReplayWitness(
+        string operationId,
+        string accountId,
+        string messageId,
+        DateTimeOffset now) =>
+        new(
+            1,
+            operationId,
+            MessageOperationKind.Archive,
+            accountId,
+            messageId,
+            now,
+            new string('0', 64),
+            new QueueCreationIdentity(accountId, $"inc-{accountId}", MailProviderKind.MicrosoftGraph, $"{accountId}@example.invalid"),
+            new MessageMoveExpectedRoute(
+                $"{accountId}-inbox",
+                WellKnownFolder.Inbox,
+                "INBOX",
+                $"prov-{messageId}",
+                null,
+                WellKnownFolder.Archive,
+                "Archive"),
+            $"{accountId}-archive",
+            $"inc-{messageId}",
+            $"gen-{accountId}",
+            $"place-{messageId}");
 }

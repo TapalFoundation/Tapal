@@ -2,11 +2,21 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Tapal.Domain\Tapal.Domain.csproj" />
+    <ProjectReference Include="..\Tapal.Application\Tapal.Application.csproj" />
     <ProjectReference Include="..\Tapal.Platform\Tapal.Platform.csproj" />
+    <ProjectReference Include="..\Tapal.SqliteRecoveryBridge\Tapal.SqliteRecoveryBridge.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+    <PackageReference Include="SQLitePCLRaw.core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tapal.Providers.Graph" />
+    <InternalsVisibleTo Include="Tapal.Providers.Gmail" />
+    <InternalsVisibleTo Include="Tapal.UnitTests" />
+    <InternalsVisibleTo Include="Tapal.IntegrationTests" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -15,4 +25,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tapal.App" />
+  </ItemGroup>
 </Project>

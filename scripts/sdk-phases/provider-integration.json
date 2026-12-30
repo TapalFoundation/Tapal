@@ -1,0 +1,24 @@
+{
+  "schema": "innvt.prepared-sdk-phase.v1",
+  "project": "tests/integration/Tapal.IntegrationTests/Tapal.IntegrationTests.csproj",
+  "properties": {},
+  "steps": [
+    {
+      "kind": "restore",
+      "disableParallel": true,
+      "timeout": 1200
+    },
+    {
+      "kind": "build",
+      "maxCpuCount": 1,
+      "timeout": 2400
+    },
+    {
+      "kind": "test",
+      "noBuild": true,
+      "maxCpuCount": 1,
+      "timeout": 2400,
+      "filter": "FullyQualifiedName~Provider"
+    }
+  ]
+}

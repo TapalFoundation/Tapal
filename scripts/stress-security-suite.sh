@@ -75,13 +75,8 @@ fi
 
 cd "$root"
 bash scripts/check-sensitive-content.sh
-dotnet test tests/unit/Tapal.UnitTests/Tapal.UnitTests.csproj \
-  --configuration Release \
-  --no-build \
-  --no-restore \
-  -m:1 \
-  --filter "FullyQualifiedName~HighProfileSecurityTests|FullyQualifiedName~ReleaseHardeningTests" \
-  --nologo
+# Preserve the exact unit-security filter in its own restored/built Release tuple.
+bash scripts/tapal-sdk-phase.sh security-tests
 bash scripts/run-production-scale-tests.sh
 
 if [[ "$mode" == "--release" ]]; then

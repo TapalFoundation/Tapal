@@ -19,6 +19,25 @@ public sealed class DailyBriefPreferenceService
 {
     public const int CurrentSchemaVersion = 1;
 
+    public static PreferenceContract<DailyBriefPreferenceDocument> Contract { get; } =
+        new(
+            "daily-brief-learning",
+            Defaults(),
+            PreferenceScope.Device,
+            PreferenceCommitMode.ExplicitApply,
+            PreferencePersistenceKind.EncryptedLocal,
+            PreferenceSynchronization.LocalOnly,
+            PreferenceTransferPolicy.NotAvailable,
+            PreferenceAuditPolicy.ContentFree,
+            PreferencePlatformAvailability.AllDeclaredHosts,
+            PreferenceLifecycleCapability.CurrentValue |
+            PreferenceLifecycleCapability.Apply |
+            PreferenceLifecycleCapability.Reset |
+            PreferenceLifecycleCapability.Restart |
+            PreferenceLifecycleCapability.Audit |
+            PreferenceLifecycleCapability.RedactedSupport,
+            "Daily Brief learning reset");
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -34,19 +53,30 @@ public sealed class DailyBriefPreferenceService
             platformServices,
             Path.Combine(platformServices.Paths.ConfigDirectory, "daily-brief-preferences.json"),
             "tapal.daily-brief-preferences.key.v1",
-            "Tapal.DailyBriefPreferences.v1");
+            "Tapal.DailyBriefPreferences.v1",
+            actualProfileOwner: this);
     }
 
-    public async Task<DailyBriefPreferenceDocument> LoadAsync(CancellationToken cancellationToken)
+    public Task<DailyBriefPreferenceDocument> LoadAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => LoadAsyncProfileDocumentCore1(cancellationToken), cancellationToken);
+
+    private async Task<DailyBriefPreferenceDocument> LoadAsyncProfileDocumentCore1(CancellationToken cancellationToken)
     {
         var document = await fileStore.LoadAsync<DailyBriefPreferenceDocument>(
             AppJsonSerializer.TypeInfo<DailyBriefPreferenceDocument>(JsonOptions),
             candidate => candidate.SchemaVersion == CurrentSchemaVersion,
             cancellationToken);
-        return document is null ? EmptyDocument() : Normalize(document);
+        return document is null ? Defaults() : Normalize(document);
     }
 
-    public async Task<DailyBriefSenderCorrection> SaveSenderCorrectionAsync(
+    public Task<DailyBriefSenderCorrection> SaveSenderCorrectionAsync(
+        string emailAddress,
+        string displayName,
+        DailyBriefLane lane,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => SaveSenderCorrectionAsyncProfileDocumentCore2(emailAddress, displayName, lane, cancellationToken), cancellationToken);
+
+    private async Task<DailyBriefSenderCorrection> SaveSenderCorrectionAsyncProfileDocumentCore2(
         string emailAddress,
         string displayName,
         DailyBriefLane lane,
@@ -79,7 +109,12 @@ public sealed class DailyBriefPreferenceService
             cancellationToken);
     }
 
-    public async Task<bool> RemoveSenderCorrectionAsync(
+    public Task<bool> RemoveSenderCorrectionAsync(
+        string emailAddress,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => RemoveSenderCorrectionAsyncProfileDocumentCore3(emailAddress, cancellationToken), cancellationToken);
+
+    private async Task<bool> RemoveSenderCorrectionAsyncProfileDocumentCore3(
         string emailAddress,
         CancellationToken cancellationToken)
     {
@@ -98,7 +133,26 @@ public sealed class DailyBriefPreferenceService
             cancellationToken);
     }
 
-    private static DailyBriefPreferenceDocument EmptyDocument() =>
+    public Task ClearAsync(CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ClearAsyncProfileDocumentCore4(cancellationToken), cancellationToken);
+
+    private async Task ClearAsyncProfileDocumentCore4(CancellationToken cancellationToken)
+    {
+        await mutationGate.WaitAsync(cancellationToken);
+        try
+        {
+            await fileStore.SaveAsync(
+                Defaults(),
+                AppJsonSerializer.TypeInfo<DailyBriefPreferenceDocument>(JsonOptions),
+                cancellationToken);
+        }
+        finally
+        {
+            mutationGate.Release();
+        }
+    }
+
+    public static DailyBriefPreferenceDocument Defaults() =>
         new(CurrentSchemaVersion, []);
 
     private static DailyBriefPreferenceDocument Normalize(DailyBriefPreferenceDocument document)

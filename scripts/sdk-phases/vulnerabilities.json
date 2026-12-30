@@ -1,0 +1,17 @@
+{
+  "schema": "innvt.prepared-sdk-phase.v1",
+  "project": "Tapal.Desktop.slnx",
+  "properties": {},
+  "steps": [
+    {
+      "kind": "restore",
+      "disableParallel": true,
+      "timeout": 1200
+    },
+    {
+      "kind": "package-vulnerabilities",
+      "timeout": 1200
+    }
+  ],
+  "stdoutStep": 1
+}

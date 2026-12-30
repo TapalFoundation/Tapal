@@ -47,7 +47,10 @@ public sealed record CategorizedMailMessage(
     IReadOnlyList<string> To,
     DateTimeOffset Date,
     bool IsRead,
-    bool IsFlagged);
+    bool IsFlagged)
+{
+    public bool HasKnownDate { get; init; } = true;
+}
 
 public sealed record MailCategoryBucket(
     string Category,
@@ -362,7 +365,7 @@ public sealed class MailCategorizationService
             message.To,
             message.Date,
             message.IsRead,
-            message.IsFlagged);
+            message.IsFlagged) { HasKnownDate = message.HasKnownDate };
 
     private static string ExtractAddress(string value)
     {

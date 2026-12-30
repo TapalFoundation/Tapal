@@ -11,7 +11,7 @@
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="ModelContextProtocol" />
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" />
+    <PackageReference Include="SQLitePCLRaw.provider.e_sqlcipher" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
@@ -21,7 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\shared\SqliteTestRuntime.cs" Link="Infrastructure\SqliteTestRuntime.cs" />
+    <Compile Include="..\..\helpers\Infrastructure\SqliteTestRuntime.cs" Link="Infrastructure\SqliteTestRuntime.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -37,7 +37,12 @@
     <ProjectReference Include="..\..\..\src\Tapal.Providers.Gmail\Tapal.Providers.Gmail.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Providers.Graph\Tapal.Providers.Graph.csproj" />
     <ProjectReference Include="..\..\..\src\Tapal.Providers.Dav\Tapal.Providers.Dav.csproj" />
-    <ProjectReference Include="..\..\..\tests\helpers\Tapal.ReplayCrashHost\Tapal.ReplayCrashHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\..\tests\helpers\Tapal.ReplayCrashHost\Tapal.ReplayCrashHost.csproj" ReferenceOutputAssembly="false" OutputItemType="_TapalReplayTestHostOutput" />
+    <ProjectReference Include="..\..\..\src\Tapal.Platform.Desktop\Tapal.Platform.Desktop.csproj" ReferenceOutputAssembly="false" OutputItemType="_TapalDesktopTestHostOutput" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

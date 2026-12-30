@@ -7,7 +7,7 @@ namespace Tapal.App.Services;
 
 public static class SampleMailboxSeeder
 {
-    public const string AccountId = "sample-executive-mail";
+    public const string AccountId = LegacySampleMailboxIdentity.AccountId;
 
     private const string InboxId = "sample-executive-inbox";
     private const string SentId = "sample-executive-sent";
@@ -32,7 +32,7 @@ public static class SampleMailboxSeeder
                 new MailFolder(ArchiveId, AccountId, "Archive", WellKnownFolder.Archive, "Archive", 0, 0),
                 new MailFolder(TrashId, AccountId, "Trash", WellKnownFolder.Trash, "Trash", 0, 0),
                 new MailFolder(JunkId, AccountId, "Junk", WellKnownFolder.Junk, "Junk", 0, 0),
-                new MailFolder(BoardId, AccountId, "Board", WellKnownFolder.Custom, "Board", 1, 0)
+                new MailFolder(BoardId, AccountId, "Board", WellKnownFolder.Custom, "Board", 2, 0)
             ],
             cancellationToken);
         await store.UpsertLabelsAsync(
@@ -105,10 +105,20 @@ public static class SampleMailboxSeeder
                 isRead: true,
                 isFlagged: false,
                 hasAttachment: false,
-                minutesFromNow: -240)
+                minutesFromNow: -240),
+            Message(
+                "sample-007",
+                BoardId,
+                "Monthly product newsletter",
+                "newsletter@example.com",
+                "A second routine newsletter from the same sender. It can be grouped without touching the security alert.",
+                isRead: true,
+                isFlagged: false,
+                hasAttachment: false,
+                minutesFromNow: -300)
         })
         {
-            await store.UpsertMessageAsync(message, $"raw/{message.Summary.Id}.eml", cancellationToken);
+            await store.UpsertMessageAsync(message, null, cancellationToken);
             await store.SaveRawMimeAsync(
                 message.Summary.Id,
                 new MemoryStream(Encoding.UTF8.GetBytes(
@@ -134,6 +144,7 @@ public static class SampleMailboxSeeder
         await store.UpsertMessageLabelsAsync("sample-004", ["sample-label-cleanup"], cancellationToken);
         await store.UpsertMessageLabelsAsync("sample-005", ["sample-label-cleanup"], cancellationToken);
         await store.UpsertMessageLabelsAsync("sample-006", ["sample-label-board"], cancellationToken);
+        await store.UpsertMessageLabelsAsync("sample-007", ["sample-label-cleanup"], cancellationToken);
 
         await store.UpsertContactsAsync(
             [

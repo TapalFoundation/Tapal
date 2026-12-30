@@ -45,7 +45,13 @@ public sealed class AccountHealthNotificationStateStore
         path = Path.Combine(platformServices.Paths.ConfigDirectory, "account-health-notifications.json");
     }
 
-    public async Task<AccountHealthObservationResult> ObserveAsync(
+    public Task<AccountHealthObservationResult> ObserveAsync(
+        IReadOnlyDictionary<string, SyncHealth> accountHealth,
+        DateTimeOffset observedAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ObserveAsyncProfileDocumentCore1(accountHealth, observedAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<AccountHealthObservationResult> ObserveAsyncProfileDocumentCore1(
         IReadOnlyDictionary<string, SyncHealth> accountHealth,
         DateTimeOffset observedAtUtc,
         CancellationToken cancellationToken)
@@ -54,6 +60,8 @@ public sealed class AccountHealthNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var states = (await ListCoreAsync(cancellationToken))
                 .GroupBy(state => state.AccountFingerprint, StringComparer.Ordinal)
                 .ToDictionary(
@@ -130,7 +138,13 @@ public sealed class AccountHealthNotificationStateStore
         }
     }
 
-    public async Task<bool> MarkDeliveredAsync(
+    public Task<bool> MarkDeliveredAsync(
+        IReadOnlyCollection<AccountHealthNotificationCandidate> delivered,
+        DateTimeOffset deliveredAtUtc,
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => MarkDeliveredAsyncProfileDocumentCore2(delivered, deliveredAtUtc, cancellationToken), cancellationToken);
+
+    private async Task<bool> MarkDeliveredAsyncProfileDocumentCore2(
         IReadOnlyCollection<AccountHealthNotificationCandidate> delivered,
         DateTimeOffset deliveredAtUtc,
         CancellationToken cancellationToken)
@@ -143,6 +157,8 @@ public sealed class AccountHealthNotificationStateStore
         await mutationGate.WaitAsync(cancellationToken);
         try
         {
+            await using var processLock = await OwnerOnlyCrossProcessFileLock.AcquireAsync(
+                path, cancellationToken);
             var states = (await ListCoreAsync(cancellationToken))
                 .GroupBy(state => state.AccountFingerprint, StringComparer.Ordinal)
                 .ToDictionary(
@@ -185,7 +201,11 @@ public sealed class AccountHealthNotificationStateStore
         }
     }
 
-    public async Task<IReadOnlyList<AccountHealthNotificationState>> ListAsync(
+    public Task<IReadOnlyList<AccountHealthNotificationState>> ListAsync(
+        CancellationToken cancellationToken)
+        => ProfileDocumentMutationOwnership.RunAsync(this, () => ListAsyncProfileDocumentCore3(cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<AccountHealthNotificationState>> ListAsyncProfileDocumentCore3(
         CancellationToken cancellationToken) =>
         (await ListCoreAsync(cancellationToken))
             .OrderByDescending(state => state.UpdatedAtUtc)
@@ -204,28 +224,21 @@ public sealed class AccountHealthNotificationStateStore
     private async Task<IReadOnlyList<AccountHealthNotificationState>> ListCoreAsync(
         CancellationToken cancellationToken)
     {
-        if (!File.Exists(path))
-        {
-            return [];
-        }
-
+        var text = await NotificationStateFileReader.ReadExistingTextAsync(path, cancellationToken);
+        if (text is null) return [];
         try
         {
-            var text = await File.ReadAllTextAsync(path, cancellationToken);
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return [];
-            }
-
             var document = AppJsonSerializer.Deserialize<AccountHealthNotificationStateDocument>(text, JsonOptions);
-            return document?.SchemaVersion == CurrentSchemaVersion
-                ? document.States
-                : [];
+            if (document is null || document.SchemaVersion != CurrentSchemaVersion || document.States is null ||
+                document.States.Any(state => state is null ||
+                    string.IsNullOrWhiteSpace(state.AccountFingerprint)))
+                throw NotificationStateFileReader.Unavailable();
+            return document.States;
         }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+            exception is JsonException or NotSupportedException)
         {
-            return [];
+            throw NotificationStateFileReader.Unavailable();
         }
     }
 
