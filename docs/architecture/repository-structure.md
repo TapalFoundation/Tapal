@@ -16,7 +16,10 @@ Provider/Data/Sync/AI/MCP modules -> Domain contracts
 Infrastructure -> implementation modules
 ```
 
-- Domain has no project references.
+- Domain references only the selected `Innvt.Framework.Core` and
+  `Innvt.Framework.Chat.Abstractions` contracts plus the BCL-only
+  `Innvt.Framework.Calendar.Core` civil calculations. It does not reference
+  application implementation, UI, provider or executable host projects.
 - Application references only Domain.
 - Infrastructure never references UI or executable hosts.
 - UI never references executable hosts.
@@ -38,15 +41,27 @@ edges will move into Infrastructure or dedicated adapters incrementally. A
 stable release requires this list to be eliminated or explicitly accepted by a
 public architecture decision.
 
-Platform hosts currently share the desktop service composition. Native Android
-and Apple secure storage, OAuth browser callback handling, notifications,
-lifecycle behavior, file handoff, and accessibility services remain required
-before those hosts can be called feature-equivalent.
+Platform hosts currently share the desktop service composition. Android and
+iOS secure-storage and notification foundations exist, but OAuth browser
+callback handling, interruption recovery, file-handoff breadth, and
+accessibility certification remain open before the hosts can be called
+feature-equivalent.
 
 ## Server Contract Boundary
 
-`contracts/tapal-server.openapi.json` is a promoted, public-safe wire contract,
-not a private Server source reference. Contract tests lock its current
-documented version surface; Server tests cover operational health endpoints. A generated runtime client will be added only
-when App has a real server-backed use case; the checked contract prevents that
-future client from coupling to the Server repository layout.
+`contracts/tapal-server.openapi.json` is a promoted, public-safe wire contract.
+Contract tests lock its current documented version surface; Server tests cover
+operational health endpoints. App has no runtime gateway caller yet.
+
+Planned server-backed use cases use a versioned client behind shared
+Domain/Application contracts and an Infrastructure adapter. The public App
+build must remain independent of private Server projects, source, and repository
+layout. Promoted wire contracts define that boundary; they do not establish that
+an authenticated feature caller or production gateway is implemented.
+
+AI execution belongs on the separate private .NET API gateway Server or through
+supported OS-provided local-model APIs. App does not bundle model weights or own
+an inference runtime. The client remains permanently free, and normal mail,
+offline work, and direct provider access do not require optional gateway AI.
+Consent, supported OS capabilities, real gateway callers, authentication, and
+production hosting remain implementation and validation work.

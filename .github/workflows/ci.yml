@@ -19,9 +19,15 @@ jobs:
     name: Core, UI, architecture, and desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # A matching native producer run and included/explicit Framework checkout
+    # must be provisioned. These operands do not download or certify either.
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+      TAPAL_CHECK_CONFIGURATION: Release
+      TAPAL_DESKTOP_RID: linux-x64
+      TAPAL_DESKTOP_NATIVE_ROOT: ${{ vars.TAPAL_LINUX_NATIVE_ROOT }}
+      InnvtFrameworkMode: OpenSource
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -39,10 +45,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        include:
+          - os: macos-15
+            rid: osx-arm64
+            nativeRoot: ${{ vars.TAPAL_MACOS_ARM64_NATIVE_ROOT }}
+            helperMinimum: "14.0"
+          - os: windows-2025
+            rid: win-x64
+            nativeRoot: ${{ vars.TAPAL_WINDOWS_X64_NATIVE_ROOT }}
+            helperMinimum: ""
+    # Windows remains a required failing gate until Tapal's encrypted helper
+    # consumer is supported; generic Windows producer source is insufficient.
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+      TAPAL_CHECK_CONFIGURATION: Release
+      TAPAL_DESKTOP_RID: ${{ matrix.rid }}
+      TAPAL_DESKTOP_NATIVE_ROOT: ${{ matrix.nativeRoot }}
+      InnvtFrameworkMode: OpenSource
+      TAPAL_SOURCE_MAC_MINIMUM: ${{ matrix.helperMinimum }}
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -50,7 +71,14 @@ jobs:
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
-      - name: Restore desktop host
-        run: dotnet restore src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj -p:Configuration=Release
-      - name: Build desktop host
-        run: dotnet build src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj --configuration Release --no-restore -m:1 /nodeReuse:false
+      - name: Restore and build the matched desktop host
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ci
+          bash scripts/tapal-sdk-phase.sh desktop-host > artifacts/ci/desktop.phase.json
+      - name: Reject developer diagnostics in the shipping output
+        shell: bash
+        run: |
+          output="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/desktop.phase.json" desktop output --expect output:directory)"
+          bash scripts/check-shipping-assemblies.sh "$output"

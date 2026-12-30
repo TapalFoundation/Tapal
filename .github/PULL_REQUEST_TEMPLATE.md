@@ -31,7 +31,7 @@ Commands run:
 - [ ] Ran `bash scripts/check-format.sh`.
 - [ ] Ran relevant `dotnet test` command(s).
 - [ ] Ran `bash scripts/release-readiness.sh` or explained why it was not run.
-- [ ] For public-source changes, ran `bash scripts/export-public-tree.sh /tmp/tapal-public-source` and `bash scripts/check-public-tree.sh /tmp/tapal-public-source`.
+- [ ] For public-source changes, used a fresh empty private export parent as shown in `CONTRIBUTING.md`, then ran the public-tree and sensitive-content checkers on that export. Preserved the parent for read-only inspection; public-export CI is a separate gate.
 - [ ] Every commit includes a Developer Certificate of Origin sign-off (`git commit -s`).
 
 ## Notes For Reviewers

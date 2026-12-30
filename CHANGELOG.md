@@ -7,6 +7,11 @@ still change quickly. Dates use `YYYY-MM-DD`.
 
 ## Unreleased
 
+These entries record source changes under development. They are not certification
+of the current working tree or release packages. See the
+[public readiness status](docs/release/public-readiness-status.md) for the
+validation and distribution gates that remain open.
+
 ### Fixed
 
 - Added CI-enforced Android 16 KB page-size compatibility for Release APK/AAB
@@ -15,7 +20,9 @@ still change quickly. Dates use `YYYY-MM-DD`.
   SQLCipher bundle with Zetetic's 16 KB-compatible SQLCipher artifact.
 - Aligned MCP send and draft queue payloads with provider replay contracts.
 - Made first-run Gmail and Outlook setup select the working IMAP setup profiles
-  while still explaining native OAuth as the preferred future path.
+  while still explaining native OAuth as the preferred future path. This
+  intermediate choice was later superseded by native OAuth-first setup; manual
+  IMAP remains a fallback.
 - Added custom IMAP/SMTP first-run setup fields for unknown domains.
 - Kept credential username auto-fill synced with the email address until manual
   username edit.
@@ -34,13 +41,16 @@ still change quickly. Dates use `YYYY-MM-DD`.
   local-only, missing-account, ambiguous-account, and ready Gmail/Graph contact
   sync states, offers an account picker when multiple native accounts could own
   a provider-linked card, then routes confirmed contact updates through the
-  provider writeback services only after explicit user confirmation.
+  provider writeback services only after explicit user confirmation. Later
+  safety work held Graph contact writes before dispatch and held ambiguous
+  multi-account routes; the current admitted write path is narrower.
 - Added provider-contact writeback recovery guidance so retryable provider
   failures keep `Confirm Sync` available, while reconnect-required credential or
   permission failures disable retry until account repair.
 - Added provider-contact conflict recovery so stale-etag/precondition/duplicate
   provider failures disable blind retry and ask the user to refresh contacts and
-  review the correct survivor before confirming again.
+  review the correct survivor before confirming again. This guidance applies
+  only to admitted writes; Graph contact mutation is currently held.
 - Blocked duplicate contact merges when a candidate group contains multiple
   distinct provider resource ids, preserving all local cards until a
   provider-aware survivor decision exists.
@@ -53,20 +63,24 @@ still change quickly. Dates use `YYYY-MM-DD`.
 - Added an explicit Contacts `Fetch Photo` action for provider-linked Gmail and
   Microsoft Graph contacts that downloads with the routed native OAuth account,
   caches the image locally, updates only Tapal's local contact photo path, and
-  leaves provider contacts and mail unchanged.
+  leaves provider contacts and mail unchanged. Graph photo fetch is now held
+  before any provider request; the admitted route is Gmail only.
 - Added provider-photo cache metadata, 90-day stale-cache pruning, and a
   `Refresh Photo` state for Tapal-owned cached provider photos while protecting
-  imported/local contact photos from accidental provider overwrite.
+  imported/local contact photos from accidental provider overwrite. The guarded
+  prune routine has no production caller yet; automatic cleanup is pending.
 - Added Microsoft Graph contact-folder selection for provider-linked contacts,
   including folder discovery, account-level scope persistence, selected-folder
   sync/writeback routing, and checkpoint protection against stale folder
-  cursors.
+  cursors. Selected named-folder read/sync has a narrower current route;
+  Graph contact writeback remains held.
 - Added an explicit duplicate-contact survivor picker for safe local and
   one-provider merges, preserving the selected local card while retaining merged
   metadata and keeping multi-provider conflict merges blocked.
 - Staged explicit provider writeback review after safe one-provider duplicate
   survivor merges, so preserved provider-linked contacts can be confirmed to
-  Gmail or Microsoft Graph only after the user presses `Confirm Sync`.
+  Gmail or Microsoft Graph only after the user presses `Confirm Sync`. The
+  current Graph branch holds before provider mutation.
 - Hardened the packaged macOS visual smoke harness for scaled multi-display
   setups by sizing profiles against the main launch display and accepting
   larger OS-clamped windows while still rejecting windows below the usable
@@ -209,6 +223,7 @@ still change quickly. Dates use `YYYY-MM-DD`.
   dominant setup action, `Privacy Choices` is the lone secondary trust/settings
   action, the duplicate guided-setup footer button is gone, and the Cleaning
   Assistant promise stays visible as a passive `Preview after connect` state.
+  Later Home work added `See Tapal work` as another secondary action.
 - Calmed the first account setup default before email entry, removed stale
   hidden Home accessibility actions, and rebuilt the packaged macOS native
   overlay with right-rail Cleaning Assistant ownership plus native account/message
@@ -221,13 +236,16 @@ still change quickly. Dates use `YYYY-MM-DD`.
   the fixed primary action row.
 - Replaced the first-run welcome capability card strip with readable
   wrap-friendly summary pills and a stronger primary action dock that explains
-  one mailbox is enough to begin.
+  one mailbox is enough to begin. The intermediate pills were later replaced
+  by a first-minute map and rotating story; the action dock remains.
 - Simplified mailbox row signal chips so message lists show values like
   `Executive Mail`, `Inbox`, `Board`, and `Unread` without visible technical
   `Account`/`Folder`/`State` prefixes.
 - Calmed the right app rail header into `WORKSPACES` / `App Menu` navigation
   with shorter summary copy, flatter header styling, compact current-state
-  pills, and packaged smoke coverage for app-menu collapse/restore.
+  pills, and packaged smoke coverage for app-menu collapse/restore. The current
+  header title is `Start with mail` before connection or `Switch workspaces`
+  afterward.
 - Simplified the no-account Home first-minute panel into a Connect / Review /
   Approve path and removed visible shell-map teaching labels before the first
   mailbox is connected.
@@ -245,7 +263,8 @@ still change quickly. Dates use `YYYY-MM-DD`.
 - Cleared the legacy `apple-mail-mcp` npm audit by refreshing patched
   transitive dependencies and aligning its Node development floor.
 - Completed the .NET package vulnerability audit with no vulnerable packages
-  reported across the solution.
+  reported across the solution at the 2026-08-02 checkpoint. A final audit of
+  the current release tree remains pending.
 
 ### Documentation
 

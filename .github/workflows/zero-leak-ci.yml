@@ -1,0 +1,163 @@
+# Innvt Ecosystem Zero-Leak, Secret Scan & OSS Compliance Guard
+# Source template: InnvtFoundation/Innvt-GitHub-Governance :: templates/zero-leak-ci.yml
+# Deploy to:       .github/workflows/zero-leak-ci.yml in EVERY Innvt repo (OSS and Private)
+#
+# Rules:
+# - Runs on GitHub-hosted ephemeral runners for ALL Public OSS repos (NEVER self-hosted runners).
+# - All external Actions pinned to live-verified, dereferenced immutable 40-hex commit SHAs (SNV-HARDEN-20261230 §1).
+# - Rule #0 compliant: downloads MIT-licensed gitleaks CLI binary directly (NEVER commercial third-party Gitleaks Actions).
+# - Fail-closed: ZERO continue-on-error on security or boundary gates.
+
+name: Zero-Leak Security Guard
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+      - "release/**"
+      - "play-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zero-leak-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boundary-and-binary-guard:
+    name: Air-gap path, binary & blob size guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout complete history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Enforce OSS vs. Private air-gap denylist across HEAD and full history
+        env:
+          REPO_VISIBILITY: ${{ github.event.repository.visibility || 'public' }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+
+          visibility = os.environ.get("REPO_VISIBILITY", "public").lower()
+          is_public = (visibility != "private")
+
+          UNIVERSAL_RULES = [
+              ("credential_ext", re.compile(r"(?i)\.(?:keystore|jks|p8|p12|pfx|pem|key|cer|der|mobileprovision|provisionprofile|kdbx)$")),
+              ("live_env_file", re.compile(r"(?i)(?:^|/)\.env(?!(?:\.[A-Za-z0-9_-]+)*\.(?:example|sample|template)$)(?:\..+)?$")),
+              ("private_staging_dir", re.compile(r"(?i)(?:^|/)_private(?:/|$)")),
+              ("handover_dir", re.compile(r"(?i)(?:^|/)handovers?(?:/|$)")),
+              ("secret_filename", re.compile(r"(?i)(?:^|/)(?:id_rsa(?:\.pub)?|id_ed25519|.*service[-_]?account.*\.json|credentials\.json|secrets?\.(?:json|ya?ml|toml|txt)|keystore\.properties|signing\.properties)$")),
+          ]
+
+          OSS_ONLY_RULES = [
+              ("private_framework_source", re.compile(r"(?i)(?:^|/)(?:Dependencies/InnvtFramework|Innvt\.Framework\.(?:Core|Design|Avalonia|AI\.Ava|Platform|Profile|Calendar|Chat|Modules)|Innvt\.Framework\.slnx|eng/Consumer\.props|eng/Ava\.Native\.MacosPrune\.targets|innvt-framework-native-source-pins\.sha256)(?:/|$)")),
+              ("private_server_or_shared_services", re.compile(r"(?i)(?:^Servers?(?:/|$)|(?:^|/)Repositories/Servers?(?:/|$)|(?:^|/)(?:SharedServices|(?:Godha|Folium|Tapal|Kanakkupilla|Aquavelle|Rashtreeya|Palma|Brahmand)\.Server|Innvt\.?One|dys_apiGateway|tpt_microService)(?:/|\.|$))")),
+              ("private_omega_ava_partner", re.compile(r"(?i)(?:^|/)(?:ava-core|crates/ava-|omega-sysd|omega-core|puliyanmakkal)(?:[/.]|$)")),
+              ("private_binary_or_weights", re.compile(r"(?i)(?:(?:libava|ava_mobile_ffi|AvaMobileFfi|Innvt\.Framework\.).*\.(?:dylib|so|a|dll|nupkg|xcframework|framework)$|\.(?:gguf|safetensors|onnx|mlx)$)")),
+              ("private_ops_or_requirements", re.compile(r"(?i)(?:^(?:Deployment|Requirements|Memory)(?:/|$)|(?:^|/)Management/Memory(?:/|$))")),
+          ]
+
+          rules = UNIVERSAL_RULES + (OSS_ONLY_RULES if is_public else [])
+          max_bytes = 25 * 1024 * 1024 if is_public else 100 * 1024 * 1024
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          history = sorted(set(
+              l.strip() for l in subprocess.check_output(["git", "log", "--all", "--pretty=format:", "--name-only"], text=True).splitlines()
+              if l.strip()
+          ))
+
+          violations = []
+          for scope, paths in (("HEAD", tracked), ("HISTORY", history)):
+              for path in paths:
+                  for name, pat in rules:
+                      if pat.search(path):
+                          violations.append(f"[{scope}/{name}] {path}")
+
+          for line in subprocess.check_output(["git", "ls-tree", "-r", "-l", "HEAD"], text=True).splitlines():
+              parts = line.split(None, 4)
+              if len(parts) == 5 and parts[3].isdigit() and int(parts[3]) > max_bytes:
+                  mb = int(parts[3]) / (1024 * 1024)
+                  violations.append(f"[OVERSIZED] {parts[4]} ({mb:.1f} MB > {max_bytes // (1024*1024)} MB)")
+
+          if violations:
+              print(f"ZERO-LEAK GUARD FAILED ({len(violations)} violation(s), visibility={visibility}):", file=sys.stderr)
+              for v in violations[:50]:
+                  print(f"  - {v}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Zero-leak boundary guard passed (visibility={visibility}, tracked={len(tracked)}, history_paths={len(history)}).")
+          PY
+
+  secret-scan-gitleaks:
+    name: Full-history secret scan (Gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout complete history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install SHA-256 verified MIT Gitleaks CLI (Rule #0 — never commercial gitleaks-action)
+        env:
+          GITLEAKS_ARCHIVE_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --location --silent --show-error \
+            --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          printf '%s  %s\n' "${GITLEAKS_ARCHIVE_SHA256}" "${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          tar --extract --gzip --file "${RUNNER_TEMP}/${archive}" --directory "${RUNNER_TEMP}" gitleaks
+          mkdir --parents "${RUNNER_TEMP}/bin"
+          install --mode 0755 "${RUNNER_TEMP}/gitleaks" "${RUNNER_TEMP}/bin/gitleaks"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
+      - name: Scan full repository history
+        run: gitleaks git --redact --verbose .
+
+  oss-license-and-spdx:
+    name: Apache-2.0, SPDX/REUSE & dependency license check
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify Apache-2.0 LICENSE, SECURITY.md & CODEOWNERS
+        run: |
+          set -euo pipefail
+          test -f LICENSE || { echo "Missing LICENSE file." >&2; exit 1; }
+          grep -Fq "Apache License" LICENSE || { echo "Public OSS repo LICENSE must be Apache-2.0." >&2; exit 1; }
+          test -f SECURITY.md || { echo "Missing SECURITY.md (CNSA 2.0 policy)." >&2; exit 1; }
+          test -f .github/CODEOWNERS || test -f CODEOWNERS || { echo "Missing CODEOWNERS file." >&2; exit 1; }
+          for co in .github/CODEOWNERS CODEOWNERS; do
+            if [ -f "$co" ] && grep -v '^[[:space:]]*#' "$co" | grep -Fq "jirankurian-A0018-CYB"; then
+              echo "CODEOWNERS must use @jirankurian, never an external/corporate handle." >&2
+              exit 1
+            fi
+          done
+
+      - name: Validate REUSE / SPDX headers (when configured)
+        if: hashFiles('REUSE.toml', '.reuse/dep5') != ''
+        uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
+
+      - name: Dependency license & vulnerability review (PRs)
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          fail-on-severity: moderate
+          deny-licenses: AGPL-1.0-only, AGPL-3.0-only, BUSL-1.1, GPL-2.0-only, GPL-3.0-only, SSPL-1.0

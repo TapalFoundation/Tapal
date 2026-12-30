@@ -20,9 +20,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      # Explicit actual Xcode/toolchain and native producer inputs are required;
+      # the runner label alone is no compatibility or source-distribution proof.
+      DEVELOPER_DIR: ${{ vars.TAPAL_XCODE_DEVELOPER_DIR }}
+      TAPAL_CHECK_CONFIGURATION: Release
+      TAPAL_IOS_RID: iossimulator-arm64
+      TAPAL_IOS_MINIMUM_VERSION: "15.0"
+      TAPAL_IOS_NATIVE_ROOT: ${{ vars.TAPAL_IOS_SIMULATOR_ARM64_NATIVE_ROOT }}
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+      InnvtFrameworkMode: OpenSource
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -30,16 +37,19 @@ jobs:
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
-      - name: Restore iOS workload
-        run: dotnet workload restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj
-      - name: Restore iOS simulator host
-        run: dotnet restore src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --runtime iossimulator-arm64 -p:Configuration=Release
-      - name: Build iOS simulator Release
+      - name: Prepare workloads and build the matched iOS simulator
         run: |
-          mkdir -p artifacts
-          dotnet build src/Tapal.Platform.iOS/Tapal.Platform.iOS.csproj --framework net10.0-ios --configuration Release --runtime iossimulator-arm64 --no-restore -m:1 /nodeReuse:false -fl -flp:"logfile=artifacts/ios-release-build.log;verbosity=normal"
+          set -euo pipefail
+          mkdir -p artifacts/ci
+          bash scripts/tapal-sdk-phase.sh ios-ci > artifacts/ci/ios.phase.json
       - name: Verify exact iOS trim diagnostics
-        run: bash scripts/check-ios-trim-diagnostics.sh artifacts/ios-release-build.log
+        run: |
+          log="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/ios.phase.json" ios log --expect bundle:directory:.app)"
+          bash scripts/check-ios-trim-diagnostics.sh "$log"
+      - name: Reject developer diagnostics in the shipping bundle
+        run: |
+          bundle="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/ios.phase.json" ios bundle --expect bundle:directory:.app)"
+          bash scripts/check-shipping-assemblies.sh "$bundle"
       - name: Verify iPhone and iPad device families
         run: |
           plist="src/Tapal.Platform.iOS/Info.plist"

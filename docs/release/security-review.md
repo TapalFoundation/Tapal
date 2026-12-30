@@ -1,7 +1,9 @@
 # Tapal Security Review
 
-Phase 10 turns the security posture into release gates. The current implementation
-has controls for the following areas:
+Phase 10 introduced the following controls. This document records their design
+and historical review, not a current release sign-off. The 2026-09-24 source
+audit and final executable acceptance are tracked separately in the goal
+checklist.
 
 - OAuth storage: provider bearer tokens are consumed through provider gateways
   and must be stored only through the platform secure-store abstraction.
@@ -26,18 +28,21 @@ has controls for the following areas:
   scoped and revocable, and agent actions are audited.
 - Destructive operation policy: send/delete/archive-style actions are denied,
   confirmed, or allowed by explicit user or per-agent policy.
-- Crash diagnostics: sanitized crash records redact addresses, tokens, raw MIME,
-  message bodies, subjects, and local user paths.
-- Diagnostics bundle: Settings exports a redacted local JSON bundle with account
-  sync health/timelines, provider error state, sanitized crash context, and agent
-  audit summaries. The bundle hashes account/client identifiers, redacts
-  subject/body/snippet-style free text, removes emails/tokens/local user paths,
-  excludes credential usernames, secret names, identities, aliases, raw MIME,
-  and mail content, and redacts free-form agent audit details.
-- Public-source handoff: `scripts/export-public-tree.sh` removes local configs,
-  generated output, dependency folders, raw mail artifacts, and runs
-  `scripts/check-sensitive-content.sh` against the exported tree for obvious
-  tokens, private keys, and literal credential assignments.
+- Crash diagnostics: exported records retain only the fixed product version and
+  redacted placeholders; arbitrary exception text, stack frames, caller-provided
+  header strings, and metadata are not safe to release by pattern matching.
+- Diagnostics bundle: Settings exports a local JSON bundle with hashed
+  account/client identifiers, typed health/count/status fields, and redacted
+  free-form account, provider, timeline, notification, import, and audit text.
+  It omits credentials, identities, aliases, raw MIME, message bodies, and
+  caller-provided crash text. Final export inspection remains required.
+- Public-source handoff: `scripts/export-public-tree.sh` requires a clean
+  committed Git tree and reads its regular-file blob bytes by object identity.
+  It rejects symlinks, gitlinks, unsafe path aliases, and partial candidates;
+  it verifies the exported files against a SHA-256 manifest and runs the
+  committed hygiene and sensitive-content checkers. Final release still needs
+  manual content review and an archive or mirror readback bound to that exact
+  manifest and commit.
 - Encrypted mail: S/MIME and OpenPGP are explicitly unsupported in the current
   alpha. See `docs/release/encrypted-mail.md` for the roadmap and the user-facing
   rule that unsupported encrypted/signed messages must not be silently presented
@@ -49,25 +54,33 @@ flows, OAuth refresh, database key rotation, and MCP client revocation.
 
 ## Alpha Review Matrix - 2026-06-17
 
-This matrix records the current alpha review. It is not a sign-off for features
-that are still absent, especially native interactive OAuth.
+This matrix is a dated historical assessment. Its “Accept for alpha” cells do
+not certify the current source: interactive OAuth was subsequently implemented
+but is not live-provider certified, and the MCP host-config publication and
+rollback path now has a known source-level race/privacy gap. The 2026-09-24
+release evaluator intentionally reports security/migration/promotion gates as
+unverified even when signing environment variables are present.
 
 | Area | Current assessment | Release decision |
 | --- | --- | --- |
-| OAuth redirect handling | Interactive Gmail and Microsoft OAuth redirects are not implemented in the current alpha. No production redirect listener, custom URL scheme, loopback callback, or browser handoff is advertised as complete. | Keep native OAuth unchecked in the production plan. Review redirect origin validation, state/PKCE, localhost binding, scheme registration, error handling, and token exchange before OAuth certification. |
-| Token storage | Provider tokens and MCP client hashes go through the platform secure-store abstraction. Desktop services use macOS Keychain, Windows Credential Manager, or Linux Secret Service; development file secrets are not used by production desktop services. Account backup and diagnostics bundle exports exclude passwords, app passwords, OAuth tokens, credential usernames, and secret names. | Accept for alpha. Re-review token refresh, revocation, expiry, and key rotation before beta. |
+| OAuth redirect handling | At this June 17 checkpoint, interactive Gmail and Microsoft OAuth redirects were not implemented. Interactive source was added later, without live-provider certification. | Keep native OAuth unchecked in the production plan. Review redirect origin validation, state/PKCE, localhost binding, scheme registration, error handling, and token exchange before OAuth certification. |
+| Token storage | Provider tokens and MCP client hashes go through the platform secure-store abstraction. Desktop services use macOS Keychain, Windows Credential Manager, or Linux Secret Service; development file secrets are not used by production desktop services. The explicit plaintext account-settings backup includes login usernames and addresses but excludes passwords, app passwords, OAuth tokens, and secret names. The redacted diagnostics bundle excludes credential usernames and secret names. | Accept for alpha. Re-review token refresh, revocation, expiry, and key rotation before beta. |
 | MCP token policy | MCP clients use scoped policies, one-time plaintext token display, stored hashes, revocation, rate limits, loopback-only HTTP binding, stdio token checks, dry-run config preview, rollback, and audit. Read-only clients are denied mutating tools before side effects, and confirmation-required send paths do not queue mail automatically. | Accept for alpha. Re-run manual client revocation/config install review on packaged artifacts before beta. |
 | Path writes | Account backup, diagnostics bundle, and MCP config installers write through known app/config/log paths or exact user-agent config paths surfaced in preview. Public export refuses in-tree and non-empty destinations, and MCP config rollback restores prior contents or deletes files Tapal created. | Accept for alpha. Re-review Windows/Linux path handling and symlink behavior before signed cross-platform installers. |
 | Logs and diagnostics | Crash diagnostics sanitize mail content, raw MIME, subjects, addresses, tokens, and local user paths. Diagnostics bundles hash account/client identifiers, redact free-form mail-content fragments, and omit secrets, identities, aliases, raw MIME, and message bodies. | Accept for alpha. Re-review once persistent log sinks or uploaded support bundles exist. |
 | Crash reports | `CrashDiagnosticsSanitizer` redacts sensitive metadata and stack text; the current app uses an in-memory crash sink rather than a cloud reporter. | Accept for alpha. Re-review crash persistence/upload controls before beta. |
-| Exported public source | `scripts/export-public-tree.sh` excludes private assistant configs, generated artifacts, personal mail JSON, raw mail files, nested `.git`, dependency folders, and build output. It runs public-tree hygiene and sensitive-content scans on the exported tree. | Accept for alpha. Public mirroring must use the sanitized export and Public Export CI. |
+| Exported public source | The June 17 alpha review relied on local-file exclusions and public-tree scans; it did not establish immutable exported-byte custody. The current exporter uses clean committed blobs and verifies a candidate manifest, while final archive or mirror readback remains open. | Historical alpha assessment only. Public mirroring requires review of the exact committed content, final published-byte inspection, and Public Export CI. |
 
 ## Open Security Review Gates
 
-- Native OAuth redirect implementation and token exchange review.
+- Native OAuth redirect/token exchange and real-account principal-binding
+  certification; interactive source now exists but is not a live sign-off.
+- MCP host-config atomic private publication, current-state rollback, and
+  packaged client revocation/audit verification.
 - Real provider certification with token expiry, revocation, reconnect, and
   throttle behavior.
 - Signed/notarized package review and update-feed signature review.
-- Cross-platform secure-store failure review on real macOS, Windows, and Linux
-  packaged artifacts.
+- Secure-store failure review on real macOS and Windows packaged release
+  artifacts. Linux Secret Service retains source/development coverage, but a
+  future Linux release requires its own packaged secure-store review.
 - Symlink/path traversal review for all user-selected export/import locations.

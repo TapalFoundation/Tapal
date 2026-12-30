@@ -1,21 +1,21 @@
-name: Supply Chain Release Evidence
+name: Linux Development Supply-Chain Reference
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: read
-  id-token: write
-  attestations: write
 
 jobs:
   linux-reference-artifact:
-    name: SBOM, checksums, and provenance
+    name: Linux development SBOM and checksums
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      TAPAL_CHECK_CONFIGURATION: Release
+      TAPAL_DESKTOP_RID: linux-x64
+      TAPAL_DESKTOP_NATIVE_ROOT: ${{ vars.TAPAL_LINUX_NATIVE_ROOT }}
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -23,40 +23,32 @@ jobs:
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
-      - name: Publish reference application
+      - name: Publish Linux development reference application
+        run: |
+          mkdir -p artifacts/development/evidence
+          bash scripts/tapal-sdk-phase.sh desktop-publish \
+            -p:PublishDir="$PWD/artifacts/development/publish/linux-x64/" \
+            > "$PWD/artifacts/development/evidence/prepared-desktop-publish.actual.json"
+      - name: Verify binary distribution notices
         run: >-
-          dotnet publish src/Tapal.Platform.Desktop/Tapal.Platform.Desktop.csproj
-          --configuration Release
-          --runtime linux-x64
-          --self-contained true
-          --output artifacts/publish/linux-x64
-          -m:1
-          /nodeReuse:false
-      - name: Prepare release evidence directory
-        run: mkdir -p artifacts/release
+          bash scripts/check-package-notices.sh artifacts/development/publish/linux-x64
+          "$PWD/artifacts/development/evidence/prepared-desktop-publish.actual.json" linux-x64
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
-          path: artifacts/publish/linux-x64
+          path: artifacts/development/publish/linux-x64
           format: spdx-json
-          output-file: artifacts/release/tapal-linux-x64.spdx.json
+          output-file: artifacts/development/evidence/tapal-linux-x64-development-reference.spdx.json
           upload-artifact: false
-      - name: Package and checksum release evidence
+      - name: Package and checksum development reference
         run: |
-          tar -czf artifacts/release/Tapal-linux-x64.tar.gz -C artifacts/publish/linux-x64 .
-          cd artifacts/release
-          sha256sum Tapal-linux-x64.tar.gz tapal-linux-x64.spdx.json > SHA256SUMS
-      - name: Attest package, SBOM, and checksums
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
-        with:
-          subject-path: |
-            artifacts/release/Tapal-linux-x64.tar.gz
-            artifacts/release/tapal-linux-x64.spdx.json
-            artifacts/release/SHA256SUMS
-      - name: Upload release evidence
+          tar -czf artifacts/development/evidence/Tapal-linux-x64-development-reference.tar.gz -C artifacts/development/publish/linux-x64 .
+          cd artifacts/development/evidence
+          sha256sum Tapal-linux-x64-development-reference.tar.gz tapal-linux-x64-development-reference.spdx.json > SHA256SUMS
+      - name: Upload development reference
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tapal-linux-x64-supply-chain
-          path: artifacts/release/
+          name: tapal-linux-x64-development-reference
+          path: artifacts/development/evidence/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7

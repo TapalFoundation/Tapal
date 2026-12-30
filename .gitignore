@@ -1,24 +1,127 @@
-bin/
-obj/
-.vs/
-.vscode/
-.idea/
-TestResults/
+# Innvt Public Open-Source Repository .gitignore Template
+# Source template: InnvtFoundation/Innvt-GitHub-Governance :: templates/oss-app.gitignore
+# Policy: Hard air-gap blocking private Framework source, Server/SharedServices,
+#         libava_mobile_ffi.* binaries, Handover/, Deployment/, _private/, and secrets.
+
+# --- HARD AIR-GAP: STRICTLY PRIVATE BOUNDARIES (NEVER COMMIT TO OSS!) ---
+_private/
+**/_private/
+Handover/
+Handovers/
+Deployment/
+Requirements/
+SharedServices/
+**/Server/
+**/Servers/
+**/*.Server/
+Dependencies/InnvtFramework/
+**/Innvt.Framework.Core/
+**/Innvt.Framework.Design/
+**/Innvt.Framework.Avalonia*/
+**/Innvt.Framework.AI.Ava/
+**/Innvt.Framework.Platform.*/
+**/libava_mobile_ffi.*
+**/AvaMobileFfi.xcframework/
+**/Innvt.Framework.*.dll
+**/Innvt.Framework.*.nupkg
+*.gguf
+*.safetensors
+*.onnx
+*.mlx
+
+# --- SECRETS, SIGNING MATERIAL & LIVE ENVIRONMENT FILES ---
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.keystore
+*.jks
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer
+*.der
+*.mobileprovision
+*.provisionprofile
+*.kdbx
+keystore.properties
+signing.properties
+*service*account*.json
+credentials.json
+secrets.json
+secrets.yaml
+secrets.yml
+id_rsa
+id_ed25519
+
+# --- BUILD OUTPUTS & ARTIFACTS ---
 artifacts/
-*.user
-*.suo
+.artifacts/
+**/bin/
+**/obj/
+**/target/
+dist/
+build/
+out/
+.next/
+.astro/
+TestResults/
+playwright-report/
+test-results/
+publish/
+AppPackages/
+BundleArtifacts/
+*.apk
+*.aab
+*.ipa
+*.msix
+*.appx
+*.dmg
+*.app/
 *.nupkg
 *.snupkg
+*.binlog
+*.log
 
-# Local assistant/client configuration
-.mcp.json
-.codex/
+# --- DEPENDENCY CACHES & TOOLCHAINS ---
+node_modules/
+.dotnet/
+.toolchains/
+.local/
+.tools/
+.venv/
+venv/
+__pycache__/
+*.pyc
+Pods/
+DerivedData/
+.gradle/
+local.properties
+
+# --- IDE, AGENT & OS NOISE ---
+.DS_Store
+Thumbs.db
+.vs/
+.idea/
+*.user
+*.suo
+*.swp
+*.swo
 .claude/
+.codex/
+.mcp.json
+scratch/
 
-# Local/private mail data
+# --- TAPAL APP REPOSITORY OVERRIDES ---
+!/build/
 *.eml
 *.emlx
 *.mbox
 sent_email_categorization.json
 delete_empty_ids.json
 delete_newsletter_ids.json
+Library/
+docs/release/evidence/images/

@@ -2,6 +2,17 @@
 
 Date: 2026-06-18
 
+Specification note (consolidated 2026-09-29): the former 44 phase
+checkboxes were historical and are now plain specification bullets.
+Their original states are preserved byte-for-byte in the private
+compressed snapshot under
+`Requirements/ReleaseEvidence/source-audits/2026-09-29/analysis/single-checklist-consolidation/`.
+The sole current progress register is
+`Requirements/Execution/tapal-ongoing-goal-checklist.md`; provider-scale
+replay, exact account scope, interruption recovery, native accessibility
+and 100k/250k/1M behavior remain open there until current source and
+final package evidence establish them.
+
 This plan defines Tapal's Cleaning Assistant as a first-class product surface
 for users with very large mailboxes: 100,000+ messages, multiple accounts, old
 newsletters, promotions, automated notifications, stale unread mail, and years
@@ -165,29 +176,29 @@ Add durable local tables or equivalent store documents:
 
 ### Phase CA1 - Full-Mailbox Discovery
 
-- [x] Add a paged scanner over all local message summaries, not only the current
+- Add a paged scanner over all local message summaries, not only the current
   `PageSize = 100` UI page.
-- [x] Parse raw MIME headers for `List-ID`, `List-Unsubscribe`,
+- Parse raw MIME headers for `List-ID`, `List-Unsubscribe`,
   `List-Unsubscribe-Post`, sender, delivered-to, and campaign signals.
-- [x] Normalize senders, domains, and mailing-list identities across accounts.
-- [x] Add deterministic subject/campaign pattern grouping for repeated weekly
+- Normalize senders, domains, and mailing-list identities across accounts.
+- Add deterministic subject/campaign pattern grouping for repeated weekly
   digests, daily briefings, daily deals, product updates, receipts/shipments,
   and security alerts.
-- [x] Persist scan runs and redacted candidate groups locally without duplicating
+- Persist scan runs and redacted candidate groups locally without duplicating
   message bodies, samples, or raw MIME into config JSON.
-- [x] Add normal-suite scanner scale tests for 100k, 250k, and 1M local
+- Add normal-suite scanner scale tests for 100k, 250k, and 1M local
   summaries using a paged synthetic local store.
 
 ### Phase CA2 - Read-Only Assistant UI
 
-- [x] Add a Cleaning Assistant entry point in command palette and rail.
-- [x] Keep the primary Cleaning Assistant entry point in the right-rail app
+- Add a Cleaning Assistant entry point in command palette and rail.
+- Keep the primary Cleaning Assistant entry point in the right-rail app
   menu instead of adding another mail-toolbar button.
   - 2026-07-08 update: this supersedes the older toolbar-entry note. Tapal's
     current IA keeps app-wide destinations in the right rail with Calendar,
     Contacts, AI, Operations, Settings, Commands, and Shortcuts, while the mail
     toolbar stays scoped to account/message actions plus search.
-- [x] Show dashboard scan summary plus groups for newsletters, promotions, old unread, large mail,
+- Show dashboard scan summary plus groups for newsletters, promotions, old unread, large mail,
   no-reply notifications, calendar noise, receipts, social updates, and risky
   groups.
   - 2026-07-08 update: the dashboard now reads as a primary cleanup cockpit
@@ -202,20 +213,20 @@ Add durable local tables or equivalent store documents:
     of a blank right pane. Before a group is selected, Tapal explains local scan,
     review, protected mail, explicit approval, and apply/recover receipts, with
     safe Connect/Scan actions that do not mutate provider mail.
-- [x] Show group detail with samples, reasons, accounts/folders, confidence, and
+- Show group detail with samples, reasons, accounts/folders, confidence, and
   recommendation.
-- [x] Group the selected action, impact, provider coverage, and apply command
+- Group the selected action, impact, provider coverage, and apply command
   into one clear approval card before the checklist.
   - 2026-07-08 update: the selected-group detail now starts with
     `Approve This Group` and a highlighted `Selected Action` card, while the
     existing confirmation, unsubscribe, local preference, sender trust, rule,
     and sample review paths remain intact.
-- [x] Make subscription cleanup visible in the selected-group approval flow.
+- Make subscription cleanup visible in the selected-group approval flow.
   - 2026-07-08 update: a dedicated `Subscription Cleanup` lane now appears
     directly below the selected-action card and labels each group as
     `One-click ready`, `Draft ready`, `Manual link`, or `No header`, preserving
     the existing confirmation and draft-review boundaries.
-- [x] Add polished empty/loading/error/rate-limited states for the assistant itself.
+- Add polished empty/loading/error/rate-limited states for the assistant itself.
   - 2026-06-19 update: the no-account/no-groups empty state now explains
     grouped cleanup decisions, safe approval boundaries, and `Connect Mail` /
     `Scan Local Mail` next steps. Connected-empty now says the local scan found
@@ -227,18 +238,18 @@ Add durable local tables or equivalent store documents:
 
 ### Phase CA3 - Preview And Approval Planner
 
-- [x] Build local operation previews for mark-read, archive, junk, and trash.
-- [x] Add standards-based unsubscribe previews for RFC 8058 one-click, `mailto:`,
+- Build local operation previews for mark-read, archive, junk, and trash.
+- Add standards-based unsubscribe previews for RFC 8058 one-click, `mailto:`,
   and web unsubscribe headers without executing network actions.
   - 2026-07-08 update: the UI now exposes those capabilities beside the
     selected action instead of burying unsubscribe options lower in the
     inspector, while arbitrary web unsubscribe remains manual.
-- [x] Add previews for move, label/category, block sender, and block-plus-junk
+- Add previews for move, label/category, block sender, and block-plus-junk
   combinations.
-- [x] Reuse existing Tapal command paths, undo stack, policy gates, and audit
+- Reuse existing Tapal command paths, undo stack, policy gates, and audit
   for local mark-read/archive/junk/trash/move/label/block-junk execution.
-- [x] Add per-group risk scoring and blocked-action explanations.
-- [x] Add tests proving preview counts match executed counts and that high-risk
+- Add per-group risk scoring and blocked-action explanations.
+- Add tests proving preview counts match executed counts and that high-risk
   messages are excluded.
   - 2026-07-07 progress: Cleaning Assistant groups now carry explicit eligible
     and protected counts plus protected message ids. Mixed groups remain
@@ -247,18 +258,18 @@ Add durable local tables or equivalent store documents:
 
 ### Phase CA4 - Standards-Based Unsubscribe
 
-- [x] Parse and display RFC 8058 one-click unsubscribe paths when headers allow
+- Parse and display RFC 8058 one-click unsubscribe paths when headers allow
   them.
-- [x] Parse and display `mailto:` unsubscribe paths before any future send.
-- [x] Implement RFC 8058 one-click unsubscribe execution after explicit approval.
-- [x] Implement `mailto:` unsubscribe preparation with visible recipient/subject
+- Parse and display `mailto:` unsubscribe paths before any future send.
+- Implement RFC 8058 one-click unsubscribe execution after explicit approval.
+- Implement `mailto:` unsubscribe preparation with visible recipient/subject
   preview before sending.
-- [x] Track unsubscribe requested, failed, deferred, and user-cancelled states in
+- Track unsubscribe requested, failed, deferred, and user-cancelled states in
   a local redacted history store.
-- [x] Never scrape arbitrary unsubscribe pages in the first production version.
-- [x] Add provider and network failure tests for one-click unsubscribe POST
+- Never scrape arbitrary unsubscribe pages in the first production version.
+- Add provider and network failure tests for one-click unsubscribe POST
   behavior.
-- [x] Add combined `Unsubscribe + Archive` and `Unsubscribe + Mark Read` actions
+- Add combined `Unsubscribe + Archive` and `Unsubscribe + Mark Read` actions
   that run local cleanup only after an explicitly approved RFC 8058 one-click
   request succeeds.
   - 2026-06-20 progress: combined actions share the one-click confirmation
@@ -269,14 +280,14 @@ Add durable local tables or equivalent store documents:
 
 ### Phase CA5 - Provider-Scale Execution
 
-- [x] Execute approved local mark-read/archive/junk/trash/move/label/block-junk
+- Execute approved local mark-read/archive/junk/trash/move/label/block-junk
   groups through Tapal's provider-neutral queued operation model and local
   blocked-sender preference store.
-- [x] Execute one-click-success follow-up cleanup for combined unsubscribe
+- Execute one-click-success follow-up cleanup for combined unsubscribe
   groups through the same provider-neutral archive/mark-read queues.
-- [x] Persist redacted Cleaning Assistant operation-batch history with per-item
+- Persist redacted Cleaning Assistant operation-batch history with per-item
   queued/completed/skipped/failed states and queue operation IDs.
-- [x] Allow cancellation of queued provider replay for the latest Cleaning
+- Allow cancellation of queued provider replay for the latest Cleaning
   Assistant batch without storing mail content in the batch ledger.
   - 2026-07-09 update: replay cancellation is only presented when a persisted
     batch has at least one queued provider replay item with a queue operation ID.
@@ -285,16 +296,16 @@ Add durable local tables or equivalent store documents:
     macOS accessibility action is hidden in the same state. Focused UI tests,
     Release build, package refresh, packaged smoke, and Computer Use inspection
     passed for the no-replay state.
-- [ ] Execute remaining batches through provider-neutral operations for Gmail, Graph, IMAP,
+- Execute remaining batches through provider-neutral operations for Gmail, Graph, IMAP,
   and local-only state.
-- [ ] Add throttling, backoff, resume, and partial-failure recovery across real
+- Add throttling, backoff, resume, and partial-failure recovery across real
   provider replay.
   - 2026-06-19 progress: queued provider replay now schedules failed items with
     provider `Retry after` or exponential backoff, hides them from due replay
     until `AvailableAt`, keeps them visible in the backlog, and labels paused
     retry separately from manual-review failures. Live provider certification,
     app restart/sleep stress, and full long-job recovery remain open.
-- [ ] Support "apply to all matching messages" across multiple accounts with
+- Support "apply to all matching messages" across multiple accounts with
   provider capability checks.
   - 2026-06-19 progress: each selected Cleaning Assistant action now shows an
     account-scope capability summary before apply. Move/label previews explain
@@ -309,7 +320,7 @@ Add durable local tables or equivalent store documents:
     records an explicit per-item skipped reason. Live Gmail/Graph/IMAP provider
     certification, provider-specific edge cases, and long-running real mailbox
     stress remain open.
-- [ ] Add progress UI that remains useful for long-running jobs.
+- Add progress UI that remains useful for long-running jobs.
   - 2026-06-19 progress: the latest Cleaning Assistant operation batch now
     reconciles against the pending provider replay queue by operation ID and
     shows a progress bar plus ready/paused/review/cancelled/resolved counts in
@@ -343,14 +354,14 @@ Add durable local tables or equivalent store documents:
 
 ### Phase CA6 - Personalization And Learning
 
-- [x] Add local user feedback for keep group, never suggest, and remember the
+- Add local user feedback for keep group, never suggest, and remember the
   selected cleanup action.
-- [x] Keep Cleaning Assistant personalization inspectable and reversible through
+- Keep Cleaning Assistant personalization inspectable and reversible through
   a local preference summary and clear-preferences action.
-- [x] Add safe-sender and blocked-sender feedback directly from Cleaning
+- Add safe-sender and blocked-sender feedback directly from Cleaning
   Assistant groups beyond the current blocked-sender action path.
-- [x] Turn repeated approvals into optional local rules.
-- [x] Learn group labels locally from user decisions.
+- Turn repeated approvals into optional local rules.
+- Learn group labels locally from user decisions.
   - 2026-06-19 progress: Cleaning Assistant groups now show locally learned
     keep-for-review and remembered-action labels/details from the reversible
     preference store; hidden groups remain filtered; clearing preferences removes
@@ -366,13 +377,15 @@ Add durable local tables or equivalent store documents:
 
 ### Phase CA7 - Local AI Enrichment
 
-- [x] Use deterministic fallback to improve group naming, summary,
+- Use deterministic fallback to improve group naming, summary,
   sensitivity detection, and recommended actions.
-- [x] Keep AI suggestion-only; actual mutations still flow through CA3/CA5.
-- [x] Add explanation strings that cite concrete signals rather than vague model
+- Keep AI suggestion-only; actual mutations still flow through CA3/CA5.
+- Add explanation strings that cite concrete signals rather than vague model
   authority.
-- [ ] Add optional local-model enrichment for naming and summary quality after
-  the deterministic path is stable.
+- Add optional enrichment for naming and summary quality through a supported
+  OS-provided local capability or an explicitly consented private Tapal Server
+  request after the deterministic path is stable. Do not add App-owned weights
+  or an inference runtime; keep deterministic cleanup complete with AI off.
   - 2026-07-07 progress: each cleanup group now carries a local evidence
     summary that cites scope, grouping reason, unsubscribe availability, concrete
     signals, protected-risk skips, and eligible recommendation counts. The

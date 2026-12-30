@@ -17,17 +17,16 @@ The Code of Conduct applies in all project spaces, including:
 
 ## Reporting
 
-Report Code of Conduct concerns to:
+Tapal does not yet have an approved, monitored project-operated confidential
+conduct contact. Do not put sensitive conduct reports in public issues,
+discussions, or pull requests. For conduct on GitHub, use GitHub's platform
+reporting tools. A confidential Tapal-owned route must be established before
+a release.
 
-`conduct@cyberionhelix.com`
-
-Include as much context as you can: links, screenshots, dates, and the people
-involved. Reports are treated as confidential and maintainers aim to
-acknowledge receipt within 7 days.
-
-If the report concerns a maintainer or you are uncomfortable contacting the
-project directly, use GitHub's reporting tools or another trusted maintainer
-contact.
+When a private route is available, include relevant links, screenshots, dates,
+and people involved. Maintainers intend to handle reports confidentially and
+acknowledge them within 7 days. If a report concerns a maintainer, use a
+separate trusted private route when one is available.
 
 ## Enforcement
 

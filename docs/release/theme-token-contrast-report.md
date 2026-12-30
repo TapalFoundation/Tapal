@@ -2,7 +2,10 @@
 
 Updated: 2026-07-17
 
-Public authority: `docs/release/public-readiness-status.md`; detailed evidence remains in the private workspace production plan.
+Public projection: `docs/release/public-readiness-status.md`. The sole
+current task/completion authority is the private organization
+`Requirements/Execution/tapal-ongoing-goal-checklist.md`; exact dated
+evidence remains in the private workspace.
 
 ## Current Direction
 
@@ -89,15 +92,18 @@ Twenty-one named owners cover:
 - Activity navigation/workspace.
 - Settings navigation and the active settings-section card, including Writing.
 
-The exact package has a current 30-capture card-core gallery at `1180x760`:
-ten Light, ten neutral Dark, and ten High Contrast states. It covers Welcome,
-account setup, no-account Home, Settings, Writing, seeded Mail, three collapsed
-layouts, and Cleaning Assistant. Evidence is under
-`artifacts/verification/card-surface-2026-07-17/`.
+The 2026-07-17 package had a historical 30-capture card-core gallery at
+`1180x760`: ten Light, ten neutral Dark, and ten High Contrast states. It
+covered Welcome, account setup, no-account Home, Settings, Writing, seeded Mail,
+three collapsed layouts, and Cleaning Assistant. The cited
+`artifacts/verification/card-surface-2026-07-17/` directory is absent from
+the current working tree after artifact cleanup; a new exact-package gallery
+and human accessibility review remain open release evidence.
 
 ## Remaining Certification
 
-This report establishes token, card-hierarchy, and current minimum-window
-rendering truth. The broader Train 1 gate still requires the complete
+This report records the token and card-hierarchy source contract, while exact
+current-package rendering remains unverified. The broader Train 1 gate still
+requires the complete
 all-window/all-workspace loading, error, offline, partial, recovery, density,
 Reduced Motion, color-not-only, keyboard, focus, and VoiceOver matrix.
