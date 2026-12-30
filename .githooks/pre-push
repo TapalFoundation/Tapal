@@ -203,9 +203,12 @@ else
   elif [[ "$repo_root" =~ /Kanakkupilla/Repositories/(App|Website)(/|$) ]]; then
     expected_oss_re='(github\.com|github-innvt)[:/]KanakkupillaFoundation/(App|Website)(\.git)?$'
     expected_oss_label='KanakkupillaFoundation/{App,Website}'
-  elif [[ "$repo_root" =~ /Aquavelle/Repositories/(App|Shared|Website)(/|$) ]]; then
-    expected_oss_re='(github\.com|github-innvt)[:/]AquavelleFoundation/(Aquavelle|Aquavelle-Website)(\.git)?$'
-    expected_oss_label='AquavelleFoundation/{Aquavelle,Aquavelle-Website}'
+  elif [[ "$repo_root" =~ /Aquavelle/Repositories/(App|Shared|PublicClientExport)(/|$) ]]; then
+    expected_oss_re='(github\.com|github-innvt)[:/]AquavelleFoundation/Aquavelle(\.git)?$'
+    expected_oss_label='AquavelleFoundation/Aquavelle'
+  elif [[ "$repo_root" =~ /Aquavelle/Repositories/Website(/|$) ]]; then
+    expected_oss_re='(github\.com|github-innvt)[:/]AquavelleFoundation/Aquavelle-Website(\.git)?$'
+    expected_oss_label='AquavelleFoundation/Aquavelle-Website'
   elif [[ "$repo_root" =~ /MinistersOfState/Repositories/(Game|App|Website)(/|$) ]]; then
     expected_oss_re='(github\.com|github-innvt)[:/]MinistersOfStateFoundation/(MinistersOfState|MinistersOfState-Website)(\.git)?$'
     expected_oss_label='MinistersOfStateFoundation/{MinistersOfState,MinistersOfState-Website}'

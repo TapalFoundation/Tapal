@@ -18,6 +18,8 @@ if ! find . \
        -o -path "*/obj/*" \
        -o \( -type d \
              \( -name ".git" \
+                -o -name ".local" \
+                -o -name "Library" \
                 -o -name "TestResults" \
                 -o -name ".vs" \
                 -o -name ".vscode" \

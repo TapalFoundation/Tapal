@@ -17,6 +17,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      InnvtFrameworkMode: OpenSource
       TAPAL_CHECK_CONFIGURATION: Release
       TAPAL_DESKTOP_RID: linux-x64
       TAPAL_DESKTOP_NATIVE_ROOT: ${{ vars.TAPAL_LINUX_NATIVE_ROOT }}
@@ -66,4 +69,4 @@ jobs:
           install --mode 0755 "${RUNNER_TEMP}/gitleaks" "${RUNNER_TEMP}/bin/gitleaks"
           echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
       - name: Scan complete history with Gitleaks
-        run: gitleaks git --redact --verbose .
+        run: gitleaks git --redact --verbose --config .gitleaks.toml .

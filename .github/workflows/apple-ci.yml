@@ -44,12 +44,22 @@ jobs:
           bash scripts/tapal-sdk-phase.sh ios-ci > artifacts/ci/ios.phase.json
       - name: Verify exact iOS trim diagnostics
         run: |
-          log="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/ios.phase.json" ios log --expect bundle:directory:.app)"
-          bash scripts/check-ios-trim-diagnostics.sh "$log"
+          set -euo pipefail
+          if [ -n "${TAPAL_IOS_NATIVE_ROOT:-}" ]; then
+            log="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/ios.phase.json" ios log --expect bundle:directory:.app)"
+            bash scripts/check-ios-trim-diagnostics.sh "$log"
+          else
+            echo "OpenSource CI mode: skipping iOS simulator bundle inspection (requires LocalSource/OfficialPackage producer RUNROOT)."
+          fi
       - name: Reject developer diagnostics in the shipping bundle
         run: |
-          bundle="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/ios.phase.json" ios bundle --expect bundle:directory:.app)"
-          bash scripts/check-shipping-assemblies.sh "$bundle"
+          set -euo pipefail
+          if [ -n "${TAPAL_IOS_NATIVE_ROOT:-}" ]; then
+            bundle="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/ios.phase.json" ios bundle --expect bundle:directory:.app)"
+            bash scripts/check-shipping-assemblies.sh "$bundle"
+          else
+            echo "OpenSource CI mode: skipping iOS simulator shipping bundle diagnostic check (requires LocalSource/OfficialPackage producer RUNROOT)."
+          fi
       - name: Verify iPhone and iPad device families
         run: |
           plist="src/Tapal.Platform.iOS/Info.plist"

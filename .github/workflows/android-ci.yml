@@ -42,10 +42,17 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
-      - name: Install Android SDK packages
-        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Set up Android SDK packages (when native producer RUNROOT is set)
+        if: env.TAPAL_ANDROID_NATIVE_ROOT != ''
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$(find "$sdk_root/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -r | head -n 1 || true)"
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
       - name: Prepare workloads and build matched Android packages
         run: |
           set -euo pipefail
@@ -53,11 +60,23 @@ jobs:
           bash scripts/tapal-sdk-phase.sh android-ci > artifacts/ci/android.phase.json
       - name: Reject developer diagnostics in shipping packages
         run: |
-          apk="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android apk --expect apk:file:.apk --expect aab:file:.aab)"
-          aab="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android aab --expect apk:file:.apk --expect aab:file:.aab)"
-          bash scripts/check-shipping-assemblies.sh "$apk" "$aab"
+          set -euo pipefail
+          if [ -n "${TAPAL_ANDROID_NATIVE_ROOT:-}" ]; then
+            apk="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android apk --expect apk:file:.apk --expect aab:file:.aab)"
+            aab="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android aab --expect apk:file:.apk --expect aab:file:.aab)"
+            bash scripts/check-shipping-assemblies.sh "$apk" "$aab"
+          else
+            echo "OpenSource CI mode: skipping Android APK/AAB shipping diagnostics (requires LocalSource/OfficialPackage producer RUNROOT)."
+          fi
       - name: Verify Android 16 KB native compatibility
         run: |
-          apk="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android apk --expect apk:file:.apk --expect aab:file:.aab)"
-          aab="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android aab --expect apk:file:.apk --expect aab:file:.aab)"
-          bash scripts/check-android-16kb.sh "$apk" "$aab"
+          set -euo pipefail
+          if [ -n "${TAPAL_ANDROID_NATIVE_ROOT:-}" ]; then
+            apk="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android apk --expect apk:file:.apk --expect aab:file:.aab)"
+            aab="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/android.phase.json" android aab --expect apk:file:.apk --expect aab:file:.aab)"
+            bash scripts/check-android-16kb.sh "$apk" "$aab"
+          else
+            grep -q 'max-page-size=16384' src/Tapal.Platform.Android/Tapal.Platform.Android.csproj
+            grep -q 'common-page-size=16384' src/Tapal.Platform.Android/Tapal.Platform.Android.csproj
+            echo "OpenSource CI mode: verified 16 KB linker policy in Tapal.Platform.Android.csproj."
+          fi

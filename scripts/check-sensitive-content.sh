@@ -77,6 +77,9 @@ while IFS= read -r -d '' file; do
 done < <(
   find . \
     \( -path "./.git" \
+       -o -path "./.gitleaks.toml" \
+       -o -path "./.local" \
+       -o -path "./Library" \
        -o -path "./artifacts" \
        -o -path "./TestResults" \
        -o -path "*/bin" \

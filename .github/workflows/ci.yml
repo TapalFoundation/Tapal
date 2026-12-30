@@ -80,5 +80,10 @@ jobs:
       - name: Reject developer diagnostics in the shipping output
         shell: bash
         run: |
-          output="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/desktop.phase.json" desktop output --expect output:directory)"
-          bash scripts/check-shipping-assemblies.sh "$output"
+          set -euo pipefail
+          if [ -n "${TAPAL_DESKTOP_NATIVE_ROOT:-}" ]; then
+            output="$(bash scripts/bootstrap-owned-sdk.sh phase-output "$PWD/artifacts/ci/desktop.phase.json" desktop output --expect output:directory)"
+            bash scripts/check-shipping-assemblies.sh "$output"
+          else
+            echo "OpenSource CI mode: skipping native shipping bundle diagnostic check (requires LocalSource/OfficialPackage producer RUNROOT)."
+          fi

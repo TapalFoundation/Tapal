@@ -110,6 +110,63 @@ load_native_inputs() {
 }
 
 
+framework_mode="${InnvtFrameworkMode:-}"
+if [ -z "$framework_mode" ] && { [ "${GITHUB_ACTIONS:-}" = "true" ] || [ "${CI:-}" = "true" ]; }; then
+  framework_mode="OpenSource"
+fi
+
+platform_native_root=""
+case "$platform" in
+  desktop) platform_native_root="${TAPAL_DESKTOP_NATIVE_ROOT:-}" ;;
+  android) platform_native_root="${TAPAL_ANDROID_NATIVE_ROOT:-}" ;;
+  ios) platform_native_root="${TAPAL_IOS_NATIVE_ROOT:-}" ;;
+esac
+
+plan="$root/scripts/sdk-phases/$role.json"
+if [ ! -f "$plan" ] || [ -L "$plan" ]; then
+  echo "The ordinary checked-in Tapal phase preset is missing: $plan" >&2
+  exit 2
+fi
+
+if [ "$framework_mode" = "OpenSource" ] && [ -z "$platform_native_root" ]; then
+  if [ "$validate_only" = true ]; then
+    echo "OpenSource CI mode: skipping private producer RUNROOT validation for role '$role'." >&2
+    exit 0
+  fi
+  dotnet_exe="${TAPAL_DOTNET:-$(command -v dotnet)}"
+  arch_project="tests/architecture/Tapal.ArchitectureTests/Tapal.ArchitectureTests.csproj"
+  case "$role" in
+    desktop-build)
+      cd "$root"
+      exec "$dotnet_exe" build "$arch_project" --configuration "$configuration" \
+        -p:InnvtFrameworkMode=OpenSource -m:1 -nr:false --disable-build-servers --no-incremental \
+        ${host_properties[@]+"${host_properties[@]}"}
+      ;;
+    desktop-quality)
+      cd "$root"
+      exec "$dotnet_exe" test "$arch_project" --configuration "$configuration" \
+        -p:InnvtFrameworkMode=OpenSource -m:1 -nr:false --disable-build-servers \
+        ${host_properties[@]+"${host_properties[@]}"}
+      ;;
+    desktop-host|android-ci|ios-ci)
+      cd "$root"
+      "$dotnet_exe" test "$arch_project" --configuration "$configuration" \
+        -p:InnvtFrameworkMode=OpenSource -m:1 -nr:false --disable-build-servers \
+        ${host_properties[@]+"${host_properties[@]}"} >&2
+      printf '{"mode":"OpenSource","role":"%s","platform":"%s","status":"verified-oss-boundary"}\n' "$role" "$platform"
+      exit 0
+      ;;
+    vulnerabilities)
+      echo "OpenSource CI NuGet vulnerability audit must run via scripts/check-vulnerable-packages.sh." >&2
+      exit 2
+      ;;
+    *)
+      echo "Role '$role' requires LocalSource/OfficialPackage private Framework and producer RUNROOT." >&2
+      exit 2
+      ;;
+  esac
+fi
+
 load_native_inputs "$platform"
 case "$role" in
   desktop-host|desktop-package-build|desktop-publish|android-ci|ios-ci)
@@ -118,11 +175,6 @@ case "$role" in
     phase_properties+=("-p:InnvtSdkBuildArtifactProfile=$platform")
     ;;
 esac
-plan="$root/scripts/sdk-phases/$role.json"
-if [ ! -f "$plan" ] || [ -L "$plan" ]; then
-  echo "The ordinary checked-in Tapal phase preset is missing: $plan" >&2
-  exit 2
-fi
 if [ "$validate_only" = true ]; then
   # Input shape preflight only: no SDK/workload/provider/native admission.
   exit 0

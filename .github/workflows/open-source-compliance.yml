@@ -35,6 +35,9 @@ jobs:
     name: Existing NuGet vulnerabilities
     runs-on: ubuntu-24.04
     env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      InnvtFrameworkMode: OpenSource
       TAPAL_CHECK_CONFIGURATION: Release
       TAPAL_DESKTOP_RID: linux-x64
       TAPAL_DESKTOP_NATIVE_ROOT: ${{ vars.TAPAL_LINUX_NATIVE_ROOT }}
