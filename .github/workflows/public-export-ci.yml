@@ -38,7 +38,10 @@ jobs:
           bash scripts/check-theme-contract.sh
 
       - name: Run hermetic OpenSource architecture tests
+        env:
+          MSBuildEnableWorkloadResolver: "false"
         run: >-
           dotnet test tests/architecture/Tapal.ArchitectureTests/Tapal.ArchitectureTests.csproj
           --configuration Release
           -p:InnvtFrameworkMode=OpenSource
+          -p:MSBuildEnableWorkloadResolver=false

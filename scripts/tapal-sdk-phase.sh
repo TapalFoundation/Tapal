@@ -138,20 +138,20 @@ if [ "$framework_mode" = "OpenSource" ] && [ -z "$platform_native_root" ]; then
   case "$role" in
     desktop-build)
       cd "$root"
-      exec "$dotnet_exe" build "$arch_project" --configuration "$configuration" \
-        -p:InnvtFrameworkMode=OpenSource -m:1 -nr:false --disable-build-servers --no-incremental \
+      exec env MSBuildEnableWorkloadResolver=false "$dotnet_exe" build "$arch_project" --configuration "$configuration" \
+        -p:InnvtFrameworkMode=OpenSource -p:MSBuildEnableWorkloadResolver=false -m:1 -nr:false --disable-build-servers --no-incremental \
         ${host_properties[@]+"${host_properties[@]}"}
       ;;
     desktop-quality)
       cd "$root"
-      exec "$dotnet_exe" test "$arch_project" --configuration "$configuration" \
-        -p:InnvtFrameworkMode=OpenSource -m:1 -nr:false --disable-build-servers \
+      exec env MSBuildEnableWorkloadResolver=false "$dotnet_exe" test "$arch_project" --configuration "$configuration" \
+        -p:InnvtFrameworkMode=OpenSource -p:MSBuildEnableWorkloadResolver=false -m:1 -nr:false --disable-build-servers \
         ${host_properties[@]+"${host_properties[@]}"}
       ;;
     desktop-host|android-ci|ios-ci)
       cd "$root"
-      "$dotnet_exe" test "$arch_project" --configuration "$configuration" \
-        -p:InnvtFrameworkMode=OpenSource -m:1 -nr:false --disable-build-servers \
+      MSBuildEnableWorkloadResolver=false "$dotnet_exe" test "$arch_project" --configuration "$configuration" \
+        -p:InnvtFrameworkMode=OpenSource -p:MSBuildEnableWorkloadResolver=false -m:1 -nr:false --disable-build-servers \
         ${host_properties[@]+"${host_properties[@]}"} >&2
       printf '{"mode":"OpenSource","role":"%s","platform":"%s","status":"verified-oss-boundary"}\n' "$role" "$platform"
       exit 0
