@@ -402,7 +402,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         // Only the admitted foundation can issue this request or retain the
         // actual store result. It is independent of later view confirmation.
         internal bool RebuildLocalStore;
-        internal bool IsMissingKeyArchiveRecovery;
         internal long RecoveryIntentRevision;
         internal LocalStoreFailureException? RecoverySourceFailure;
         internal Task<LocalStoreRecoveryResult>? RecoveryActual;
@@ -4905,27 +4904,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
     public bool CanPreserveAndRebuildLocalMailbox =>
         AllowsAppEffect(TapalAppEffect.ImportOrCleanup) && !initialized && startupReplayHeldStage is null &&
         !IsDowngradeStartupFailure &&
-        (startupStorageFailure?.Kind is LocalStoreFailureKind.Corrupt or LocalStoreFailureKind.MigrationFailedRestored ||
-         isMissingEncryptionKeyStartupFailure);
+        startupStorageFailure?.Kind is LocalStoreFailureKind.Corrupt or LocalStoreFailureKind.MigrationFailedRestored;
 
     public bool HasOnboardingStartupStorageAttention =>
         IsOnboardingWizardOpen && MailLoading.IsError && CanPreserveAndRebuildLocalMailbox;
 
     public bool IsLocalStoreRecoveryConfirmationOpen => isLocalStoreRecoveryConfirmationOpen;
 
-    public string LocalStoreRecoveryActionLabel =>
-        isMissingEncryptionKeyStartupFailure ? "Archive & Start Fresh" : "Preserve & Rebuild Cache";
+    public string LocalStoreRecoveryActionLabel => "Preserve & Rebuild Cache";
 
-    public string LocalStoreRecoveryConfirmationTitle =>
-        isMissingEncryptionKeyStartupFailure ? "Archive old local cache & start fresh?" : "Preserve damaged cache?";
+    public string LocalStoreRecoveryConfirmationTitle => "Preserve damaged cache?";
 
-    public string LocalStoreRecoveryConfirmButtonLabel =>
-        isMissingEncryptionKeyStartupFailure ? "Archive & Start Fresh" : "Preserve & Rebuild";
+    public string LocalStoreRecoveryConfirmButtonLabel => "Preserve & Rebuild";
 
     public string LocalStoreRecoveryConfirmationDetail =>
-        isMissingEncryptionKeyStartupFailure
-            ? "Tapal will safely move the unreadable pre-upgrade local mailbox and task cache into a timestamped recovery backup folder (nothing is deleted), create a fresh encrypted cache, and let you reconnect or resync. Provider mail, remote accounts, and archived recovery files are not deleted."
-            : "Tapal will preserve the damaged local cache and attachments in a recovery snapshot, create a fresh encrypted cache, and resync from your connected mail services. Provider mail, account settings, and credentials are not deleted.";
+        "Tapal will preserve the damaged local cache and attachments in a recovery snapshot, create a fresh encrypted cache, and resync from your connected mail services. Provider mail, account settings, and credentials are not deleted.";
 
     public bool IsMessageListEmpty => initialized && HasRealAccounts && Messages.Count == 0;
 
@@ -12213,7 +12206,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
                 if (!CanPreserveAndRebuildLocalMailbox || !isLocalStoreRecoveryConfirmationOpen ||
                     localStoreRecoveryIntentRevision != attempt.RecoveryIntentRevision) return false;
                 attempt.RecoverySourceFailure = startupStorageFailure;
-                attempt.IsMissingKeyArchiveRecovery = isMissingEncryptionKeyStartupFailure;
             }
             attempt.MailProjectionOwner = CaptureStartupMailProjectionContinuation(() =>
                 OwnsStartupPresentationAttempt(attempt) &&
@@ -12419,31 +12411,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
                         {
                             if (!owns() || !CanPreserveAndRebuildLocalMailbox ||
                                 !isLocalStoreRecoveryConfirmationOpen ||
-                                (attempt.IsMissingKeyArchiveRecovery
-                                    ? !isMissingEncryptionKeyStartupFailure
-                                    : !ReferenceEquals(startupStorageFailure, attempt.RecoverySourceFailure))) return false;
+                                !ReferenceEquals(startupStorageFailure, attempt.RecoverySourceFailure)) return false;
                             // Consume this exact confirmation before callbacks. Equal
                             // Request/Cancel actions still advance its original intent.
                             isLocalStoreRecoveryConfirmationOpen = false;
                             isLocalStoreRecoveryBusy = true;
                             if (!TrySetStartupMailLoadingState(attempt, LoadingStateKind.Loading,
-                                    attempt.IsMissingKeyArchiveRecovery
-                                        ? "Archiving the unreadable legacy cache and preparing a fresh mailbox..."
-                                        : "Preserving the damaged cache and preparing a fresh mailbox...", owns)) return false;
+                                    "Preserving the damaged cache and preparing a fresh mailbox...", owns)) return false;
                             NotifyLocalStoreRecoveryStateChanged(owns);
-                            if (!owns() ||
-                                (attempt.IsMissingKeyArchiveRecovery
-                                    ? !isMissingEncryptionKeyStartupFailure
-                                    : !ReferenceEquals(startupStorageFailure, attempt.RecoverySourceFailure))) return false;
+                            if (!owns() || !ReferenceEquals(startupStorageFailure, attempt.RecoverySourceFailure)) return false;
                             // No observer runs between this uncertainty marker and
                             // the physical factory. The already-bound Foundation1
                             // owns the actual task, independently of UI confirmation.
                             startupReplayHeldStage = StartupLocalStoreRecoveryStage;
                             try
                             {
-                                attempt.RecoveryActual = attempt.IsMissingKeyArchiveRecovery
-                                    ? localStoreRecoveryService.ArchiveMissingKeyCacheAndStartFreshAsync(CancellationToken.None)
-                                    : localStoreRecoveryService.PreserveAndRebuildAsync(CancellationToken.None);
+                                attempt.RecoveryActual = localStoreRecoveryService.PreserveAndRebuildAsync(CancellationToken.None);
                             }
                             catch (Exception error)
                             {
@@ -12488,10 +12471,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
                                     startupReplayHeldStage = null;
                             }
                         }
-                        if (attempt.IsMissingKeyArchiveRecovery)
-                        {
-                            ResetOnboardingForFreshStart(result.RecoveryId);
-                        }
                     }
                     catch (Exception error)
                     {
@@ -12505,15 +12484,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
                     if (!publicationConfirmed) return;
                     if (!await PublishStartupMailProjectionAsync(attempt, owns =>
                     {
-                        if (!owns() || !SetStatusText(attempt.IsMissingKeyArchiveRecovery
-                                ? "Old local cache archived; fresh encrypted mailbox ready"
-                                : "Local mailbox cache preserved", _ => owns())) return false;
-                        if (!TrySetAccountSetupStatusOwned(attempt.IsMissingKeyArchiveRecovery
-                                ? "Tapal archived the unreadable legacy local cache into a recovery backup folder and created a fresh encrypted mailbox. Connected accounts can now resync or be added fresh."
-                                : "Tapal preserved the damaged local cache and created a fresh cache. Connected accounts can now resync provider mail.", owns)) return false;
+                        if (!owns() || !SetStatusText("Local mailbox cache preserved", _ => owns())) return false;
+                        if (!TrySetAccountSetupStatusOwned(
+                                "Tapal preserved the damaged local cache and created a fresh cache. Connected accounts can now resync provider mail.", owns)) return false;
                         NotifyLocalStoreRecoveryStateChanged(owns);
                         return owns() && AddAuditOwned("TAPAL",
-                            attempt.IsMissingKeyArchiveRecovery ? "Legacy local cache archived" : "Local cache rebuilt",
+                            "Local cache rebuilt",
                             $"Recovery snapshot {result.RecoveryId}; {result.PreservedItemCount} local item(s) preserved", owns);
                     })) return;
                 }
@@ -12973,37 +12949,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
             await CompleteStartupAsync();
             return;
         }
-        var archiveMissingKey = isMissingEncryptionKeyStartupFailure;
         startupRecoveryStatusMessage = null;
         isLocalStoreRecoveryBusy = true;
-        MailLoading.SetLoading(archiveMissingKey
-            ? "Archiving the unreadable legacy cache and preparing a fresh mailbox..."
-            : "Preserving the damaged cache and preparing a fresh mailbox...");
+        MailLoading.SetLoading("Preserving the damaged cache and preparing a fresh mailbox...");
         NotifyMailStateChanged();
         try
         {
-            var result = archiveMissingKey
-                ? await localStoreRecoveryService.ArchiveMissingKeyCacheAndStartFreshAsync(CancellationToken.None)
-                : await localStoreRecoveryService.PreserveAndRebuildAsync(CancellationToken.None);
+            var result = await localStoreRecoveryService.PreserveAndRebuildAsync(CancellationToken.None);
             startupStorageFailure = null;
             isMissingEncryptionKeyStartupFailure = false;
             isLocalStoreRecoveryConfirmationOpen = false;
-            if (archiveMissingKey)
-            {
-                ResetOnboardingForFreshStart(result.RecoveryId);
-            }
             isLocalStoreRecoveryBusy = false;
-            StatusText = archiveMissingKey
-                ? "Old local cache archived; fresh encrypted mailbox ready"
-                : "Local mailbox cache preserved";
-            AccountSetupStatus = archiveMissingKey
-                ? "Tapal archived the unreadable legacy local cache into a recovery backup folder and created a fresh encrypted mailbox. Connected accounts can now resync or be added fresh."
-                : "Tapal preserved the damaged local cache and created a fresh cache. Connected accounts can now resync provider mail.";
+            StatusText = "Local mailbox cache preserved";
+            AccountSetupStatus = "Tapal preserved the damaged local cache and created a fresh cache. Connected accounts can now resync provider mail.";
             NotifyLocalStoreRecoveryStateChanged();
             await InitializeAsync();
             AddAudit(
                 "TAPAL",
-                archiveMissingKey ? "Legacy local cache archived" : "Local cache rebuilt",
+                "Local cache rebuilt",
                 $"Recovery snapshot {result.RecoveryId}; {result.PreservedItemCount} local item(s) preserved");
         }
         catch (Exception exception) when (IsStartupStorageFailure(exception))
@@ -13054,7 +13017,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
 
         if (SqliteLocalMailStore.IsMissingMailboxEncryptionKeyException(exception))
         {
-            return "Tapal found an existing encrypted local mailbox whose encryption key is not in this version's local secure store (for example, after upgrading from an older macOS Keychain build). Your existing files were left unchanged. Choose Archive & Start Fresh to safely move the old local cache into a recovery backup folder and start a fresh encrypted mailbox, or unlock the previous secure store and Retry.";
+            return "Tapal found an existing encrypted local mailbox whose encryption key is not available in secure storage. Your existing files were left untouched. Unlock or restore secure storage access, restore from a verified backup if available, or click Try Again.";
         }
 
         var message = exception is AggregateException ? string.Empty : exception.Message;

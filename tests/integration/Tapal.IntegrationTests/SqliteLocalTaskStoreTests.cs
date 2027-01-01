@@ -484,6 +484,9 @@ public sealed class SqliteLocalTaskStoreTests
             Assert.Equal("Preserve v0.5.2 task", loaded!.Title);
             Assert.Equal(InnvtMigrationOutcome.Migrated, upgraded.LastMigrationReport?.Outcome);
             Assert.Equal(SqliteLocalTaskStore.CurrentTaskMigrationVersion, upgraded.LastMigrationReport?.FinalSchemaVersion);
+            Assert.Null(upgraded.LastMigrationReport?.PreMigrationSnapshotPath);
+            Assert.False(string.IsNullOrWhiteSpace(upgraded.LastMigrationReport?.PreMigrationSnapshotSha384));
+            Assert.False(Directory.Exists(Path.Combine(platform.Paths.DataDirectory, "migration-snapshots")));
 
             SqliteConnection.ClearAllPools();
             await using (var verifyConn = new SqliteConnection(new SqliteConnectionStringBuilder

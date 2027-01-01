@@ -551,24 +551,24 @@ public sealed class TapalOnboardingGateService
         var version = NormalizeVersion(appVersion) ?? CurrentAppVersion;
         return new InnvtWhatsNewRelease(
             appVersion: version,
-            headline: "Automatic zero-loss database updates, seamless key continuity, and calm backup recovery.",
+            headline: "Clean in-place database upgrades, zero leftover clutter, and calm backup recovery.",
             highlights:
             [
                 new InnvtWhatsNewHighlight(
                     "sparkles",
-                    "Automatic Zero-Loss Updates",
-                    "Mail and task databases snapshot automatically before every update and restore themselves if an upgrade is ever interrupted."),
+                    "Zero-Clutter In-Place Updates",
+                    "Mail and task databases verify integrity before and after every update, automatically restoring if interrupted and cleaning up temporary files once verified."),
                 new InnvtWhatsNewHighlight(
                     "storage",
-                    "One-Click Backup & Recovery",
-                    "Encrypted backups on this device, iCloud Drive, Google Drive, OneDrive, or any folder you trust can restore your workspace directly if ever needed."),
+                    "Calm Backup Recovery",
+                    "Encrypted backups on this device, iCloud Drive, Google Drive, OneDrive, or your chosen folder restore your workspace directly without creating clutter folders."),
                 new InnvtWhatsNewHighlight(
                     "shield",
                     "Seamless Key Custody Continuity",
                     "Encryption keys carry forward smoothly across Tapal updates and signing upgrades with zero repeated Keychain prompts.")
             ],
             technicalReleaseNotes:
-                $"Tapal v{version} adopts Innvt Framework Wave 35 (InnvtDatabaseMigrationSnapshotGuard with WAL checkpointing, pre/post integrity checks, SHA-384 .pre-v*.bak snapshots, and automatic rollback; InnvtDatabaseMigrationRunner with PRAGMA user_version on local-tasks.db; CustodyUpgradeMasterKeyProvider for 0600-to-Keychain continuity; and calm Backup/Downgrade recovery in InnvtStartupRecoveryHost on .NET 10.0.405).");
+                $"Tapal v{version} adopts Innvt Framework Wave 36 (DeleteTemporarySnapshotAfterVerifiedSuccess = true across InnvtDatabaseMigrationOptions and OpenSource contracts, permanent removal of legacy archive-and-start-fresh UI and coordinators, verified pre/post integrity checks with automatic rollback, CustodyUpgradeMasterKeyProvider continuity, and calm Retry / Restore from Backup / Quit recovery on .NET 10.0.405).");
     }
 
     private static void MigrateLegacyCompletedStateIfNeeded(

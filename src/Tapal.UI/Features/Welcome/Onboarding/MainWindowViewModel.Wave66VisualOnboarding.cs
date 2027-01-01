@@ -182,7 +182,7 @@ public sealed partial class MainWindowViewModel
             InnvtStartupRecoveryReason.MigrationFailedRestored => "Update paused — your mailbox is safe",
             InnvtStartupRecoveryReason.BackupAvailable => "Restore your local mailbox",
             InnvtStartupRecoveryReason.ProfileCorruptOrLocked => "Your local mailbox needs recovery",
-            InnvtStartupRecoveryReason.KeychainUnavailable when isMissingEncryptionKeyStartupFailure => "Your mailbox needs a fresh start",
+            InnvtStartupRecoveryReason.KeychainUnavailable when isMissingEncryptionKeyStartupFailure => "We couldn't unlock your local mailbox",
             _ => "We couldn't open your local mailbox",
         };
 
@@ -194,11 +194,11 @@ public sealed partial class MainWindowViewModel
             InnvtStartupRecoveryReason.MigrationFailedRestored =>
                 "A database update could not finish cleanly, so Tapal automatically restored your pre-update snapshot with zero data loss. Try again or inspect technical details below.",
             InnvtStartupRecoveryReason.BackupAvailable =>
-                "Tapal couldn't finish opening the active local mailbox, but a verified backup is ready to restore. Your current files will be safely preserved first.",
+                "Tapal couldn't finish opening the active local mailbox, and a verified backup is ready to restore. Your existing files remain untouched until you choose to restore.",
             InnvtStartupRecoveryReason.KeychainUnavailable when isMissingEncryptionKeyStartupFailure =>
-                "Tapal found an older local mailbox from a previous build. Your existing files will be safely backed up before starting fresh.",
+                "Your saved mailbox files haven't been changed. Check system security permissions and try again, or restore from a verified backup if available.",
             InnvtStartupRecoveryReason.ProfileCorruptOrLocked =>
-                "Tapal couldn't open the local mailbox cache. Your existing files are untouched and will be safely backed up before rebuilding.",
+                "Tapal couldn't open the local mailbox right now. Your existing files haven't been changed — try again, restore from a verified backup, or expand technical details below.",
             _ => "Your saved files haven't been changed. Try again, or expand technical details below.",
         };
 
@@ -469,22 +469,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    [RelayCommand]
-    private async Task ExecuteStartupArchiveAndStartFreshAsync()
-    {
-        if (!CanPreserveAndRebuildLocalMailbox)
-        {
-            return;
-        }
-
-        if (!isLocalStoreRecoveryConfirmationOpen)
-        {
-            RequestLocalStoreRecovery();
-        }
-
-        await ConfirmLocalStoreRecoveryAsync();
-    }
-
     private void NotifyStartupRecoveryPresentationChanged(Func<bool>? owns = null)
     {
         if (owns?.Invoke() == false) return;
@@ -515,65 +499,6 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(StartupRecoverySummary));
         if (owns?.Invoke() == false) return;
         OnPropertyChanged(nameof(StartupRecoveryTechnicalDetails));
-    }
-
-    private void ResetOnboardingForFreshStart(string? recoveryId)
-    {
-        tapalOnboardingGate.ResetForFreshStart();
-
-        // Safely archive any pre-Wave-33 onboarding-state.json alongside the recovery snapshot
-        // so RestoreOnboardingStateAsync sees a clean fresh-start state without deleting user files.
-        var configDir = platformServices.Paths.ConfigDirectory;
-        if (!string.IsNullOrWhiteSpace(configDir))
-        {
-            var legacyStatePath = Path.Combine(configDir, "onboarding-state.json");
-            try
-            {
-                if (File.Exists(legacyStatePath) &&
-                    (File.GetAttributes(legacyStatePath) & FileAttributes.ReparsePoint) == 0)
-                {
-                    var folderName = string.IsNullOrWhiteSpace(recoveryId)
-                        ? $"legacy-key-archive-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}"
-                        : recoveryId;
-                    var configArchiveDir = Path.Combine(
-                        platformServices.Paths.DataDirectory,
-                        "recovery",
-                        folderName,
-                        "config");
-                    Directory.CreateDirectory(configArchiveDir);
-                    if (!OperatingSystem.IsWindows())
-                    {
-                        File.SetUnixFileMode(
-                            configArchiveDir,
-                            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                    }
-
-                    var archivedPath = Path.Combine(configArchiveDir, "onboarding-state.json");
-                    try
-                    {
-                        File.Move(legacyStatePath, archivedPath, overwrite: true);
-                    }
-                    catch (IOException)
-                    {
-                        File.Copy(legacyStatePath, archivedPath, overwrite: true);
-                        File.Delete(legacyStatePath);
-                    }
-                }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-                AppStartupTrace.WriteException("MainWindowViewModel: archiving legacy onboarding state failed", error);
-            }
-        }
-
-        completedOnboardingStepIds.Clear();
-        skippedOnboardingStepIds.Clear();
-        SelectedBackupProvider = InnvtBackupProvider.LocalOnly;
-        BackupCustomPath = null;
-        SelectedBackupCadence = InnvtBackupCadence.Daily;
-        OnboardingFlowStep = InnvtOnboardingStep.Welcome;
-        IsWhatsNewDialogOpen = false;
-        BackupDestinationStatus = "Encrypted on this device until you choose another destination.";
     }
 
     private void CompleteWave33OnboardingGate()

@@ -9,10 +9,6 @@ public sealed class LocalStoreRecoveryService(SqliteLocalMailStore store)
         CancellationToken cancellationToken) =>
         store.PreserveAndRebuildAsync(cancellationToken);
 
-    public Task<LocalStoreRecoveryResult> ArchiveMissingKeyCacheAndStartFreshAsync(
-        CancellationToken cancellationToken) =>
-        store.ArchiveMissingKeyCacheAndStartFreshAsync(cancellationToken);
-
     public Task<LocalStoreRecoveryResult> RestorePreMigrationSnapshotAsync(
         string snapshotPath,
         string? expectedSha384,

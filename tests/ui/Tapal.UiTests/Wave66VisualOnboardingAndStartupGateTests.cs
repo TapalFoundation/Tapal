@@ -47,7 +47,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 platform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.3");
+                "0.5.4");
 
             var legacyPath = Path.Combine(platform.Paths.ConfigDirectory, "onboarding-state.json");
             File.WriteAllText(
@@ -240,7 +240,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(vm.IsMailWorkspaceVisible);
             Assert.True(vm.IsWhatsNewDialogOpen);
             Assert.Equal(InnvtStartupStage.WhatsNew, vm.ActiveStartupStage);
-            Assert.Equal("0.5.3", vm.CurrentWhatsNewRelease.AppVersion);
+            Assert.Equal("0.5.4", vm.CurrentWhatsNewRelease.AppVersion);
             Assert.Equal(3, vm.CurrentWhatsNewRelease.Highlights.Count);
 
             await vm.InitializeAsync();
@@ -255,7 +255,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
 
             var nextGate = new TapalOnboardingGateService(fixture.Platform);
-            Assert.Equal("0.5.3", nextGate.CurrentState.LastSeenAppVersion);
+            Assert.Equal("0.5.4", nextGate.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WorkspaceReady, nextGate.EvaluateStartupRoute());
 
             vm.ShowWhatsNewCommand.Execute(null);
@@ -265,7 +265,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
     }
 
     [Fact]
-    public async Task MissingEncryptionKeyLegacyProfile_ShowsSingleCalmRecoverySurface_AndArchiveTransitionOpensWave33Onboarding()
+    public async Task MissingEncryptionKeyLegacyProfile_ShowsSingleCalmRecoverySurface_WithZeroArchiveControlsAndRecoversOnRetry()
     {
         var root = Path.Combine(Path.GetTempPath(), $"tapal-wave67-recovery-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -278,6 +278,8 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             {
                 await seedServices.GetRequiredService<ILocalMailStore>().InitializeAsync(CancellationToken.None);
             }
+            var savedKey = await seedPlatform.SecretStore.ReadAsync("tapal.local-store.key", CancellationToken.None);
+            Assert.False(string.IsNullOrWhiteSpace(savedKey));
             SqliteConnection.ClearAllPools();
 
             Directory.CreateDirectory(Path.Combine(seedPlatform.Paths.DataDirectory, "blobs"));
@@ -317,22 +319,24 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                     Assert.False(vm.IsStartupComplete);
                     Assert.False(vm.IsInitialized);
                     Assert.True(vm.IsMissingEncryptionKeyStartupFailure);
-                    Assert.True(vm.CanPreserveAndRebuildLocalMailbox);
+                    Assert.False(vm.CanPreserveAndRebuildLocalMailbox);
                     Assert.True(vm.IsStartupRecoveryActive);
                     Assert.False(vm.IsInitializedMailErrorState);
                     Assert.Equal(InnvtStartupStage.StartupRecovery, vm.ActiveStartupStage);
                     Assert.Equal(InnvtStartupRecoveryReason.KeychainUnavailable, vm.StartupRecoveryReason);
 
-                    // Calm plain-English summary contains zero technical Keychain/SQLCipher jargon.
+                    // Calm plain-English summary contains zero technical Keychain/SQLCipher/Archive jargon.
                     Assert.DoesNotContain("Keychain", vm.StartupRecoveryTitle, StringComparison.OrdinalIgnoreCase);
                     Assert.DoesNotContain("Keychain", vm.StartupRecoverySummary, StringComparison.OrdinalIgnoreCase);
                     Assert.DoesNotContain("SQLCipher", vm.StartupRecoveryTitle, StringComparison.OrdinalIgnoreCase);
                     Assert.DoesNotContain("SQLCipher", vm.StartupRecoverySummary, StringComparison.OrdinalIgnoreCase);
                     Assert.DoesNotContain("encryption key", vm.StartupRecoveryTitle, StringComparison.OrdinalIgnoreCase);
                     Assert.DoesNotContain("encryption key", vm.StartupRecoverySummary, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("archive", vm.StartupRecoveryTitle, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("archive", vm.StartupRecoverySummary, StringComparison.OrdinalIgnoreCase);
                     Assert.False(string.IsNullOrWhiteSpace(vm.StartupRecoveryTechnicalDetails));
 
-                    // Shared InnvtStartupRecoveryHost keeps Technical details collapsed by default.
+                    // Shared InnvtStartupRecoveryHost keeps Technical details collapsed and contains zero Archive UI.
                     var recoveryHost = new InnvtStartupRecoveryHost
                     {
                         AppDisplayName = "Tapal",
@@ -340,13 +344,17 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                         ErrorTitle = vm.StartupRecoveryTitle,
                         ErrorSummary = vm.StartupRecoverySummary,
                         DetailDiagnostics = vm.StartupRecoveryTechnicalDetails,
-                        ArchiveDestinationPreview = "your local Tapal recovery folder",
                         CanRetry = vm.CanRetryLocalMailbox,
                         CanMigrateLegacyKey = false,
-                        CanArchiveAndStartFresh = vm.CanPreserveAndRebuildLocalMailbox,
+                        CanRestoreFromBackup = vm.CanRestoreStartupFromBackup,
                     };
                     Assert.False(recoveryHost.IsTechnicalDetailsExpanded);
-                    Assert.False(recoveryHost.IsArchiveConfirmationOpen);
+                    Assert.DoesNotContain(
+                        recoveryHost.GetLogicalDescendants().OfType<Control>(),
+                        static c => c.Name is "PART_ArchiveButton" or "PART_ArchiveConfirmBanner" or "PART_ConfirmArchiveButton" or "PART_CancelArchiveButton");
+                    Assert.DoesNotContain(
+                        recoveryHost.GetLogicalDescendants().OfType<Button>(),
+                        static b => string.Equals(b.Content?.ToString(), "Archive & Start Fresh", StringComparison.Ordinal));
                     var techBody = recoveryHost.GetLogicalDescendants()
                         .OfType<Border>()
                         .Single(b => b.Name == "PART_TechnicalDetailsBody");
@@ -355,16 +363,22 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                     recoveryHost.IsTechnicalDetailsExpanded = true;
                     Assert.True(techBody.IsVisible);
 
-                    // Single-surface overlay host exclusivity in XAML and absence of duplicated split-pane errors.
+                    // Single-surface overlay host exclusivity in XAML and zero Archive bindings.
                     var repoRoot = RepositoryRoot();
                     var xaml = await File.ReadAllTextAsync(Path.Combine(repoRoot, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
                     Assert.Contains("<innvtOnb:InnvtStartupGateOverlayHost Name=\"TapalStartupGateOverlayHost\"", xaml, StringComparison.Ordinal);
                     Assert.Contains("<innvt:InnvtStartupRecoveryHost Name=\"TapalStartupRecoveryHost\"", xaml, StringComparison.Ordinal);
+                    Assert.DoesNotContain("ArchiveDestinationPreview", xaml, StringComparison.Ordinal);
+                    Assert.DoesNotContain("CanArchiveAndStartFresh", xaml, StringComparison.Ordinal);
+                    Assert.DoesNotContain("ArchiveAndStartFreshCommand", xaml, StringComparison.Ordinal);
+                    Assert.DoesNotContain("ExecuteStartupArchiveAndStartFreshCommand", xaml, StringComparison.Ordinal);
                     Assert.DoesNotContain("Mail cannot load", xaml, StringComparison.Ordinal);
                     Assert.DoesNotContain("HasOnboardingStartupStorageAttention", xaml, StringComparison.Ordinal);
+                    Assert.False(Directory.Exists(Path.Combine(seedPlatform.Paths.DataDirectory, "recovery")));
 
-                    // Archive & Start Fresh archives unreadable legacy store + config and launches Wave 33 onboarding.
-                    await vm.ExecuteStartupArchiveAndStartFreshCommand.ExecuteAsync(null);
+                    // Restoring custody key + Retry opens Wave 33 visual onboarding with zero recovery archives.
+                    await isolatedPlatform.SecretStore.SaveAsync("tapal.local-store.key", savedKey!, CancellationToken.None);
+                    await vm.RetryLocalMailboxCommand.ExecuteAsync(null);
 
                     Assert.True(vm.IsStartupComplete);
                     Assert.False(vm.IsStartupRecoveryActive);
@@ -394,14 +408,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                     Assert.True(gate.HasCompletedWave33Onboarding);
                 });
 
-                var archives = Directory.GetDirectories(
-                    Path.Combine(seedPlatform.Paths.DataDirectory, "recovery"),
-                    "legacy-key-archive-*");
-                var archiveDir = Assert.Single(archives);
-                Assert.True(File.Exists(Path.Combine(archiveDir, "database", "tapal.db")));
-                Assert.True(File.Exists(Path.Combine(archiveDir, "blobs", "legacy.eml")));
-                Assert.True(File.Exists(Path.Combine(archiveDir, "tasks", "local-tasks.db")));
-                Assert.True(File.Exists(Path.Combine(archiveDir, "config", "onboarding-state.json")));
+                Assert.False(Directory.Exists(Path.Combine(seedPlatform.Paths.DataDirectory, "recovery")));
             }
             finally
             {
@@ -481,7 +488,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtBackupProvider.CustomFolder, completed.BackupProvider);
             Assert.Equal(customFolder, completed.BackupCustomPath);
             Assert.Equal(InnvtBackupCadence.Weekly, completed.BackupCadence);
-            Assert.Equal("0.5.3", completed.LastSeenAppVersion);
+            Assert.Equal("0.5.4", completed.LastSeenAppVersion);
             AssertFileMode0600OnUnix(v1Path);
 
             await gate.WriteBackupManifestAsync(customFolder, CancellationToken.None);
@@ -491,7 +498,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(InnvtBackupLocationResolver.TryParseManifestJson(manifestJson, out var parsedManifest));
             Assert.NotNull(parsedManifest);
             Assert.Equal("com.tapal.app", parsedManifest!.ApplicationId);
-            Assert.Equal("0.5.3", parsedManifest.AppVersion);
+            Assert.Equal("0.5.4", parsedManifest.AppVersion);
             Assert.Equal(InnvtBackupProvider.CustomFolder, parsedManifest.Provider);
             Assert.Equal(InnvtBackupCadence.Weekly, parsedManifest.Cadence);
 
@@ -581,7 +588,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
     {
         TestLiveUiDispatcher.EnsureInitialized();
 
-        // 1. Calm button hierarchy & XAML Wave 35 recovery bindings.
+        // 1. Calm button hierarchy, zero Archive controls & XAML Wave 36 recovery bindings.
         await TestLiveUiDispatcher.InvokeAsync(async () =>
         {
             var host = new InnvtStartupRecoveryHost
@@ -590,18 +597,16 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 Reason = InnvtStartupRecoveryReason.ProfileCorruptOrLocked,
                 CanRetry = true,
                 CanRestoreFromBackup = false,
-                CanArchiveAndStartFresh = true,
             };
 
-            var buttons = host.GetLogicalDescendants().OfType<Button>().ToArray();
-            var archiveBtn = buttons.Single(b => b.Name == "PART_ArchiveButton");
-            var confirmBtn = buttons.Single(b => b.Name == "PART_ConfirmArchiveButton");
+            var controls = host.GetLogicalDescendants().OfType<Control>().ToArray();
+            Assert.DoesNotContain(controls, static c => c.Name is "PART_ArchiveButton" or "PART_ArchiveConfirmBanner" or "PART_ConfirmArchiveButton" or "PART_CancelArchiveButton");
+            var buttons = controls.OfType<Button>().ToArray();
+            Assert.DoesNotContain(buttons, static b => string.Equals(b.Content?.ToString(), "Archive & Start Fresh", StringComparison.Ordinal));
+            var retryBtn = buttons.Single(b => b.Name == "PART_RetryButton");
             var quitBtn = buttons.Single(b => b.Name == "PART_QuitButton");
 
-            Assert.Contains("secondary", archiveBtn.Classes);
-            Assert.DoesNotContain("destructive", archiveBtn.Classes);
-            Assert.DoesNotContain("primary", archiveBtn.Classes);
-            Assert.Contains("destructive", confirmBtn.Classes);
+            Assert.True(retryBtn.IsVisible);
             Assert.True(quitBtn.IsVisible);
             Assert.True(quitBtn.IsEnabled);
 
@@ -611,9 +616,10 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Contains("BackupSummaryPreview=\"{Binding StartupRecoveryBackupSummary}\"", xaml, StringComparison.Ordinal);
             Assert.Contains("RestoreFromBackupCommand=\"{Binding ExecuteStartupRestoreFromBackupCommand}\"", xaml, StringComparison.Ordinal);
             Assert.Contains("StatusMessage=\"{Binding StartupRecoveryStatusMessage}\"", xaml, StringComparison.Ordinal);
+            Assert.DoesNotContain("ArchiveAndStartFresh", xaml, StringComparison.Ordinal);
         });
 
-        // 2. DowngradeRequired hides Archive & Start Fresh cleanly without deleting data.
+        // 2. DowngradeRequired hides Retry cleanly and exposes zero Archive UI without deleting data.
         var downgradeRoot = Path.Combine(Path.GetTempPath(), $"tapal-w68-ui-downgrade-{Guid.NewGuid():N}");
         Directory.CreateDirectory(downgradeRoot);
         try
@@ -623,7 +629,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 seedPlatform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.3");
+                "0.5.4");
             var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
                 new TapalStoreOptions(
                     Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db"),
@@ -685,12 +691,18 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                         CanRetry = vm.CanRetryLocalMailbox,
                         CanRestoreFromBackup = vm.CanRestoreStartupFromBackup,
                         BackupSummaryPreview = vm.StartupRecoveryBackupSummary,
-                        CanArchiveAndStartFresh = vm.CanPreserveAndRebuildLocalMailbox,
                     };
 
-                    var buttons = host.GetLogicalDescendants().OfType<Button>().ToArray();
-                    var archiveBtn = buttons.Single(b => b.Name == "PART_ArchiveButton");
-                    Assert.False(archiveBtn.IsVisible);
+                    var controls = host.GetLogicalDescendants().OfType<Control>().ToArray();
+                    Assert.DoesNotContain(controls, static c => c.Name is "PART_ArchiveButton" or "PART_ArchiveConfirmBanner" or "PART_ConfirmArchiveButton" or "PART_CancelArchiveButton");
+                    var buttons = controls.OfType<Button>().ToArray();
+                    var retryBtn = buttons.Single(b => b.Name == "PART_RetryButton");
+                    var restoreBtn = buttons.Single(b => b.Name == "PART_RestoreBackupButton");
+                    var quitBtn = buttons.Single(b => b.Name == "PART_QuitButton");
+                    Assert.False(retryBtn.IsVisible);
+                    Assert.False(restoreBtn.IsVisible);
+                    Assert.True(quitBtn.IsVisible);
+                    Assert.True(quitBtn.IsEnabled);
                     return Task.CompletedTask;
                 });
             }
@@ -719,7 +731,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 seedPlatform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.3");
+                "0.5.4");
             var dbPath = Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db");
             var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
                 new TapalStoreOptions(
@@ -747,7 +759,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 {
                     schemaVersion = 1,
                     applicationId = "com.tapal.app",
-                    appVersion = "0.5.3",
+                    appVersion = "0.5.4",
                     targetSchemaVersion = 123,
                     plaintextSha384 = sha384,
                     snapshotFileName,
@@ -790,7 +802,6 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                         CanRetry = vm.CanRetryLocalMailbox,
                         CanRestoreFromBackup = vm.CanRestoreStartupFromBackup,
                         BackupSummaryPreview = vm.StartupRecoveryBackupSummary,
-                        CanArchiveAndStartFresh = vm.CanPreserveAndRebuildLocalMailbox,
                         RestoreFromBackupCommand = vm.ExecuteStartupRestoreFromBackupCommand,
                     };
 

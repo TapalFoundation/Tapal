@@ -241,6 +241,7 @@ public sealed partial class SqliteLocalTaskStore
                 CurrentAppVersion = ProductionDefaults.CurrentProductVersion,
                 DatabaseFilePath = databasePath,
                 MaxRetainedSnapshots = 3,
+                DeleteTemporarySnapshotAfterVerifiedSuccess = true,
                 RequireIntegrityCheckBeforeAndAfter = existingDatabase,
                 LegacyBaselineVersionProbeAsync = ProbeLegacyTaskBaselineVersionAsync,
                 PrepareDatabaseFileReplacementAsync = _ =>

@@ -121,11 +121,12 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                 Directory.Delete(rootA, recursive: true);
         }
 
-        // Case B: Missing-key legacy profile still completes Step 4 onboarding and recovers via Archive & Start Fresh.
+        // Case B: Missing-key legacy profile leaves files untouched (zero archive garbage) and retries into Wave 33 onboarding once key custody is restored.
         var rootB = Directory.CreateTempSubdirectory("tapal-w602-missing-open-").FullName;
         try
         {
-            await SeedLegacyEncryptedCacheAsync(rootB, seedCompletedOnboarding: false);
+            var savedKey = await SeedLegacyEncryptedCacheAsync(rootB, seedCompletedOnboarding: false);
+            Assert.False(string.IsNullOrWhiteSpace(savedKey));
             SqliteConnection.ClearAllPools();
 
             var emptySecrets = new InMemorySecretStore();
@@ -143,22 +144,20 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                 {
                     Assert.False(vm.IsStartupComplete);
                     Assert.True(vm.IsMissingEncryptionKeyStartupFailure);
-                    Assert.True(vm.CanPreserveAndRebuildLocalMailbox);
+                    Assert.False(vm.CanPreserveAndRebuildLocalMailbox);
                     Assert.True(vm.IsStartupRecoveryActive);
                     Assert.Equal(InnvtStartupStage.StartupRecovery, vm.ActiveStartupStage);
-                    Assert.True(vm.HasOnboardingStartupStorageAttention);
+                    Assert.False(vm.HasOnboardingStartupStorageAttention);
                     Assert.True(vm.IsOnboardingOpen);
-                    Assert.Equal("Archive & Start Fresh", vm.LocalStoreRecoveryActionLabel);
-
-                    await vm.NextOnboardingCommand.ExecuteAsync(null);
-                    await vm.SkipOnboardingStepCommand.ExecuteAsync(null);
-                    await vm.SkipOnboardingStepCommand.ExecuteAsync(null);
-                    Assert.True(vm.IsFinishOnboardingStep);
-                    Assert.True(vm.HasOnboardingStartupStorageAttention);
+                    Assert.True(vm.CanRetryLocalMailbox);
+                    Assert.DoesNotContain("Archive", vm.LocalStoreRecoveryActionLabel, StringComparison.OrdinalIgnoreCase);
 
                     vm.RequestLocalStoreRecoveryCommand.Execute(null);
-                    Assert.True(vm.IsLocalStoreRecoveryConfirmationOpen);
-                    await vm.ConfirmLocalStoreRecoveryCommand.ExecuteAsync(null);
+                    Assert.False(vm.IsLocalStoreRecoveryConfirmationOpen);
+                    Assert.False(Directory.Exists(Path.Combine(innerPlatform.Paths.DataDirectory, "recovery")));
+
+                    await emptySecrets.SaveAsync("tapal.local-store.key", savedKey!, CancellationToken.None);
+                    await vm.RetryLocalMailboxCommand.ExecuteAsync(null);
 
                     Assert.True(vm.IsStartupComplete);
                     Assert.False(vm.IsStartupRecoveryActive);
@@ -181,14 +180,7 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                     Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
                 });
 
-                var archives = Directory.GetDirectories(
-                    Path.Combine(innerPlatform.Paths.DataDirectory, "recovery"),
-                    "legacy-key-archive-*");
-                var archiveDir = Assert.Single(archives);
-                Assert.True(File.Exists(Path.Combine(archiveDir, "database", "tapal.db")));
-                Assert.True(File.Exists(Path.Combine(archiveDir, "blobs", "legacy.eml")));
-                Assert.True(File.Exists(Path.Combine(archiveDir, "tasks", "local-tasks.db")));
-                Assert.True(File.Exists(Path.Combine(archiveDir, "recovery.json")));
+                Assert.False(Directory.Exists(Path.Combine(innerPlatform.Paths.DataDirectory, "recovery")));
             }
             finally
             {
@@ -202,8 +194,7 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                 Directory.Delete(rootB, recursive: true);
         }
 
-        // Case C: Missing-key legacy profile with pre-Wave-33 completed onboarding does NOT bypass Wave 33 onboarding,
-        // and recovers into persistent Wave 33 visual onboarding via Archive & Start Fresh.
+        // Case C: Missing-key legacy profile with pre-Wave-33 completed onboarding stays on calm StartupRecovery without creating recovery garbage.
         var rootC = Directory.CreateTempSubdirectory("tapal-w602-missing-completed-").FullName;
         try
         {
@@ -229,7 +220,8 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                     Assert.True(vm.IsStartupRecoveryActive);
                     Assert.Equal(InnvtStartupStage.StartupRecovery, vm.ActiveStartupStage);
                     Assert.True(vm.IsMissingEncryptionKeyStartupFailure);
-                    Assert.True(vm.CanPreserveAndRebuildLocalMailbox);
+                    Assert.False(vm.CanPreserveAndRebuildLocalMailbox);
+                    Assert.False(Directory.Exists(Path.Combine(innerPlatform.Paths.DataDirectory, "recovery")));
                     return true;
                 });
             }
@@ -418,7 +410,7 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
         }
     }
 
-    private static async Task SeedLegacyEncryptedCacheAsync(string root, bool seedCompletedOnboarding)
+    private static async Task<string?> SeedLegacyEncryptedCacheAsync(string root, bool seedCompletedOnboarding)
     {
         SqliteRuntime.Initialize();
         var secrets = new InMemorySecretStore();
@@ -433,6 +425,7 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
 
         var store = new SqliteLocalMailStore(options, secrets);
         await store.InitializeAsync(CancellationToken.None);
+        var key = await secrets.ReadAsync(options.EncryptionKeyName, CancellationToken.None);
         Directory.CreateDirectory(options.BlobRoot);
         await File.WriteAllTextAsync(Path.Combine(options.BlobRoot, "legacy.eml"), "legacy mail content");
 
@@ -451,6 +444,8 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                     PersistedPrivacyChoices.Defaults),
                 CancellationToken.None);
         }
+
+        return key;
     }
 
     private sealed class InMemorySecretStore : ISecretStore
