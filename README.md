@@ -235,9 +235,11 @@ accounts outside this repository.
 
 ## Public Source Hygiene
 
-This repository is the public App boundary. Private Server, Website, deployment,
-requirements, research, release evidence, and legacy source are maintained in
-separate repositories or workspace areas.
+This repository is the public App boundary. The public showcase Website
+(`TapalFoundation/Tapal-Website`), strictly private Server (`TapalFoundation/Tapal-Server`)
+and Tools (`TapalFoundation/Tapal-Tools`), deployment, requirements, research,
+release evidence, and legacy source are maintained in separate repositories or
+workspace areas.
 
 The public-safe current Server bootstrap contract is versioned at
 `contracts/tapal-server.openapi.json` and guarded by App contract tests. It is

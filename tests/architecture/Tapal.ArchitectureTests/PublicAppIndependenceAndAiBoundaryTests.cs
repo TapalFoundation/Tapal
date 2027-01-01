@@ -74,11 +74,11 @@ public sealed class PublicAppIndependenceAndAiBoundaryTests
     }
 
     [Fact]
-    public void Directory_packages_props_pins_patched_System_Security_Cryptography_Pkcs_10_0_13()
+    public void Directory_packages_props_pins_patched_System_Security_Cryptography_Pkcs_10_0_16()
     {
         var props = File.ReadAllText(RepositoryFiles.FullPath("Directory.Packages.props"));
         Assert.Contains("Include=\"System.Security.Cryptography.Pkcs\"", props, StringComparison.Ordinal);
-        Assert.Contains("Version=\"[10.0.13]\"", props, StringComparison.Ordinal);
+        Assert.Contains("Version=\"[10.0.16]\"", props, StringComparison.Ordinal);
     }
 
     [Fact]
