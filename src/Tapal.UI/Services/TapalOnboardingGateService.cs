@@ -93,6 +93,27 @@ public sealed class TapalOnboardingGateService
         }
     }
 
+    public bool HasCompletedWave33Onboarding
+    {
+        get
+        {
+            lock (gateSync)
+            {
+                var state = gate.CurrentState;
+                return state.OnboardingCompleted
+                    && !InnvtOnboardingState.RequiresInitialTermsAcceptance(state.TermsAcceptedVersion);
+            }
+        }
+    }
+
+    public InnvtOnboardingState ResetForFreshStart()
+    {
+        lock (gateSync)
+        {
+            return gate.ResetForFreshStart();
+        }
+    }
+
     public InnvtStartupRouteDecision EvaluateStartupRoute(string? appVersionOverride = null)
     {
         var appVersion = NormalizeVersion(appVersionOverride) ?? CurrentAppVersion;
@@ -153,42 +174,44 @@ public sealed class TapalOnboardingGateService
     {
         lock (gateSync)
         {
-            if (gate.CurrentState.OnboardingCompleted)
+            var current = gate.CurrentState;
+            if (current.OnboardingCompleted
+                && !InnvtOnboardingState.RequiresInitialTermsAcceptance(current.TermsAcceptedVersion))
             {
                 return false;
             }
 
-            // Pick up a completion written to onboarding-state.v1.json by another
+            // Pick up a Wave 33 completion written to onboarding-state.v1.json by another
             // coordinator (for example SmokeMailboxSeeder) before checking legacy v2.
             var diskV1 = stateStore.Load();
-            if (diskV1.OnboardingCompleted)
+            if (diskV1.OnboardingCompleted
+                && !InnvtOnboardingState.RequiresInitialTermsAcceptance(diskV1.TermsAcceptedVersion))
             {
                 gate = new InnvtOnboardingGate(stateStore);
                 return true;
             }
 
-            if (!TryReadLegacyCompletedTimestamp(platformServices.Paths.ConfigDirectory, out var updatedAt))
+            if (current.OnboardingCompleted || !TryReadLegacyCompletedTimestamp(platformServices.Paths.ConfigDirectory, out var updatedAt))
             {
                 return false;
             }
 
-            // Preserve any backup choice the user may have picked while leaving LastSeenAppVersion null
-            // so upgraded installations still present the one-time What's New benefit sheet once.
-            var prior = gate.CurrentState;
+            // Migrate legacy v2 timestamp/backup metadata with TermsAcceptedVersion = "legacy-v2"
+            // so pre-Wave-33 profiles never bypass Wave 33 visual onboarding & agreement acceptance.
             stateStore.Save(new InnvtOnboardingState
             {
                 SchemaVersion = InnvtOnboardingState.CurrentSchemaVersion,
                 OnboardingCompleted = true,
-                TermsAcceptedVersion = prior.TermsAcceptedVersion ?? "legacy-v2",
-                TermsAcceptedUtc = prior.TermsAcceptedUtc ?? updatedAt ?? DateTimeOffset.UtcNow,
+                TermsAcceptedVersion = "legacy-v2",
+                TermsAcceptedUtc = diskV1.TermsAcceptedUtc ?? updatedAt ?? DateTimeOffset.UtcNow,
                 LastSeenAppVersion = null,
-                BackupProvider = prior.BackupProvider,
-                BackupCustomPath = prior.BackupCustomPath,
-                BackupCadence = prior.BackupCadence,
+                BackupProvider = diskV1.BackupProvider,
+                BackupCustomPath = diskV1.BackupCustomPath,
+                BackupCadence = diskV1.BackupCadence,
             });
 
             gate = new InnvtOnboardingGate(stateStore);
-            return true;
+            return false;
         }
     }
 
@@ -378,7 +401,7 @@ public sealed class TapalOnboardingGateService
                     "Closes cleanly without hanging while keeping mail, rules, and optional local AI private on your device.")
             ],
             technicalReleaseNotes:
-                $"Tapal v{version} adopts Innvt Framework Wave 33 synchronous three-state startup routing (InnvtOnboardingGate + atomic 0600 InnvtOnboardingStateStore), seamless schema v2 onboarding-state.json migration, cross-platform backup destination detection, and unified visual-first onboarding across Desktop and Mobile.");
+                $"Tapal v{version} adopts Innvt Framework Wave 33/34 synchronous startup gating (InnvtStartupGateOverlayHost, calm single-surface InnvtStartupRecoveryHost with collapsed Technical details, atomic 0600 InnvtOnboardingStateStore with ResetForFreshStart()), zero-bypass pre-Wave-33 agreement verification, and cross-platform backup destination detection.");
     }
 
     private static void MigrateLegacyCompletedStateIfNeeded(

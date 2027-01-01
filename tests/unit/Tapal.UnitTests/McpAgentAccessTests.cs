@@ -316,7 +316,7 @@ public sealed class McpAgentAccessTests
             registration.Token,
             CancellationToken.None);
 
-        Assert.Contains("0.5.1-alpha", endpoint.Serialize(initializeResponse!));
+        Assert.Contains("0.5.2-alpha", endpoint.Serialize(initializeResponse!));
         Assert.Contains("mail_accounts", endpoint.Serialize(listResponse!));
         Assert.Contains("Phase 5", endpoint.Serialize(readResponse!));
         Assert.Contains(audit.Snapshot(), entry => entry.ToolName == "tools/list");

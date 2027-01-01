@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Innvt.Framework.Avalonia.Presentation;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -1150,6 +1151,7 @@ public partial class MainWindow : UserControl
                 viewModel.LocalModelFilePickerRequested += OnLocalModelFilePickerRequested;
                 viewModel.PreparedDraftPrivateCopyRequested += OnPreparedDraftPrivateCopyRequested;
                 viewModel.BackupFolderPickerRequested += OnBackupFolderPickerRequested;
+                viewModel.QuitApplicationRequested += OnQuitApplicationRequested;
                 if (backgroundSyncRuntime is BackgroundSyncRuntime actualRuntime)
                     actualRuntime.BindCycleConsumer(envelope, values => ReceiveBackgroundCycleAsync(envelope, values));
                 else if (backgroundSyncRuntime is not null)
@@ -1325,6 +1327,7 @@ public partial class MainWindow : UserControl
                 Attempt(() => owner.LocalModelFilePickerRequested -= OnLocalModelFilePickerRequested);
                 Attempt(() => owner.PreparedDraftPrivateCopyRequested -= OnPreparedDraftPrivateCopyRequested);
                 Attempt(() => owner.BackupFolderPickerRequested -= OnBackupFolderPickerRequested);
+                Attempt(() => owner.QuitApplicationRequested -= OnQuitApplicationRequested);
                 if (ReferenceEquals(backgroundRuntimeViewModel, owner)) backgroundRuntimeViewModel = null;
                 if (backgroundSyncRuntime is BackgroundSyncRuntime actualRuntime)
                     Attempt(() => actualRuntime.ReleaseCycleConsumer(envelope));
@@ -2768,6 +2771,20 @@ public partial class MainWindow : UserControl
         catch (Exception error)
         {
             AppStartupTrace.WriteException("MainWindow.OnBackupFolderPickerRequested failed", error);
+        }
+    }
+
+    private void OnQuitApplicationRequested(object? sender, EventArgs e)
+    {
+        if (global::Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
+            desktop.TryShutdown())
+        {
+            return;
+        }
+
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            window.Close();
         }
     }
 

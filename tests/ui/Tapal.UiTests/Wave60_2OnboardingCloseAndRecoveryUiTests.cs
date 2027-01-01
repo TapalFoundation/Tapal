@@ -4,6 +4,8 @@
 using System.Collections.Concurrent;
 using System.Text;
 using Innvt.Framework.Abstractions.Presentation;
+using Innvt.Framework.Avalonia.Controls;
+using Innvt.Framework.Avalonia.Controls.Onboarding;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Tapal.App.Composition;
@@ -142,6 +144,8 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                     Assert.False(vm.IsStartupComplete);
                     Assert.True(vm.IsMissingEncryptionKeyStartupFailure);
                     Assert.True(vm.CanPreserveAndRebuildLocalMailbox);
+                    Assert.True(vm.IsStartupRecoveryActive);
+                    Assert.Equal(InnvtStartupStage.StartupRecovery, vm.ActiveStartupStage);
                     Assert.True(vm.HasOnboardingStartupStorageAttention);
                     Assert.True(vm.IsOnboardingOpen);
                     Assert.Equal("Archive & Start Fresh", vm.LocalStoreRecoveryActionLabel);
@@ -152,22 +156,29 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                     Assert.True(vm.IsFinishOnboardingStep);
                     Assert.True(vm.HasOnboardingStartupStorageAttention);
 
-                    await vm.NextOnboardingCommand.ExecuteAsync(null);
-                    Assert.False(vm.IsOnboardingOpen);
-                    Assert.Equal(OnboardingState.Completed, vm.CurrentOnboardingState);
-                    Assert.False(vm.HasOnboardingSaveFeedback);
-                    Assert.False(vm.HasOnboardingStartupStorageAttention);
-                    Assert.True(vm.CanPreserveAndRebuildLocalMailbox);
-
                     vm.RequestLocalStoreRecoveryCommand.Execute(null);
                     Assert.True(vm.IsLocalStoreRecoveryConfirmationOpen);
                     await vm.ConfirmLocalStoreRecoveryCommand.ExecuteAsync(null);
 
                     Assert.True(vm.IsStartupComplete);
+                    Assert.False(vm.IsStartupRecoveryActive);
                     Assert.False(vm.IsMissingEncryptionKeyStartupFailure);
                     Assert.False(vm.IsLocalStoreRecoveryConfirmationOpen);
                     Assert.False(vm.HasOnboardingStartupStorageAttention);
                     Assert.False(vm.CanPreserveAndRebuildLocalMailbox);
+                    Assert.True(vm.IsOnboardingOpen);
+                    Assert.Equal(OnboardingState.Active, vm.CurrentOnboardingState);
+                    Assert.Equal(InnvtOnboardingStep.Welcome, vm.OnboardingFlowStep);
+                    Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, vm.ActiveStartupStage);
+
+                    await vm.NextOnboardingCommand.ExecuteAsync(null);
+                    await vm.SkipOnboardingStepCommand.ExecuteAsync(null);
+                    await vm.SkipOnboardingStepCommand.ExecuteAsync(null);
+                    await vm.NextOnboardingCommand.ExecuteAsync(null);
+                    Assert.False(vm.IsOnboardingOpen);
+                    Assert.Equal(OnboardingState.Completed, vm.CurrentOnboardingState);
+                    Assert.False(vm.HasOnboardingSaveFeedback);
+                    Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
                 });
 
                 var archives = Directory.GetDirectories(
@@ -191,7 +202,8 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
                 Directory.Delete(rootB, recursive: true);
         }
 
-        // Case C: Missing-key legacy profile with pre-existing completed onboarding skips onboarding wizard cleanly.
+        // Case C: Missing-key legacy profile with pre-Wave-33 completed onboarding does NOT bypass Wave 33 onboarding,
+        // and recovers into persistent Wave 33 visual onboarding via Archive & Start Fresh.
         var rootC = Directory.CreateTempSubdirectory("tapal-w602-missing-completed-").FullName;
         try
         {
@@ -211,9 +223,11 @@ public sealed class Wave60_2OnboardingCloseAndRecoveryUiTests
 
                 await TestLiveUiDispatcher.InvokeAsync(() =>
                 {
-                    Assert.False(vm.IsOnboardingOpen);
-                    Assert.Equal(OnboardingState.Completed, vm.CurrentOnboardingState);
+                    Assert.True(vm.IsOnboardingOpen);
+                    Assert.Equal(OnboardingState.Active, vm.CurrentOnboardingState);
                     Assert.False(vm.IsStartupComplete);
+                    Assert.True(vm.IsStartupRecoveryActive);
+                    Assert.Equal(InnvtStartupStage.StartupRecovery, vm.ActiveStartupStage);
                     Assert.True(vm.IsMissingEncryptionKeyStartupFailure);
                     Assert.True(vm.CanPreserveAndRebuildLocalMailbox);
                     return true;

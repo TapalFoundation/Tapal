@@ -97,7 +97,7 @@ public sealed class TapalReleaseLifecycleStatusService
         }
 
         var version = assembly.GetName().Version;
-        return version is null ? "0.5.1" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+        return version is null ? "0.5.2" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
     }
 
     public TapalReleaseLifecycleStatusSnapshot CaptureStatusSnapshot(

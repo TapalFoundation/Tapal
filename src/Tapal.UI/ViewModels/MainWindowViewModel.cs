@@ -9860,6 +9860,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         if (current?.Invoke() == false) return;
         OnPropertyChanged(nameof(HasOnboardingStartupStorageAttention));
         if (current?.Invoke() == false) return;
+        NotifyStartupRecoveryPresentationChanged(current);
+        if (current?.Invoke() == false) return;
         OnPropertyChanged(nameof(HasCoachMarks));
         if (current?.Invoke() == false) return;
         OnPropertyChanged(nameof(OnboardingSetupProgressItems));
@@ -12342,6 +12344,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         }
         catch (Exception exception)
         {
+            isLocalStoreRecoveryBusy = false;
+            NotifyStartupRecoveryPresentationChanged();
             attempt.BodyFailure ??= exception;
             if (!disposed && !startupShutdownRequested)
                 await PresentDeferredStartupFailureAsync(attempt,
@@ -12419,6 +12423,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
                             // Consume this exact confirmation before callbacks. Equal
                             // Request/Cancel actions still advance its original intent.
                             isLocalStoreRecoveryConfirmationOpen = false;
+                            isLocalStoreRecoveryBusy = true;
                             if (!TrySetStartupMailLoadingState(attempt, LoadingStateKind.Loading,
                                     attempt.IsMissingKeyArchiveRecovery
                                         ? "Archiving the unreadable legacy cache and preparing a fresh mailbox..."
@@ -12481,9 +12486,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
                                     startupReplayHeldStage = null;
                             }
                         }
+                        if (attempt.IsMissingKeyArchiveRecovery)
+                        {
+                            ResetOnboardingForFreshStart(result.RecoveryId);
+                        }
                     }
                     catch (Exception error)
                     {
+                        isLocalStoreRecoveryBusy = false;
+                        NotifyStartupRecoveryPresentationChanged();
                         attempt.RecoveryFailure ??= error;
                         throw;
                     }
@@ -12529,6 +12540,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
             AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: smoke-data check completed.");
             await YieldStartupDispatcherAsync(cancellationToken);
             await RestoreOnboardingStateAsync(attempt, cancellationToken);
+            isLocalStoreRecoveryBusy = false;
+            NotifyStartupRecoveryPresentationChanged();
             AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: onboarding state restored.");
             await YieldStartupDispatcherAsync(cancellationToken);
             await LoadPersistedAgentAuditAsync(cancellationToken);
@@ -12536,13 +12549,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            isLocalStoreRecoveryBusy = false;
+            NotifyStartupRecoveryPresentationChanged();
             return;
         }
         catch (Exception exception) when (
             exception is not StartupAdmissionHeldException && IsStartupStorageFailure(exception))
         {
+            isLocalStoreRecoveryBusy = false;
             if (cancellationToken.IsCancellationRequested)
+            {
+                NotifyStartupRecoveryPresentationChanged();
                 return;
+            }
             attempt.BodyFailure ??= exception;
             startupStorageFailure = exception as LocalStoreFailureException;
             isMissingEncryptionKeyStartupFailure = SqliteLocalMailStore.IsMissingMailboxEncryptionKeyException(exception);
@@ -12576,6 +12595,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         }
         catch (Exception exception)
         {
+            isLocalStoreRecoveryBusy = false;
+            NotifyStartupRecoveryPresentationChanged();
             attempt.BodyFailure ??= exception;
             // Present the actual first-frame fault through its original owner.
             // A failed presentation retains its separate bounded diagnostic.
@@ -12950,6 +12971,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
             return;
         }
         var archiveMissingKey = isMissingEncryptionKeyStartupFailure;
+        isLocalStoreRecoveryBusy = true;
         MailLoading.SetLoading(archiveMissingKey
             ? "Archiving the unreadable legacy cache and preparing a fresh mailbox..."
             : "Preserving the damaged cache and preparing a fresh mailbox...");
@@ -12962,6 +12984,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
             startupStorageFailure = null;
             isMissingEncryptionKeyStartupFailure = false;
             isLocalStoreRecoveryConfirmationOpen = false;
+            if (archiveMissingKey)
+            {
+                ResetOnboardingForFreshStart(result.RecoveryId);
+            }
+            isLocalStoreRecoveryBusy = false;
             StatusText = archiveMissingKey
                 ? "Old local cache archived; fresh encrypted mailbox ready"
                 : "Local mailbox cache preserved";
@@ -12977,6 +13004,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         }
         catch (Exception exception) when (IsStartupStorageFailure(exception))
         {
+            isLocalStoreRecoveryBusy = false;
             startupStorageFailure = exception as LocalStoreFailureException;
             isMissingEncryptionKeyStartupFailure = SqliteLocalMailStore.IsMissingMailboxEncryptionKeyException(exception);
             isLocalStoreRecoveryConfirmationOpen = false;
@@ -13010,6 +13038,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         OnPropertyChanged(nameof(LocalStoreRecoveryConfirmButtonLabel));
         if (owns?.Invoke() == false) return;
         OnPropertyChanged(nameof(LocalStoreRecoveryConfirmationDetail));
+        NotifyStartupRecoveryPresentationChanged(owns);
     }
 
     public static string DescribeStartupFailure(Exception exception)
@@ -23368,30 +23397,35 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
             // restored choices may be applied. Consent is never relabeled.
             if (original.PrivacyRevision == 0 &&
                 !ApplyRestoredPrivacyChoices(persisted?.PrivacyChoices ?? PersistedPrivacyChoices.Defaults, original)) return false;
-            if (persisted is null || !string.Equals(persisted.State, "completed", StringComparison.OrdinalIgnoreCase))
-            {
-                if (tapalOnboardingGate.CurrentState.OnboardingCompleted)
-                {
-                    return SetOnboardingStateOwned(original, OnboardingState.Completed) &&
-                        SetOnboardingNavigationOwned(original, ref isOnboardingOpen, false, nameof(IsOnboardingOpen));
-                }
 
-                return SetOnboardingStateOwned(original, OnboardingState.Active) &&
-                    SetOnboardingNavigationOwned(original, ref isOnboardingOpen, true, nameof(IsOnboardingOpen));
-            }
-            if (!Current()) return false;
-            RecordOnboardingProgress(original, () =>
+            _ = tapalOnboardingGate.TrySyncLegacyCompletedFromDisk();
+            var startupRoute = tapalOnboardingGate.EvaluateStartupRoute();
+            if (startupRoute == Innvt.Framework.Abstractions.Onboarding.InnvtStartupRouteDecision.FirstTimeOnboarding)
             {
-                completedOnboardingStepIds.Clear();
-                skippedOnboardingStepIds.Clear();
-                foreach (var stepId in persisted.CompletedStepIds) completedOnboardingStepIds.Add(stepId);
-                foreach (var stepId in persisted.SkippedStepIds) skippedOnboardingStepIds.Add(stepId);
-            });
+                OnboardingFlowStep = Innvt.Framework.Avalonia.Controls.InnvtOnboardingStep.Welcome;
+                IsWhatsNewDialogOpen = false;
+                if (onboardingStepIndex != 0 && !SetOnboardingStepOwned(original, 0)) return false;
+                if (!SetOnboardingStateOwned(original, OnboardingState.Active) ||
+                    !SetOnboardingNavigationOwned(original, ref isOnboardingOpen, true, nameof(IsOnboardingOpen))) return false;
+                NotifyOnboardingProgressChanged();
+                return Current();
+            }
+
+            if (persisted is not null && string.Equals(persisted.State, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Current()) return false;
+                RecordOnboardingProgress(original, () =>
+                {
+                    completedOnboardingStepIds.Clear();
+                    skippedOnboardingStepIds.Clear();
+                    foreach (var stepId in persisted.CompletedStepIds) completedOnboardingStepIds.Add(stepId);
+                    foreach (var stepId in persisted.SkippedStepIds) skippedOnboardingStepIds.Add(stepId);
+                });
+            }
+
             if (!SetOnboardingStateOwned(original, OnboardingState.Completed) ||
                 !SetOnboardingNavigationOwned(original, ref isOnboardingOpen, false, nameof(IsOnboardingOpen))) return false;
-            _ = tapalOnboardingGate.TrySyncLegacyCompletedFromDisk();
-            if (tapalOnboardingGate.EvaluateStartupRoute() == Innvt.Framework.Abstractions.Onboarding.InnvtStartupRouteDecision.WhatsNewUpdate)
-                IsWhatsNewDialogOpen = true;
+            IsWhatsNewDialogOpen = startupRoute == Innvt.Framework.Abstractions.Onboarding.InnvtStartupRouteDecision.WhatsNewUpdate;
             NotifyOnboardingProgressChanged();
             return Current();
         }, originalContinuation: () => OwnsOnboardingSource(original), preserveCallbackFailure: true);

@@ -7,6 +7,7 @@
         xmlns:subscriptions="using:Tapal.App.Features.Mail.Subscriptions"
         xmlns:vacation="using:Tapal.App.Features.Mail.Vacation"
         xmlns:innvt="using:Innvt.Framework.Avalonia.Controls"
+        xmlns:innvtOnb="using:Innvt.Framework.Avalonia.Controls.Onboarding"
         xmlns:controls="using:Tapal.App.Controls"
         xmlns:design="using:Innvt.Framework.Design"
         xmlns:imap="using:Tapal.Providers.ImapSmtp.Configuration"
@@ -788,6 +789,67 @@
           Classes.DarkTheme="{Binding IsDarkSurfaceTheme}"
           Classes.ReducedMotion="{Binding IsReducedMotionEnabled}"
           Classes.HighContrast="{Binding IsHighContrastEnabled}">
+        <innvtOnb:InnvtStartupGateOverlayHost Name="TapalStartupGateOverlayHost"
+                                              Grid.Row="0"
+                                              ActiveStage="{Binding ActiveStartupStage}">
+            <innvtOnb:InnvtStartupGateOverlayHost.StartupRecoveryContent>
+                <Grid Name="StartupRecoveryWorkspace"
+                      Classes="OnboardingWorkspace LiquidWelcomeWorkspace"
+                      Tag="WindowDragBackground"
+                      PointerPressed="OnWindowDragRegionPointerPressed">
+                    <Border Classes="LiquidAmbientOrbPrimary"
+                            Width="360"
+                            Height="360"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="-120,-110,0,0"
+                            IsHitTestVisible="False"/>
+                    <Border Classes="LiquidAmbientOrbSecondary"
+                            Width="320"
+                            Height="320"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,-90,-100"
+                            IsHitTestVisible="False"/>
+                    <innvt:InnvtStartupRecoveryHost Name="TapalStartupRecoveryHost"
+                                                    AppDisplayName="Tapal"
+                                                    Reason="{Binding StartupRecoveryReason}"
+                                                    ErrorTitle="{Binding StartupRecoveryTitle}"
+                                                    ErrorSummary="{Binding StartupRecoverySummary}"
+                                                    DetailDiagnostics="{Binding StartupRecoveryTechnicalDetails}"
+                                                    ArchiveDestinationPreview="your local Tapal recovery folder"
+                                                    CanRetry="{Binding CanRetryLocalMailbox}"
+                                                    CanMigrateLegacyKey="False"
+                                                    CanArchiveAndStartFresh="{Binding CanPreserveAndRebuildLocalMailbox}"
+                                                    IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
+                                                    IsBusy="{Binding IsStartupRecoveryBusy}"
+                                                    BusyMessage="{Binding StartupRecoveryBusyMessage}"
+                                                    RetryCommand="{Binding RetryLocalMailboxCommand}"
+                                                    ArchiveAndStartFreshCommand="{Binding ExecuteStartupArchiveAndStartFreshCommand}"
+                                                    QuitCommand="{Binding QuitApplicationCommand}"
+                                                    HorizontalAlignment="Stretch"
+                                                    VerticalAlignment="Stretch">
+                        <innvt:InnvtStartupRecoveryHost.LogoContent>
+                            <Border Width="44"
+                                    Height="44"
+                                    CornerRadius="12"
+                                    Background="{DynamicResource InnvtRaisedSurfaceBrush}"
+                                    BorderBrush="{DynamicResource InnvtBorderBrush}"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Center">
+                                <Image Source="avares://Tapal.App/Assets/tapal-bird.png"
+                                       Width="30"
+                                       Height="30"
+                                       Stretch="Uniform"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       RenderOptions.BitmapInterpolationMode="HighQuality"/>
+                            </Border>
+                        </innvt:InnvtStartupRecoveryHost.LogoContent>
+                    </innvt:InnvtStartupRecoveryHost>
+                </Grid>
+            </innvtOnb:InnvtStartupGateOverlayHost.StartupRecoveryContent>
+            <innvtOnb:InnvtStartupGateOverlayHost.OnboardingContent>
         <Grid Name="OnboardingWorkspace"
               Classes="OnboardingWorkspace LiquidWelcomeWorkspace"
               IsVisible="{Binding IsOnboardingWizardOpen}"
@@ -1386,46 +1448,6 @@
                                                        TextWrapping="Wrap"
                                                        AutomationProperties.Name="{Binding OnboardingSaveFeedback}"/>
                                         </Border>
-                                        <Border Classes="SetupRecoveryCard"
-                                                IsVisible="{Binding HasOnboardingStartupStorageAttention}">
-                                            <StackPanel Spacing="8">
-                                                <TextBlock Text="Local mailbox needs attention" Classes="PanelTitle"/>
-                                                <TextBlock Text="{Binding MailLoading.Detail}"
-                                                           Classes="InspectorRowDetail"
-                                                           TextWrapping="Wrap"/>
-                                                <WrapPanel Orientation="Horizontal">
-                                                    <Button Content="{Binding LocalStoreRecoveryActionLabel}"
-                                                            Classes="InlineMailButton AccentInlineButton"
-                                                            Margin="0,0,8,4"
-                                                            Command="{Binding RequestLocalStoreRecoveryCommand}"
-                                                            AutomationProperties.Name="{Binding LocalStoreRecoveryActionLabel}"/>
-                                                    <Button Content="{Binding ShellLocalization.Common[retry].Value.Text}"
-                                                            Classes="InlineMailButton"
-                                                            Margin="0,0,8,4"
-                                                            IsVisible="{Binding CanRetryLocalMailbox}"
-                                                            Command="{Binding RetryLocalMailboxCommand}"/>
-                                                </WrapPanel>
-                                                <StackPanel IsVisible="{Binding IsLocalStoreRecoveryConfirmationOpen}"
-                                                            Spacing="6">
-                                                    <TextBlock Text="{Binding LocalStoreRecoveryConfirmationTitle}"
-                                                               Classes="InspectorRowTitle"/>
-                                                    <TextBlock Text="{Binding LocalStoreRecoveryConfirmationDetail}"
-                                                               Classes="InspectorRowDetail"
-                                                               TextWrapping="Wrap"/>
-                                                    <WrapPanel Orientation="Horizontal">
-                                                        <Button Content="{Binding LocalStoreRecoveryConfirmButtonLabel}"
-                                                                Classes="InlineMailButton AccentInlineButton"
-                                                                Margin="0,0,8,4"
-                                                                Command="{Binding ConfirmLocalStoreRecoveryCommand}"
-                                                                AutomationProperties.Name="{Binding LocalStoreRecoveryConfirmButtonLabel}"/>
-                                                        <Button Content="Cancel"
-                                                                Classes="InlineMailButton"
-                                                                Margin="0,0,8,4"
-                                                                Command="{Binding CancelLocalStoreRecoveryCommand}"/>
-                                                    </WrapPanel>
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </Border>
                                     </StackPanel>
                                 </Border>
                                     </StackPanel>
@@ -1480,7 +1502,54 @@
             </Border>
 
         </Grid>
-
+            </innvtOnb:InnvtStartupGateOverlayHost.OnboardingContent>
+            <innvtOnb:InnvtStartupGateOverlayHost.WhatsNewContent>
+                <Grid Name="WhatsNewWorkspace"
+                      Classes="OnboardingWorkspace LiquidWelcomeWorkspace"
+                      Tag="WindowDragBackground"
+                      PointerPressed="OnWindowDragRegionPointerPressed">
+                    <Border Classes="LiquidAmbientOrbPrimary"
+                            Width="360"
+                            Height="360"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="-120,-110,0,0"
+                            IsHitTestVisible="False"/>
+                    <Border Classes="LiquidAmbientOrbSecondary"
+                            Width="320"
+                            Height="320"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,-90,-100"
+                            IsHitTestVisible="False"/>
+                    <innvt:InnvtWhatsNewDialog Name="TapalWhatsNewDialog"
+                                               IsVisible="{Binding IsWhatsNewDialogOpen}"
+                                               AppDisplayName="Tapal"
+                                               Release="{Binding CurrentWhatsNewRelease}"
+                                               IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
+                                               IsReducedMotion="{Binding IsReducedMotionEnabled}"
+                                               ContinueCommand="{Binding DismissWhatsNewCommand}">
+                        <innvt:InnvtWhatsNewDialog.LogoContent>
+                            <Border Width="60"
+                                    Height="60"
+                                    CornerRadius="16"
+                                    Background="{DynamicResource InnvtRaisedSurfaceBrush}"
+                                    BorderBrush="{DynamicResource InnvtBorderBrush}"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Center">
+                                <Image Source="avares://Tapal.App/Assets/tapal-bird.png"
+                                       Width="40"
+                                       Height="40"
+                                       Stretch="Uniform"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       RenderOptions.BitmapInterpolationMode="HighQuality"/>
+                            </Border>
+                        </innvt:InnvtWhatsNewDialog.LogoContent>
+                    </innvt:InnvtWhatsNewDialog>
+                </Grid>
+            </innvtOnb:InnvtStartupGateOverlayHost.WhatsNewContent>
+            <innvtOnb:InnvtStartupGateOverlayHost.WorkspaceContent>
         <innvt:DeferredContentControl IsActive="{Binding IsMailWorkspaceVisible}"
                                       IsVisible="{Binding IsMailWorkspaceVisible}"
                                       HorizontalContentAlignment="Stretch"
@@ -2887,39 +2956,19 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Grid.RowSpan="2" Classes="MailEmptyState" IsVisible="{Binding IsMailErrorState}">
+                        <Border Grid.RowSpan="2" Classes="MailEmptyState">
+                            <Border.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="IsMailErrorState"/>
+                                    <Binding Path="IsInitialized"/>
+                                </MultiBinding>
+                            </Border.IsVisible>
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="300">
                                 <TextBlock Text="Mailbox needs attention" Classes="EmptyStateTitle" HorizontalAlignment="Center"/>
                                 <TextBlock Text="{Binding MailLoading.Detail}" Classes="EmptyStateText" TextWrapping="Wrap" TextAlignment="Center"/>
                                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                                     <Button Content="{Binding ShellLocalization.Common[retry].Value.Text}" Classes="InlineMailButton AccentInlineButton" IsVisible="{Binding CanRetryLocalMailbox}" Command="{Binding RetryLocalMailboxCommand}"/>
-                                    <Button Content="{Binding LocalStoreRecoveryActionLabel}"
-                                            Classes="InlineMailButton"
-                                            IsVisible="{Binding CanPreserveAndRebuildLocalMailbox}"
-                                            Command="{Binding RequestLocalStoreRecoveryCommand}"
-                                            AutomationProperties.Name="Preserve and rebuild local mailbox cache"
-                                            AutomationProperties.HelpText="Opens a separate confirmation before preserving the damaged or unreadable cache and creating a fresh local cache."/>
                                     <Button Content="Settings" Classes="InlineMailButton" Command="{Binding OpenSettingsCompanionCommand}"/>
-                                </StackPanel>
-                                <StackPanel IsVisible="{Binding IsLocalStoreRecoveryConfirmationOpen}"
-                                            Spacing="8"
-                                            MaxWidth="300">
-                                    <TextBlock Text="{Binding LocalStoreRecoveryConfirmationTitle}"
-                                               Classes="EmptyStateTitle"
-                                               TextAlignment="Center"/>
-                                    <TextBlock Text="{Binding LocalStoreRecoveryConfirmationDetail}"
-                                               Classes="EmptyStateText"
-                                               TextWrapping="Wrap"
-                                               TextAlignment="Center"/>
-                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                        <Button Content="{Binding LocalStoreRecoveryConfirmButtonLabel}"
-                                                Classes="InlineMailButton AccentInlineButton"
-                                                Command="{Binding ConfirmLocalStoreRecoveryCommand}"
-                                                AutomationProperties.Name="Confirm preserve and rebuild local mailbox cache"/>
-                                        <Button Content="Cancel"
-                                                Classes="InlineMailButton"
-                                                Command="{Binding CancelLocalStoreRecoveryCommand}"/>
-                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -3631,20 +3680,6 @@
                                     </MultiBinding>
                                 </Classes.innvt-loading-progress>
                             </ProgressBar>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Classes="MailEmptyState">
-                        <Border.IsVisible>
-                            <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="IsMailErrorState"/>
-                                <Binding Path="!HasOpenedReaderContext"/>
-                            </MultiBinding>
-                        </Border.IsVisible>
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="360">
-                            <TextBlock Text="Mail cannot load" Classes="EmptyStateTitle" HorizontalAlignment="Center"/>
-                            <TextBlock Text="{Binding MailLoading.Detail}" Classes="EmptyStateText" TextWrapping="Wrap" TextAlignment="Center"/>
-                            <Button Content="{Binding ShellLocalization.Common[retry].Value.Text}" Classes="InlineMailButton AccentInlineButton" HorizontalAlignment="Center" IsVisible="{Binding CanRetryLocalMailbox}" Command="{Binding RetryLocalMailboxCommand}"/>
                         </StackPanel>
                     </Border>
 
@@ -7735,10 +7770,10 @@
                                         <TextBlock Text="{Binding BackupPreferenceSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
                                         <WrapPanel ItemSpacing="8" LineSpacing="8">
                                             <Button Name="ShowWhatsNewButton"
-                                                    Content="What's New in Tapal v0.5.1"
+                                                    Content="What's New in Tapal v0.5.2"
                                                     Classes="InlineMailButton"
                                                     Command="{Binding ShowWhatsNewCommand}"
-                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.1"/>
+                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.2"/>
                                             <Button Name="ReplayWelcomeSetupButton"
                                                     Content="Replay Welcome &amp; Backup Setup"
                                                     Classes="InlineMailButton"
@@ -11997,6 +12032,8 @@
             </DataTemplate>
           </innvt:DeferredContentControl.DeferredTemplate>
         </innvt:DeferredContentControl>
+            </innvtOnb:InnvtStartupGateOverlayHost.WorkspaceContent>
+        </innvtOnb:InnvtStartupGateOverlayHost>
         <Grid Grid.Row="0"
               ZIndex="20"
               Background="{StaticResource TapalBrushModalScrim}"
@@ -12422,33 +12459,5 @@
             </Border.IsVisible>
             <subscriptions:ObservedMailingListsView/>
         </Border>
-        <innvt:InnvtWhatsNewDialog Name="TapalWhatsNewDialog"
-                                   Grid.RowSpan="8"
-                                   Grid.ColumnSpan="8"
-                                   ZIndex="60"
-                                   IsVisible="{Binding IsWhatsNewDialogOpen}"
-                                   AppDisplayName="Tapal"
-                                   Release="{Binding CurrentWhatsNewRelease}"
-                                   IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
-                                   IsReducedMotion="{Binding IsReducedMotionEnabled}"
-                                   ContinueCommand="{Binding DismissWhatsNewCommand}">
-            <innvt:InnvtWhatsNewDialog.LogoContent>
-                <Border Width="60"
-                        Height="60"
-                        CornerRadius="16"
-                        Background="{DynamicResource InnvtRaisedSurfaceBrush}"
-                        BorderBrush="{DynamicResource InnvtBorderBrush}"
-                        BorderThickness="1"
-                        HorizontalAlignment="Center">
-                    <Image Source="avares://Tapal.App/Assets/tapal-bird.png"
-                           Width="40"
-                           Height="40"
-                           Stretch="Uniform"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           RenderOptions.BitmapInterpolationMode="HighQuality"/>
-                </Border>
-            </innvt:InnvtWhatsNewDialog.LogoContent>
-        </innvt:InnvtWhatsNewDialog>
     </Grid>
 </UserControl>

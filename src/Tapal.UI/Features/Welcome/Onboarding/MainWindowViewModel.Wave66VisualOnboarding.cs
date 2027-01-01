@@ -2,9 +2,13 @@
 // Copyright (c) 2026 Tapal Foundation contributors.
 
 using CommunityToolkit.Mvvm.Input;
+using Innvt.Framework.Abstractions.Lifecycle;
 using Innvt.Framework.Abstractions.Onboarding;
 using Innvt.Framework.Avalonia.Controls;
+using Innvt.Framework.Avalonia.Controls.Onboarding;
+using Tapal.App.Diagnostics;
 using Tapal.App.Services;
+using Tapal.Data.Store;
 
 namespace Tapal.App.ViewModels;
 
@@ -15,9 +19,11 @@ public sealed partial class MainWindowViewModel
     private string? backupCustomPath;
     private InnvtBackupCadence selectedBackupCadence = InnvtBackupCadence.Daily;
     private bool isWhatsNewDialogOpen;
+    private bool isLocalStoreRecoveryBusy;
     private string backupDestinationStatus = "Encrypted on this device until you choose another destination.";
 
     public event EventHandler? BackupFolderPickerRequested;
+    public event EventHandler? QuitApplicationRequested;
 
     public InnvtOnboardingStep OnboardingFlowStep
     {
@@ -78,8 +84,74 @@ public sealed partial class MainWindowViewModel
     public bool IsWhatsNewDialogOpen
     {
         get => isWhatsNewDialogOpen;
-        set => SetProperty(ref isWhatsNewDialogOpen, value);
+        set
+        {
+            if (SetProperty(ref isWhatsNewDialogOpen, value))
+            {
+                OnPropertyChanged(nameof(ActiveStartupStage));
+            }
+        }
     }
+
+    public bool IsStartupRecoveryActive => !initialized && (MailLoading.IsError || isLocalStoreRecoveryBusy);
+
+    public bool IsInitializedMailErrorState => initialized && MailLoading.IsError;
+
+    public InnvtStartupStage ActiveStartupStage =>
+        IsStartupRecoveryActive
+            ? InnvtStartupStage.StartupRecovery
+            : IsOnboardingWizardOpen
+                ? InnvtStartupStage.FirstTimeOnboarding
+                : IsWhatsNewDialogOpen
+                    ? InnvtStartupStage.WhatsNew
+                    : InnvtStartupStage.Workspace;
+
+    public bool IsStartupRecoveryBusy => !initialized && isLocalStoreRecoveryBusy;
+
+    public string StartupRecoveryBusyMessage =>
+        IsStartupRecoveryBusy ? MailLoading.Detail : string.Empty;
+
+    public InnvtStartupRecoveryReason StartupRecoveryReason
+    {
+        get
+        {
+            if (isMissingEncryptionKeyStartupFailure)
+            {
+                return InnvtStartupRecoveryReason.KeychainUnavailable;
+            }
+
+            if (startupStorageFailure?.Kind == LocalStoreFailureKind.Corrupt)
+            {
+                return InnvtStartupRecoveryReason.ProfileCorruptOrLocked;
+            }
+
+            var detail = MailLoading.Detail ?? string.Empty;
+            if (detail.Contains("Keychain", StringComparison.OrdinalIgnoreCase) ||
+                detail.Contains("secure store", StringComparison.OrdinalIgnoreCase))
+            {
+                return InnvtStartupRecoveryReason.KeychainUnavailable;
+            }
+
+            return InnvtStartupRecoveryReason.UnknownStartupFailure;
+        }
+    }
+
+    public string StartupRecoveryTitle =>
+        isMissingEncryptionKeyStartupFailure
+            ? "Your mailbox needs a fresh start"
+            : startupStorageFailure?.Kind == LocalStoreFailureKind.Corrupt
+                ? "Your local mailbox needs recovery"
+                : "We couldn't open your local mailbox";
+
+    public string StartupRecoverySummary =>
+        isMissingEncryptionKeyStartupFailure
+            ? "Tapal found an older local mailbox from a previous build. Your existing files will be safely backed up before starting fresh."
+            : startupStorageFailure?.Kind == LocalStoreFailureKind.Corrupt
+                ? "Tapal couldn't open the local mailbox cache. Your existing files are untouched and will be safely backed up before rebuilding."
+                : "Your saved files haven't been changed. Try again, or expand technical details below.";
+
+    public string StartupRecoveryTechnicalDetails =>
+        IsStartupRecoveryActive ? MailLoading.Detail : string.Empty;
 
     public InnvtWhatsNewRelease CurrentWhatsNewRelease =>
         TapalOnboardingGateService.CurrentWhatsNewRelease;
@@ -264,6 +336,106 @@ public sealed partial class MainWindowViewModel
             SelectedBackupProvider,
             SelectedBackupProvider == InnvtBackupProvider.CustomFolder ? BackupCustomPath?.Trim() : null,
             SelectedBackupCadence);
+    }
+
+    [RelayCommand]
+    private void QuitApplication() => QuitApplicationRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    private async Task ExecuteStartupArchiveAndStartFreshAsync()
+    {
+        if (!CanPreserveAndRebuildLocalMailbox)
+        {
+            return;
+        }
+
+        if (!isLocalStoreRecoveryConfirmationOpen)
+        {
+            RequestLocalStoreRecovery();
+        }
+
+        await ConfirmLocalStoreRecoveryAsync();
+    }
+
+    private void NotifyStartupRecoveryPresentationChanged(Func<bool>? owns = null)
+    {
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(IsStartupRecoveryActive));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(IsInitializedMailErrorState));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(ActiveStartupStage));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(IsStartupRecoveryBusy));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(StartupRecoveryBusyMessage));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(StartupRecoveryReason));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(StartupRecoveryTitle));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(StartupRecoverySummary));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(StartupRecoveryTechnicalDetails));
+    }
+
+    private void ResetOnboardingForFreshStart(string? recoveryId)
+    {
+        tapalOnboardingGate.ResetForFreshStart();
+
+        // Safely archive any pre-Wave-33 onboarding-state.json alongside the recovery snapshot
+        // so RestoreOnboardingStateAsync sees a clean fresh-start state without deleting user files.
+        var configDir = platformServices.Paths.ConfigDirectory;
+        if (!string.IsNullOrWhiteSpace(configDir))
+        {
+            var legacyStatePath = Path.Combine(configDir, "onboarding-state.json");
+            try
+            {
+                if (File.Exists(legacyStatePath) &&
+                    (File.GetAttributes(legacyStatePath) & FileAttributes.ReparsePoint) == 0)
+                {
+                    var folderName = string.IsNullOrWhiteSpace(recoveryId)
+                        ? $"legacy-key-archive-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}"
+                        : recoveryId;
+                    var configArchiveDir = Path.Combine(
+                        platformServices.Paths.DataDirectory,
+                        "recovery",
+                        folderName,
+                        "config");
+                    Directory.CreateDirectory(configArchiveDir);
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        File.SetUnixFileMode(
+                            configArchiveDir,
+                            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                    }
+
+                    var archivedPath = Path.Combine(configArchiveDir, "onboarding-state.json");
+                    try
+                    {
+                        File.Move(legacyStatePath, archivedPath, overwrite: true);
+                    }
+                    catch (IOException)
+                    {
+                        File.Copy(legacyStatePath, archivedPath, overwrite: true);
+                        File.Delete(legacyStatePath);
+                    }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                AppStartupTrace.WriteException("MainWindowViewModel: archiving legacy onboarding state failed", error);
+            }
+        }
+
+        completedOnboardingStepIds.Clear();
+        skippedOnboardingStepIds.Clear();
+        SelectedBackupProvider = InnvtBackupProvider.LocalOnly;
+        BackupCustomPath = null;
+        SelectedBackupCadence = InnvtBackupCadence.Daily;
+        OnboardingFlowStep = InnvtOnboardingStep.Welcome;
+        IsWhatsNewDialogOpen = false;
+        BackupDestinationStatus = "Encrypted on this device until you choose another destination.";
     }
 
     private void CompleteWave33OnboardingGate()

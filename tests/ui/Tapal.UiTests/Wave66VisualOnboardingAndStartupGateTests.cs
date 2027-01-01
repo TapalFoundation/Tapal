@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Tapal Foundation contributors.
 
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.LogicalTree;
+using Microsoft.Data.Sqlite;
+using Innvt.Framework.Abstractions.Lifecycle;
 using Innvt.Framework.Abstractions.Onboarding;
 using Innvt.Framework.Avalonia.Controls;
+using Innvt.Framework.Avalonia.Controls.Onboarding;
 using Innvt.Framework.Contracts.Crypto;
 using Innvt.Framework.Core.Onboarding;
 using Microsoft.Extensions.DependencyInjection;
@@ -39,7 +46,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 platform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.1");
+                "0.5.2");
 
             var legacyPath = Path.Combine(platform.Paths.ConfigDirectory, "onboarding-state.json");
             File.WriteAllText(
@@ -110,6 +117,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.False(vm.IsOnboardingWizardOpen);
             Assert.True(vm.IsMailWorkspaceVisible);
             Assert.False(vm.IsWhatsNewDialogOpen);
+            Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
         });
     }
 
@@ -129,6 +137,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.False(vm.IsMailWorkspaceVisible);
             Assert.False(vm.IsWhatsNewDialogOpen);
             Assert.Equal(InnvtOnboardingStep.Welcome, vm.OnboardingFlowStep);
+            Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, vm.ActiveStartupStage);
 
             await vm.InitializeAsync();
             await Task.Delay(50);
@@ -138,11 +147,12 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.False(vm.IsMailWorkspaceVisible);
             Assert.False(vm.IsWhatsNewDialogOpen);
             Assert.Equal(InnvtOnboardingStep.Welcome, vm.OnboardingFlowStep);
+            Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, vm.ActiveStartupStage);
         });
     }
 
     [Fact]
-    public async Task LegacySchemaV2CompletedUpgrade_ShowsWhatsNewOnce_ThenDismissesToWorkspaceReady()
+    public async Task LegacySchemaV2CompletedProfile_DoesNotBypassWave33Onboarding_AndPersistsOnceAccepted()
     {
         await using var fixture = await Wave66TestFixture.CreateAsync(platform =>
         {
@@ -165,7 +175,62 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             var v1Path = Path.Combine(fixture.Platform.Paths.ConfigDirectory, InnvtOnboardingStateStore.DefaultFileName);
             Assert.True(File.Exists(v1Path));
             Assert.True(fixture.GateService.CurrentState.OnboardingCompleted);
-            Assert.Null(fixture.GateService.CurrentState.LastSeenAppVersion);
+            Assert.Equal("legacy-v2", fixture.GateService.CurrentState.TermsAcceptedVersion);
+            Assert.True(InnvtOnboardingState.RequiresInitialTermsAcceptance(fixture.GateService.CurrentState.TermsAcceptedVersion));
+            Assert.False(fixture.GateService.HasCompletedWave33Onboarding);
+            Assert.Equal(InnvtStartupRouteDecision.FirstTimeOnboarding, fixture.GateService.EvaluateStartupRoute());
+
+            var vm = fixture.ViewModel;
+            Assert.True(vm.IsFirstRunOnboardingActive);
+            Assert.True(vm.IsOnboardingWizardOpen);
+            Assert.False(vm.IsMailWorkspaceVisible);
+            Assert.False(vm.IsWhatsNewDialogOpen);
+            Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, vm.ActiveStartupStage);
+
+            await vm.InitializeAsync();
+            await Task.Delay(50);
+
+            Assert.True(vm.IsFirstRunOnboardingActive);
+            Assert.True(vm.IsOnboardingWizardOpen);
+            Assert.False(vm.IsMailWorkspaceVisible);
+            Assert.False(vm.IsWhatsNewDialogOpen);
+            Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, vm.ActiveStartupStage);
+
+            await vm.CompleteVisualOnboardingCommand.ExecuteAsync(
+                new InnvtOnboardingCompletionArgs(
+                    InnvtBackupProvider.LocalOnly,
+                    null,
+                    InnvtBackupCadence.Daily,
+                    TermsAccepted: true));
+
+            Assert.False(vm.IsOnboardingWizardOpen);
+            Assert.True(vm.IsMailWorkspaceVisible);
+            Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
+            Assert.True(fixture.GateService.HasCompletedWave33Onboarding);
+            Assert.Equal(TapalOnboardingGateService.CurrentTermsVersion, fixture.GateService.CurrentState.TermsAcceptedVersion);
+            Assert.Equal(InnvtStartupRouteDecision.WorkspaceReady, new TapalOnboardingGateService(fixture.Platform).EvaluateStartupRoute());
+        });
+    }
+
+    [Fact]
+    public async Task Wave33CompletedUpgradeFromPriorVersion_ShowsWhatsNewOnce_ThenDismissesToWorkspaceReady()
+    {
+        await using var fixture = await Wave66TestFixture.CreateAsync(platform =>
+        {
+            TapalOnboardingGateService.MarkCompletedInConfigDirectory(
+                platform.Paths.ConfigDirectory,
+                InnvtBackupProvider.LocalOnly,
+                InnvtBackupCadence.Daily,
+                "0.5.1");
+        });
+
+        await fixture.OnActorAsync(async () =>
+        {
+            var v1Path = Path.Combine(fixture.Platform.Paths.ConfigDirectory, InnvtOnboardingStateStore.DefaultFileName);
+            Assert.True(File.Exists(v1Path));
+            Assert.True(fixture.GateService.CurrentState.OnboardingCompleted);
+            Assert.True(fixture.GateService.HasCompletedWave33Onboarding);
+            Assert.Equal("0.5.1", fixture.GateService.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WhatsNewUpdate, fixture.GateService.EvaluateStartupRoute());
 
             var vm = fixture.ViewModel;
@@ -173,7 +238,8 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.False(vm.IsOnboardingWizardOpen);
             Assert.True(vm.IsMailWorkspaceVisible);
             Assert.True(vm.IsWhatsNewDialogOpen);
-            Assert.Equal("0.5.1", vm.CurrentWhatsNewRelease.AppVersion);
+            Assert.Equal(InnvtStartupStage.WhatsNew, vm.ActiveStartupStage);
+            Assert.Equal("0.5.2", vm.CurrentWhatsNewRelease.AppVersion);
             Assert.Equal(3, vm.CurrentWhatsNewRelease.Highlights.Count);
 
             await vm.InitializeAsync();
@@ -181,17 +247,174 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.False(vm.IsFirstRunOnboardingActive);
             Assert.True(vm.IsMailWorkspaceVisible);
             Assert.True(vm.IsWhatsNewDialogOpen);
+            Assert.Equal(InnvtStartupStage.WhatsNew, vm.ActiveStartupStage);
 
             vm.DismissWhatsNewCommand.Execute(null);
             Assert.False(vm.IsWhatsNewDialogOpen);
+            Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
 
             var nextGate = new TapalOnboardingGateService(fixture.Platform);
-            Assert.Equal("0.5.1", nextGate.CurrentState.LastSeenAppVersion);
+            Assert.Equal("0.5.2", nextGate.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WorkspaceReady, nextGate.EvaluateStartupRoute());
 
             vm.ShowWhatsNewCommand.Execute(null);
             Assert.True(vm.IsWhatsNewDialogOpen);
+            Assert.Equal(InnvtStartupStage.WhatsNew, vm.ActiveStartupStage);
         });
+    }
+
+    [Fact]
+    public async Task MissingEncryptionKeyLegacyProfile_ShowsSingleCalmRecoverySurface_AndArchiveTransitionOpensWave33Onboarding()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tapal-wave67-recovery-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var seedPlatform = new LocalDevelopmentPlatformServices(root, prefersReducedMotion: false, prefersDarkTheme: false);
+            Directory.CreateDirectory(seedPlatform.Paths.DataDirectory);
+            Directory.CreateDirectory(seedPlatform.Paths.ConfigDirectory);
+            await using (var seedServices = AppCompositionRoot.Build(platformServices: seedPlatform))
+            {
+                await seedServices.GetRequiredService<ILocalMailStore>().InitializeAsync(CancellationToken.None);
+            }
+            SqliteConnection.ClearAllPools();
+
+            Directory.CreateDirectory(Path.Combine(seedPlatform.Paths.DataDirectory, "blobs"));
+            await File.WriteAllTextAsync(Path.Combine(seedPlatform.Paths.DataDirectory, "blobs", "legacy.eml"), "legacy-mail");
+            await File.WriteAllTextAsync(Path.Combine(seedPlatform.Paths.DataDirectory, "local-tasks.db"), "legacy-tasks");
+            await File.WriteAllTextAsync(
+                Path.Combine(seedPlatform.Paths.ConfigDirectory, "onboarding-state.json"),
+                JsonSerializer.Serialize(
+                    new PersistedOnboardingState(
+                        OnboardingStateStore.CurrentSchemaVersion,
+                        "completed",
+                        ["welcome", "account", "privacy", "finish"],
+                        [],
+                        DateTimeOffset.UtcNow,
+                        new PersistedPrivacyChoices(true, true, false, false, false)),
+                    WebJson));
+
+            var isolatedPlatform = new MissingKeyPlatformServices(seedPlatform);
+            TestLiveUiDispatcher.EnsureInitialized();
+            await using var services = await TestLiveUiDispatcher.InvokeAsync(
+                () => AppCompositionRoot.Build(platformServices: isolatedPlatform, liveUiPresentationActor: true));
+            MainWindowViewModel vm = null!;
+            TapalOnboardingGateService gate = null!;
+            await TestLiveUiDispatcher.InvokeAsync(() =>
+            {
+                gate = services.GetRequiredService<TapalOnboardingGateService>();
+                vm = services.GetRequiredService<MainWindowViewModel>();
+                return Task.CompletedTask;
+            });
+
+            try
+            {
+                await TestLiveUiDispatcher.InvokeAsync(vm.InitializeAsync);
+
+                await TestLiveUiDispatcher.InvokeAsync(async () =>
+                {
+                    Assert.False(vm.IsStartupComplete);
+                    Assert.False(vm.IsInitialized);
+                    Assert.True(vm.IsMissingEncryptionKeyStartupFailure);
+                    Assert.True(vm.CanPreserveAndRebuildLocalMailbox);
+                    Assert.True(vm.IsStartupRecoveryActive);
+                    Assert.False(vm.IsInitializedMailErrorState);
+                    Assert.Equal(InnvtStartupStage.StartupRecovery, vm.ActiveStartupStage);
+                    Assert.Equal(InnvtStartupRecoveryReason.KeychainUnavailable, vm.StartupRecoveryReason);
+
+                    // Calm plain-English summary contains zero technical Keychain/SQLCipher jargon.
+                    Assert.DoesNotContain("Keychain", vm.StartupRecoveryTitle, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("Keychain", vm.StartupRecoverySummary, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("SQLCipher", vm.StartupRecoveryTitle, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("SQLCipher", vm.StartupRecoverySummary, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("encryption key", vm.StartupRecoveryTitle, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("encryption key", vm.StartupRecoverySummary, StringComparison.OrdinalIgnoreCase);
+                    Assert.False(string.IsNullOrWhiteSpace(vm.StartupRecoveryTechnicalDetails));
+
+                    // Shared InnvtStartupRecoveryHost keeps Technical details collapsed by default.
+                    var recoveryHost = new InnvtStartupRecoveryHost
+                    {
+                        AppDisplayName = "Tapal",
+                        Reason = vm.StartupRecoveryReason,
+                        ErrorTitle = vm.StartupRecoveryTitle,
+                        ErrorSummary = vm.StartupRecoverySummary,
+                        DetailDiagnostics = vm.StartupRecoveryTechnicalDetails,
+                        ArchiveDestinationPreview = "your local Tapal recovery folder",
+                        CanRetry = vm.CanRetryLocalMailbox,
+                        CanMigrateLegacyKey = false,
+                        CanArchiveAndStartFresh = vm.CanPreserveAndRebuildLocalMailbox,
+                    };
+                    Assert.False(recoveryHost.IsTechnicalDetailsExpanded);
+                    Assert.False(recoveryHost.IsArchiveConfirmationOpen);
+                    var techBody = recoveryHost.GetLogicalDescendants()
+                        .OfType<Border>()
+                        .Single(b => b.Name == "PART_TechnicalDetailsBody");
+                    Assert.False(techBody.IsVisible);
+
+                    recoveryHost.IsTechnicalDetailsExpanded = true;
+                    Assert.True(techBody.IsVisible);
+
+                    // Single-surface overlay host exclusivity in XAML and absence of duplicated split-pane errors.
+                    var repoRoot = RepositoryRoot();
+                    var xaml = await File.ReadAllTextAsync(Path.Combine(repoRoot, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+                    Assert.Contains("<innvtOnb:InnvtStartupGateOverlayHost Name=\"TapalStartupGateOverlayHost\"", xaml, StringComparison.Ordinal);
+                    Assert.Contains("<innvt:InnvtStartupRecoveryHost Name=\"TapalStartupRecoveryHost\"", xaml, StringComparison.Ordinal);
+                    Assert.DoesNotContain("Mail cannot load", xaml, StringComparison.Ordinal);
+                    Assert.DoesNotContain("HasOnboardingStartupStorageAttention", xaml, StringComparison.Ordinal);
+
+                    // Archive & Start Fresh archives unreadable legacy store + config and launches Wave 33 onboarding.
+                    await vm.ExecuteStartupArchiveAndStartFreshCommand.ExecuteAsync(null);
+
+                    Assert.True(vm.IsStartupComplete);
+                    Assert.False(vm.IsStartupRecoveryActive);
+                    Assert.False(vm.IsStartupRecoveryBusy);
+                    Assert.False(vm.IsMissingEncryptionKeyStartupFailure);
+                    Assert.True(vm.IsFirstRunOnboardingActive);
+                    Assert.True(vm.IsOnboardingWizardOpen);
+                    Assert.False(vm.IsMailWorkspaceVisible);
+                    Assert.False(vm.IsWhatsNewDialogOpen);
+                    Assert.Equal(InnvtOnboardingStep.Welcome, vm.OnboardingFlowStep);
+                    Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, vm.ActiveStartupStage);
+                    Assert.False(gate.HasCompletedWave33Onboarding);
+                    Assert.Equal(InnvtStartupRouteDecision.FirstTimeOnboarding, gate.EvaluateStartupRoute());
+
+                    // Complete Wave 33 visual onboarding -> enters calm Inbox cleanly.
+                    await vm.CompleteVisualOnboardingCommand.ExecuteAsync(
+                        new InnvtOnboardingCompletionArgs(
+                            InnvtBackupProvider.LocalOnly,
+                            null,
+                            InnvtBackupCadence.Daily,
+                            TermsAccepted: true));
+
+                    Assert.False(vm.IsFirstRunOnboardingActive);
+                    Assert.False(vm.IsOnboardingWizardOpen);
+                    Assert.True(vm.IsMailWorkspaceVisible);
+                    Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
+                    Assert.True(gate.HasCompletedWave33Onboarding);
+                });
+
+                var archives = Directory.GetDirectories(
+                    Path.Combine(seedPlatform.Paths.DataDirectory, "recovery"),
+                    "legacy-key-archive-*");
+                var archiveDir = Assert.Single(archives);
+                Assert.True(File.Exists(Path.Combine(archiveDir, "database", "tapal.db")));
+                Assert.True(File.Exists(Path.Combine(archiveDir, "blobs", "legacy.eml")));
+                Assert.True(File.Exists(Path.Combine(archiveDir, "tasks", "local-tasks.db")));
+                Assert.True(File.Exists(Path.Combine(archiveDir, "config", "onboarding-state.json")));
+            }
+            finally
+            {
+                await TestLiveUiDispatcher.InvokeAsync(() => vm.DisposeAsync().AsTask());
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
     }
 
     [Theory]
@@ -257,7 +480,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtBackupProvider.CustomFolder, completed.BackupProvider);
             Assert.Equal(customFolder, completed.BackupCustomPath);
             Assert.Equal(InnvtBackupCadence.Weekly, completed.BackupCadence);
-            Assert.Equal("0.5.1", completed.LastSeenAppVersion);
+            Assert.Equal("0.5.2", completed.LastSeenAppVersion);
             AssertFileMode0600OnUnix(v1Path);
 
             await gate.WriteBackupManifestAsync(customFolder, CancellationToken.None);
@@ -267,7 +490,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(InnvtBackupLocationResolver.TryParseManifestJson(manifestJson, out var parsedManifest));
             Assert.NotNull(parsedManifest);
             Assert.Equal("com.tapal.app", parsedManifest!.ApplicationId);
-            Assert.Equal("0.5.1", parsedManifest.AppVersion);
+            Assert.Equal("0.5.2", parsedManifest.AppVersion);
             Assert.Equal(InnvtBackupProvider.CustomFolder, parsedManifest.Provider);
             Assert.Equal(InnvtBackupCadence.Weekly, parsedManifest.Cadence);
 
@@ -276,6 +499,8 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
 
             var repoRoot = RepositoryRoot();
             var xaml = await File.ReadAllTextAsync(Path.Combine(repoRoot, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+            Assert.Contains("<innvtOnb:InnvtStartupGateOverlayHost Name=\"TapalStartupGateOverlayHost\"", xaml, StringComparison.Ordinal);
+            Assert.Contains("<innvt:InnvtStartupRecoveryHost Name=\"TapalStartupRecoveryHost\"", xaml, StringComparison.Ordinal);
             Assert.Contains("<innvt:InnvtOnboardingFlowHost Name=\"TapalOnboardingFlowHost\"", xaml, StringComparison.Ordinal);
             Assert.Contains("<innvt:InnvtWhatsNewDialog Name=\"TapalWhatsNewDialog\"", xaml, StringComparison.Ordinal);
             Assert.Contains("<innvt:InnvtBackupPreferenceStep", xaml, StringComparison.Ordinal);
@@ -450,5 +675,80 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             {
             }
         }
+    }
+
+    private sealed class EmptySecretStore : ISecretStore
+    {
+        private readonly ConcurrentDictionary<string, string> values = new(StringComparer.Ordinal);
+
+        public Task<string?> ReadAsync(string name, CancellationToken cancellationToken) =>
+            Task.FromResult(values.TryGetValue(name, out var value) ? value : null);
+
+        public Task SaveAsync(string name, string secret, CancellationToken cancellationToken)
+        {
+            values[name] = secret;
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteAsync(string name, CancellationToken cancellationToken)
+        {
+            values.TryRemove(name, out _);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class MissingKeyPlatformServices(LocalDevelopmentPlatformServices inner) : IPlatformServices
+    {
+        public AppDataPaths Paths => inner.Paths;
+        public ISecretStore SecretStore { get; } = new EmptySecretStore();
+        public bool PrefersReducedMotion => inner.PrefersReducedMotion;
+        public bool PrefersDarkTheme => inner.PrefersDarkTheme;
+        public bool IsNetworkAvailable => inner.IsNetworkAvailable;
+
+        public event EventHandler<ReducedMotionPreferenceChangedEventArgs>? ReducedMotionPreferenceChanged
+        {
+            add => inner.ReducedMotionPreferenceChanged += value;
+            remove => inner.ReducedMotionPreferenceChanged -= value;
+        }
+
+        public event EventHandler<DarkThemePreferenceChangedEventArgs>? DarkThemePreferenceChanged
+        {
+            add => inner.DarkThemePreferenceChanged += value;
+            remove => inner.DarkThemePreferenceChanged -= value;
+        }
+
+        public event EventHandler<NetworkAvailabilityChangedEventArgs>? NetworkAvailabilityChanged
+        {
+            add => inner.NetworkAvailabilityChanged += value;
+            remove => inner.NetworkAvailabilityChanged -= value;
+        }
+
+        public event EventHandler? SystemSuspending
+        {
+            add => inner.SystemSuspending += value;
+            remove => inner.SystemSuspending -= value;
+        }
+
+        public event EventHandler<SystemResumedEventArgs>? SystemResumed
+        {
+            add => inner.SystemResumed += value;
+            remove => inner.SystemResumed -= value;
+        }
+
+        public event EventHandler<NotificationActivatedEventArgs>? NotificationActivated
+        {
+            add => inner.NotificationActivated += value;
+            remove => inner.NotificationActivated -= value;
+        }
+
+        public NotificationActivationTarget? TakePendingNotificationActivation() => inner.TakePendingNotificationActivation();
+        public Task<NotificationAuthorizationStatus> GetNotificationAuthorizationStatusAsync(CancellationToken ct) => inner.GetNotificationAuthorizationStatusAsync(ct);
+        public Task<NotificationAuthorizationStatus> RequestNotificationAuthorizationAsync(CancellationToken ct) => inner.RequestNotificationAuthorizationAsync(ct);
+        public Task<NotificationDeliveryResult> ShowNotificationAsync(NotificationRequest req, CancellationToken ct) => inner.ShowNotificationAsync(req, ct);
+        public Task<NotificationDeliveryResult> ScheduleNotificationAsync(ScheduledNotificationRequest req, CancellationToken ct) => inner.ScheduleNotificationAsync(req, ct);
+        public Task<NotificationDeliveryResult> CancelScheduledNotificationsAsync(string prefix, CancellationToken ct) => inner.CancelScheduledNotificationsAsync(prefix, ct);
+        public Task<NotificationDeliveryResult> SetBadgeCountAsync(int count, CancellationToken ct) => inner.SetBadgeCountAsync(count, ct);
+        public Task<ExternalUriLaunchResult> OpenExternalUriAsync(Uri uri, CancellationToken ct) => inner.OpenExternalUriAsync(uri, ct);
+        public Task<LocalFileLaunchResult> OpenLocalFileAsync(string path, CancellationToken ct) => inner.OpenLocalFileAsync(path, ct);
     }
 }
