@@ -70,7 +70,7 @@
   <ItemGroup>
     <PackageVersion Include="MailKit" Version="4.16.0" />
     <PackageVersion Include="MimeKit" Version="4.16.0" />
-    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="[10.0.13]" />
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="[10.0.16]" />
     <PackageVersion Include="ModelContextProtocol" Version="1.2.0" />
     <!-- This concrete provider has no upstream3.0.5 package. Its Core3 compatibility remains a final platform gate. -->
     <PackageVersion Include="SQLitePCLRaw.provider.e_sqlcipher" Version="2.1.11" />
