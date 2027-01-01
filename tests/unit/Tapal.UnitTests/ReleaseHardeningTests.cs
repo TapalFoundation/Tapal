@@ -8,7 +8,7 @@ public sealed class ReleaseHardeningTests
     [Fact]
     public void Release_plan_defines_signed_desktop_package_targets()
     {
-        Assert.Equal("0.5.1", TapalReleasePlan.ProductVersion);
+        Assert.Equal("0.5.2", TapalReleasePlan.ProductVersion);
         Assert.Contains(
             TapalReleasePlan.PackageTargets,
             target => target.Platform == PackagePlatform.MacOs && target.RequiresSigning && target.RequiresNotarization);

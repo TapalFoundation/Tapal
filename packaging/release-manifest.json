@@ -1,6 +1,6 @@
 {
   "product": "Tapal",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "runtime": ".NET + Avalonia",
   "channels": [
     {

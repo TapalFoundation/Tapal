@@ -50,6 +50,8 @@ public sealed partial class MainWindowViewModel
         if (continuation?.Invoke() == false) return;
         OnPropertyChanged(nameof(IsMailErrorState));
         if (continuation?.Invoke() == false) return;
+        NotifyStartupRecoveryPresentationChanged(continuation);
+        if (continuation?.Invoke() == false) return;
         OnPropertyChanged(nameof(IsMessageListEmpty));
         if (continuation?.Invoke() == false) return;
         OnPropertyChanged(nameof(HasActiveSearch));
