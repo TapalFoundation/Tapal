@@ -5,6 +5,12 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Microsoft.Data.Sqlite;
+#if INNVT_FRAMEWORK_OPENSOURCE
+using Innvt.Framework.Contracts.Storage;
+#else
+using Innvt.Framework.Abstractions.Lifecycle;
+using Innvt.Framework.Core.Recovery;
+#endif
 using Tapal.Core.Contracts;
 using Tapal.Core.Calendar;
 using Tapal.Core.Domain;
@@ -45,6 +51,13 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
     private readonly AttachmentBlobStore blobStore;
     private readonly SemaphoreSlim initializationGate = new(1, 1);
     private readonly SqlCipherDerivedKeyCache derivedKeyCache = new();
+    internal Func<string, Exception?>? BeforeApplyMigrationTestHook { get; set; }
+    public bool LastMigrationRestoredPreMigrationSnapshot { get; private set; }
+    public string? LastMigrationSnapshotPath { get; private set; }
+    public string? LastMigrationSnapshotSha384 { get; private set; }
+#if !INNVT_FRAMEWORK_OPENSOURCE
+    public InnvtDatabaseMigrationReport? LastMigrationReport { get; private set; }
+#endif
     private bool initializedBacking;
     private long normalAccountMutationEpoch;
     private int normalAccountMutationInFlight;
@@ -262,7 +275,7 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
             RestrictDirectoryPermissions(options.BlobRoot);
             await ValidateWalHeaderAsync(cancellationToken);
 
-            var connection = await OpenConnectionAsync(cancellationToken);
+            var (connection, resolvedEncryptionKey) = await OpenConnectionWithKeyAsync(cancellationToken);
             await using var profilePhysical2 = RetainProfileSqlResource(connection);
             try
             {
@@ -285,96 +298,39 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
             """,
                     cancellationToken);
 
-                foreach (var (id, sql) in SqliteSchema.Migrations)
+                var pendingMigrations = new List<(string Id, string Sql)>();
+                var appliedCount = 0;
+                foreach (var row in SqliteSchema.Migrations)
                 {
-                    if (await MigrationAppliedAsync(connection, id, cancellationToken))
+                    if (await MigrationAppliedAsync(connection, row.Id, cancellationToken))
                     {
-                        continue;
+                        appliedCount++;
                     }
-
-                    var transaction = await AcquireProfileSqlPhysicalResourceAsync(async () => await connection.BeginTransactionAsync(cancellationToken));
-                    await using var profilePhysical3 = RetainProfileSqlResource(transaction);
-                    try
+                    else
                     {
-                        if (id == SqliteSchema.MailSubscriptionCatalogueMigrationId || id == SqliteSchema.MailSubscriptionUserMarksMigrationId ||
-                            id == SqliteSchema.MailFutureRoutingMigrationId || id==SqliteSchema.FutureRuleExecutionMigrationId ||
-                            id==SqliteSchema.MimeCleaningProtectionEvidenceMigrationId || id==SqliteSchema.MailCleaningCohortsMigrationId ||
-                            id==SqliteSchema.MailSubscriptionCurrentActionsMigrationId || id==SqliteSchema.StopRetentionAndVcardOriginMigrationId)
-                        {
-                            // This capacity migration rebuilds the closed original
-                            // restore ledgers. Qualify their real predecessor
-                            // definitions/receipt prefix in this SAME transaction;
-                            // migration names alone cannot authorize adoption.
-                            var predecessor = await ReadExactSelectedCatalogAsync(connection,
-                                (SqliteTransaction)transaction, cancellationToken).ConfigureAwait(false);
-                            var requiredPredecessor = id==SqliteSchema.StopRetentionAndVcardOriginMigrationId?122:id==SqliteSchema.MailSubscriptionCurrentActionsMigrationId?121:id==SqliteSchema.MailCleaningCohortsMigrationId?120:id==SqliteSchema.MimeCleaningProtectionEvidenceMigrationId?119:id==SqliteSchema.FutureRuleExecutionMigrationId?118:id == SqliteSchema.MailFutureRoutingMigrationId ? 117 :
-                                id == SqliteSchema.MailSubscriptionUserMarksMigrationId ? 116 : 115;
-                            if (predecessor != requiredPredecessor) throw SelectedMigrationHeld();
-                            await RequireExactSelectedOriginalSchemaAsync(connection,
-                                (SqliteTransaction)transaction, predecessor, cancellationToken).ConfigureAwait(false);
-                            if(id==SqliteSchema.FutureRuleExecutionMigrationId)
-                                await RequireFuture119MigrationDependenciesAsync(connection,(SqliteTransaction)transaction,cancellationToken).ConfigureAwait(false);
-                            if(id==SqliteSchema.MailCleaningCohortsMigrationId)
-                                await RequireFuture119MigrationDependenciesAsync(connection,(SqliteTransaction)transaction,cancellationToken).ConfigureAwait(false);
-                            if(id==SqliteSchema.MailSubscriptionCurrentActionsMigrationId)
-                                await RequireSubscriptionCurrentActions122MigrationDependenciesAsync(connection,(SqliteTransaction)transaction,cancellationToken).ConfigureAwait(false);
-                            if(id==SqliteSchema.StopRetentionAndVcardOriginMigrationId)
-                                await RequireStopRetentionAndVcardOrigin123MigrationDependenciesAsync(connection,(SqliteTransaction)transaction,cancellationToken).ConfigureAwait(false);
-                            if(id==SqliteSchema.MimeCleaningProtectionEvidenceMigrationId)
-                                await RequireMimeCleaning120MigrationDependenciesAsync(connection,(SqliteTransaction)transaction,cancellationToken).ConfigureAwait(false);
-                        }
-                        var legacyAlterTable = id == SqliteSchema.GenericBlobWriterBindingsMigrationId;
-                        if (legacyAlterTable)
-                        {
-                            await ExecuteNonQueryAsync(
-                                connection,
-                                "PRAGMA legacy_alter_table = ON;",
-                                cancellationToken,
-                                (SqliteTransaction)transaction);
-                        }
-                        Exception? migrationFailure = null;
-                        try
-                        {
-                            await ExecuteNonQueryAsync(
-                                connection,
-                                sql,
-                                cancellationToken,
-                                (SqliteTransaction)transaction);
-                        }
-                        catch (Exception error)
-                        {
-                            migrationFailure = error;
-                            throw;
-                        }
-                        finally
-                        {
-                            if (legacyAlterTable)
-                            {
-                                try
-                                {
-                                    await ExecuteNonQueryAsync(
-                                        connection,
-                                        "PRAGMA legacy_alter_table = OFF;",
-                                        migrationFailure is null ? cancellationToken : CancellationToken.None,
-                                        (SqliteTransaction)transaction);
-                                }
-                                catch (Exception) when (migrationFailure is not null)
-                                {
-                                }
-                            }
-                        }
+                        pendingMigrations.Add(row);
+                    }
+                }
+
+                if (pendingMigrations.Count > 0)
+                {
+                    if (appliedCount > 0)
+                    {
+                        await ExecuteProtectedMailUpgradeAsync(
+                            connection,
+                            resolvedEncryptionKey,
+                            appliedCount,
+                            pendingMigrations,
+                            cancellationToken);
+                    }
+                    else
+                    {
+                        await ApplyPendingMailMigrationsAsync(connection, pendingMigrations, cancellationToken);
                         await ExecuteNonQueryAsync(
                             connection,
-                            "INSERT INTO schema_migrations (id, applied_at_utc) VALUES ($id, $appliedAt);",
-                            cancellationToken,
-                            (SqliteTransaction)transaction,
-                            ("$id", id),
-                            ("$appliedAt", FormatInstant(DateTimeOffset.UtcNow)));
-                        await transaction.CommitAsync(cancellationToken);
-
+                            $"PRAGMA user_version = {SqliteSchema.Migrations.Count};",
+                            cancellationToken);
                     }
-                    catch (Exception profileBodyFailure)
-                    {profilePhysical3.RecordBodyFailure(profileBodyFailure); ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure); throw; }
                 }
 
                 await EstablishFilesSearchIndexStartupBaselineAsync(connection, cancellationToken).ConfigureAwait(false);
@@ -456,6 +412,281 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
         exception.Message.Contains(
             "The secure store has no key for the existing encrypted mailbox",
             StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Identifies fail-closed downgrade refusals when a database was saved by a newer version of Tapal.
+    /// </summary>
+    public static bool IsDowngradeRequiredException(Exception exception) =>
+        exception is LocalStoreFailureException failure &&
+        (failure.Kind == LocalStoreFailureKind.DowngradeRequired || failure.IsDowngradeRequired);
+
+    /// <summary>
+    /// Identifies interrupted database updates that automatically restored the verified pre-update snapshot.
+    /// </summary>
+    public static bool IsMigrationFailedRestoredException(Exception exception) =>
+        exception is LocalStoreFailureException { Kind: LocalStoreFailureKind.MigrationFailedRestored };
+
+    private async Task ApplyPendingMailMigrationsAsync(
+        SqliteConnection connection,
+        IReadOnlyList<(string Id, string Sql)> pendingMigrations,
+        CancellationToken cancellationToken)
+    {
+        foreach (var (id, sql) in pendingMigrations)
+        {
+            var transaction = await AcquireProfileSqlPhysicalResourceAsync(async () => await connection.BeginTransactionAsync(cancellationToken));
+            await using var profilePhysical3 = RetainProfileSqlResource(transaction);
+            try
+            {
+                if (BeforeApplyMigrationTestHook?.Invoke(id) is { } injectedFailure)
+                {
+                    throw injectedFailure;
+                }
+
+                if (id == SqliteSchema.MailSubscriptionCatalogueMigrationId || id == SqliteSchema.MailSubscriptionUserMarksMigrationId ||
+                    id == SqliteSchema.MailFutureRoutingMigrationId || id == SqliteSchema.FutureRuleExecutionMigrationId ||
+                    id == SqliteSchema.MimeCleaningProtectionEvidenceMigrationId || id == SqliteSchema.MailCleaningCohortsMigrationId ||
+                    id == SqliteSchema.MailSubscriptionCurrentActionsMigrationId || id == SqliteSchema.StopRetentionAndVcardOriginMigrationId)
+                {
+                    var predecessor = await ReadExactSelectedCatalogAsync(connection,
+                        (SqliteTransaction)transaction, cancellationToken).ConfigureAwait(false);
+                    var requiredPredecessor = id == SqliteSchema.StopRetentionAndVcardOriginMigrationId ? 122 : id == SqliteSchema.MailSubscriptionCurrentActionsMigrationId ? 121 : id == SqliteSchema.MailCleaningCohortsMigrationId ? 120 : id == SqliteSchema.MimeCleaningProtectionEvidenceMigrationId ? 119 : id == SqliteSchema.FutureRuleExecutionMigrationId ? 118 : id == SqliteSchema.MailFutureRoutingMigrationId ? 117 :
+                        id == SqliteSchema.MailSubscriptionUserMarksMigrationId ? 116 : 115;
+                    if (predecessor != requiredPredecessor) throw SelectedMigrationHeld();
+                    await RequireExactSelectedOriginalSchemaAsync(connection,
+                        (SqliteTransaction)transaction, predecessor, cancellationToken).ConfigureAwait(false);
+                    if (id == SqliteSchema.FutureRuleExecutionMigrationId)
+                        await RequireFuture119MigrationDependenciesAsync(connection, (SqliteTransaction)transaction, cancellationToken).ConfigureAwait(false);
+                    if (id == SqliteSchema.MailCleaningCohortsMigrationId)
+                        await RequireFuture119MigrationDependenciesAsync(connection, (SqliteTransaction)transaction, cancellationToken).ConfigureAwait(false);
+                    if (id == SqliteSchema.MailSubscriptionCurrentActionsMigrationId)
+                        await RequireSubscriptionCurrentActions122MigrationDependenciesAsync(connection, (SqliteTransaction)transaction, cancellationToken).ConfigureAwait(false);
+                    if (id == SqliteSchema.StopRetentionAndVcardOriginMigrationId)
+                        await RequireStopRetentionAndVcardOrigin123MigrationDependenciesAsync(connection, (SqliteTransaction)transaction, cancellationToken).ConfigureAwait(false);
+                    if (id == SqliteSchema.MimeCleaningProtectionEvidenceMigrationId)
+                        await RequireMimeCleaning120MigrationDependenciesAsync(connection, (SqliteTransaction)transaction, cancellationToken).ConfigureAwait(false);
+                }
+
+                var legacyAlterTable = id == SqliteSchema.GenericBlobWriterBindingsMigrationId;
+                if (legacyAlterTable)
+                {
+                    await ExecuteNonQueryAsync(
+                        connection,
+                        "PRAGMA legacy_alter_table = ON;",
+                        cancellationToken,
+                        (SqliteTransaction)transaction);
+                }
+
+                Exception? migrationFailure = null;
+                try
+                {
+                    await ExecuteNonQueryAsync(
+                        connection,
+                        sql,
+                        cancellationToken,
+                        (SqliteTransaction)transaction);
+                }
+                catch (Exception error)
+                {
+                    migrationFailure = error;
+                    throw;
+                }
+                finally
+                {
+                    if (legacyAlterTable)
+                    {
+                        try
+                        {
+                            await ExecuteNonQueryAsync(
+                                connection,
+                                "PRAGMA legacy_alter_table = OFF;",
+                                migrationFailure is null ? cancellationToken : CancellationToken.None,
+                                (SqliteTransaction)transaction);
+                        }
+                        catch (Exception) when (migrationFailure is not null)
+                        {
+                        }
+                    }
+                }
+
+                await ExecuteNonQueryAsync(
+                    connection,
+                    "INSERT INTO schema_migrations (id, applied_at_utc) VALUES ($id, $appliedAt);",
+                    cancellationToken,
+                    (SqliteTransaction)transaction,
+                    ("$id", id),
+                    ("$appliedAt", FormatInstant(DateTimeOffset.UtcNow)));
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception profileBodyFailure)
+            {
+                profilePhysical3.RecordBodyFailure(profileBodyFailure);
+                ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure);
+                throw;
+            }
+        }
+    }
+
+    private async Task ExecuteProtectedMailUpgradeAsync(
+        SqliteConnection connection,
+        string? resolvedEncryptionKey,
+        int baselineCount,
+        IReadOnlyList<(string Id, string Sql)> pendingMigrations,
+        CancellationToken cancellationToken)
+    {
+        void OnStateChange(object? _, System.Data.StateChangeEventArgs args)
+        {
+            if (args.CurrentState != System.Data.ConnectionState.Open)
+            {
+                return;
+            }
+
+            if (options.EncryptAtRest && !string.IsNullOrEmpty(resolvedEncryptionKey))
+            {
+                using var keyCmd = connection.CreateCommand();
+                keyCmd.CommandText = $"PRAGMA key = '{EscapePragmaString(resolvedEncryptionKey)}';";
+                keyCmd.ExecuteNonQuery();
+            }
+
+            using var pragmaCmd = connection.CreateCommand();
+            pragmaCmd.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
+            pragmaCmd.ExecuteNonQuery();
+        }
+
+        connection.StateChange += OnStateChange;
+        try
+        {
+#if INNVT_FRAMEWORK_OPENSOURCE
+            var guardOptions = new InnvtContractDatabaseMigrationOptions
+            {
+                ApplicationId = "com.tapal.app",
+                CurrentAppVersion = ProductionDefaults.CurrentProductVersion,
+                DatabaseFilePath = options.DatabasePath,
+                MaxRetainedSnapshots = 3,
+                RequireIntegrityCheckBeforeAndAfter = true,
+                LegacyBaselineVersionProbeAsync = (_, _) => ValueTask.FromResult(baselineCount),
+                PrepareDatabaseFileReplacementAsync = _ =>
+                {
+                    derivedKeyCache.Clear();
+                    SqliteConnection.ClearAllPools();
+                    return ValueTask.CompletedTask;
+                },
+            };
+
+            var report = await InnvtContractDatabaseMigrationSnapshotGuard.ExecuteProtectedUpgradeAsync(
+                connection,
+                guardOptions,
+                SqliteSchema.Migrations.Count,
+                async (conn, ct) =>
+                {
+                    await ApplyPendingMailMigrationsAsync((SqliteConnection)conn, pendingMigrations, ct).ConfigureAwait(false);
+                    await ExecuteNonQueryAsync(
+                        (SqliteConnection)conn,
+                        $"PRAGMA user_version = {SqliteSchema.Migrations.Count};",
+                        ct).ConfigureAwait(false);
+                    return SqliteSchema.Migrations.Count;
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            LastMigrationSnapshotPath = report.PreMigrationSnapshotPath;
+            LastMigrationSnapshotSha384 = report.PreMigrationSnapshotSha384;
+            LastMigrationRestoredPreMigrationSnapshot = report.RestoredFromSnapshot;
+
+            switch (report.Outcome)
+            {
+                case InnvtContractMigrationOutcome.Migrated:
+                case InnvtContractMigrationOutcome.UpToDate:
+                    if (connection.State != System.Data.ConnectionState.Open)
+                    {
+                        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return;
+                case InnvtContractMigrationOutcome.RestoredPreMigrationSnapshotAfterFailure:
+                    throw new LocalStoreFailureException(
+                        LocalStoreFailureKind.MigrationFailedRestored,
+                        "A database update could not finish cleanly, so Tapal automatically restored your pre-update snapshot with zero data loss.",
+                        "Try opening Tapal again or review technical details.",
+                        new InvalidOperationException(report.DiagnosticMessage ?? "Database migration failed and snapshot was restored."));
+                case InnvtContractMigrationOutcome.IntegrityCheckFailedBeforeMigration:
+                    throw LocalStoreFailures.Corrupt(new InvalidDataException(
+                        report.DiagnosticMessage ?? "Pre-migration database integrity check failed."));
+                default:
+                    throw new LocalStoreFailureException(
+                        LocalStoreFailureKind.Unavailable,
+                        "Tapal could not finish updating the local mailbox.",
+                        "Retry or restore from backup.",
+                        new InvalidOperationException(report.DiagnosticMessage ?? "Database migration failed."));
+            }
+#else
+            var guardOptions = new InnvtDatabaseMigrationOptions
+            {
+                ApplicationId = "com.tapal.app",
+                CurrentAppVersion = ProductionDefaults.CurrentProductVersion,
+                DatabaseFilePath = options.DatabasePath,
+                MaxRetainedSnapshots = 3,
+                RequireIntegrityCheckBeforeAndAfter = true,
+                LegacyBaselineVersionProbeAsync = (_, _) => ValueTask.FromResult(baselineCount),
+                PrepareDatabaseFileReplacementAsync = _ =>
+                {
+                    derivedKeyCache.Clear();
+                    SqliteConnection.ClearAllPools();
+                    return ValueTask.CompletedTask;
+                },
+            };
+
+            var report = await InnvtDatabaseMigrationSnapshotGuard.ExecuteProtectedUpgradeAsync(
+                connection,
+                guardOptions,
+                SqliteSchema.Migrations.Count,
+                async (conn, ct) =>
+                {
+                    await ApplyPendingMailMigrationsAsync((SqliteConnection)conn, pendingMigrations, ct).ConfigureAwait(false);
+                    await ExecuteNonQueryAsync(
+                        (SqliteConnection)conn,
+                        $"PRAGMA user_version = {SqliteSchema.Migrations.Count};",
+                        ct).ConfigureAwait(false);
+                    return SqliteSchema.Migrations.Count;
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            LastMigrationReport = report;
+            LastMigrationSnapshotPath = report.PreMigrationSnapshotPath;
+            LastMigrationSnapshotSha384 = report.PreMigrationSnapshotSha384;
+            LastMigrationRestoredPreMigrationSnapshot = report.RestoredFromSnapshot;
+
+            switch (report.Outcome)
+            {
+                case InnvtMigrationOutcome.Migrated:
+                case InnvtMigrationOutcome.UpToDate:
+                    if (connection.State != System.Data.ConnectionState.Open)
+                    {
+                        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return;
+                case InnvtMigrationOutcome.RestoredPreMigrationSnapshotAfterFailure:
+                    throw new LocalStoreFailureException(
+                        LocalStoreFailureKind.MigrationFailedRestored,
+                        "A database update could not finish cleanly, so Tapal automatically restored your pre-update snapshot with zero data loss.",
+                        "Try opening Tapal again or review technical details.",
+                        new InvalidOperationException(report.DiagnosticMessage ?? "Database migration failed and snapshot was restored."));
+                case InnvtMigrationOutcome.IntegrityCheckFailedBeforeMigration:
+                    throw LocalStoreFailures.Corrupt(new InvalidDataException(
+                        report.DiagnosticMessage ?? "Pre-migration database integrity check failed."));
+                default:
+                    throw new LocalStoreFailureException(
+                        LocalStoreFailureKind.Unavailable,
+                        "Tapal could not finish updating the local mailbox.",
+                        "Retry or restore from backup.",
+                        new InvalidOperationException(report.DiagnosticMessage ?? "Database migration failed."));
+            }
+#endif
+        }
+        finally
+        {
+            connection.StateChange -= OnStateChange;
+        }
+    }
 
     public async Task<LocalStoreRecoveryResult> PreserveAndRebuildAsync(
         CancellationToken cancellationToken)
@@ -770,6 +1001,204 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
         }
         catch (Exception profileBodyFailure)
         {profilePhysicalArchive.RecordBodyFailure(profileBodyFailure); ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure); throw; }
+    }
+
+    /// <summary>
+    /// Verifies and atomically restores a pre-update SQLite snapshot into <see cref="SqliteLocalMailStoreOptions.DatabasePath"/>
+    /// after preserving the current database and WAL files inside a timestamped recovery archive.
+    /// Never deletes user files.
+    /// </summary>
+    public async Task<LocalStoreRecoveryResult> RestorePreMigrationSnapshotAsync(
+        string snapshotPath,
+        string? expectedSha384,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(snapshotPath);
+        if (options.RequiredExistingProfile is not null)
+        {
+            throw new InvalidOperationException("Selected profile restore requires supported admission; existing files were preserved.");
+        }
+
+        var fullSnapshotPath = Path.GetFullPath(snapshotPath);
+        var snapshotInfo = new FileInfo(fullSnapshotPath);
+        if (snapshotInfo.LinkTarget is not null || snapshotInfo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            throw new InvalidDataException("Refusing to restore a symlinked snapshot file.");
+        }
+
+        if (!snapshotInfo.Exists || snapshotInfo.Length == 0)
+        {
+            throw new FileNotFoundException("Pre-update snapshot file does not exist or is empty.", fullSnapshotPath);
+        }
+
+        var snapshotBytes = await File.ReadAllBytesAsync(fullSnapshotPath, cancellationToken).ConfigureAwait(false);
+        var actualSha384 = Convert.ToHexStringLower(System.Security.Cryptography.SHA384.HashData(snapshotBytes));
+        if (!string.IsNullOrWhiteSpace(expectedSha384) &&
+            !string.Equals(actualSha384, expectedSha384.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("Pre-update snapshot checksum verification failed; existing files were left unchanged.");
+        }
+
+        var lifecycleLease = await AcquireOperationLeaseAsync(cancellationToken);
+        await using var profilePhysicalRestore = RetainProfileSqlResource(lifecycleLease);
+        using var lifecycleLeaseExecution = profilePhysicalRestore.EnterLifecycleExecution();
+        try
+        {
+            await initializationGate.WaitAsync(cancellationToken);
+            string recoveryId;
+            DateTimeOffset preservedAt;
+            var preservedItemCount = 0;
+            var gateCleared = false;
+            try
+            {
+                SqliteConnection.ClearAllPools();
+                derivedKeyCache.Clear();
+                initializedBacking = false;
+                gateCleared = true;
+
+                var databaseDirectory = Path.GetDirectoryName(options.DatabasePath)!;
+                Directory.CreateDirectory(databaseDirectory);
+                preservedAt = DateTimeOffset.UtcNow;
+                recoveryId = $"pre-restore-{preservedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
+                var recoveryDirectory = Path.Combine(databaseDirectory, "recovery", recoveryId);
+                Directory.CreateDirectory(recoveryDirectory);
+                RestrictDirectoryPermissions(recoveryDirectory);
+                var preservedDatabaseDirectory = Path.Combine(recoveryDirectory, "database");
+                Directory.CreateDirectory(preservedDatabaseDirectory);
+                RestrictDirectoryPermissions(preservedDatabaseDirectory);
+
+                var movedItems = new List<(string Source, string Destination)>();
+                var tempRestorePath = Path.Combine(databaseDirectory, $".snapshot-restore-{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    foreach (var source in new[]
+                             {
+                                 options.DatabasePath,
+                                 options.DatabasePath + "-wal",
+                                 options.DatabasePath + "-shm"
+                             })
+                    {
+                        if (!File.Exists(source))
+                        {
+                            continue;
+                        }
+
+                        var destination = Path.Combine(preservedDatabaseDirectory, Path.GetFileName(source));
+                        File.Move(source, destination);
+                        movedItems.Add((source, destination));
+                    }
+
+                    preservedItemCount = movedItems.Count;
+
+                    var tempOptions = new FileStreamOptions
+                    {
+                        Mode = FileMode.CreateNew,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        Options = FileOptions.Asynchronous
+                    };
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        tempOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                    }
+
+                    await using (var tempStream = new FileStream(tempRestorePath, tempOptions))
+                    {
+                        await tempStream.WriteAsync(snapshotBytes, cancellationToken).ConfigureAwait(false);
+                        await tempStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                        tempStream.Flush(flushToDisk: true);
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    File.Move(tempRestorePath, options.DatabasePath, overwrite: true);
+                    RestrictFilePermissions(options.DatabasePath);
+
+                    var recoveryEvidencePath = Path.Combine(recoveryDirectory, "recovery.json");
+                    var recoveryEvidence = DataJsonSerializer.SerializeRecoveryEvidence(
+                        new LocalStoreRecoveryEvidence(
+                            recoveryId,
+                            FormatInstant(preservedAt),
+                            preservedItemCount,
+                            "Tapal restored a verified pre-update local mailbox snapshot after preserving previous files",
+                            FormatVersion: 2,
+                            DatabaseDirectory: "database",
+                            DatabaseFileName: Path.GetFileName(options.DatabasePath)));
+                    var evidenceOptions = new FileStreamOptions
+                    {
+                        Mode = FileMode.CreateNew,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        Options = FileOptions.Asynchronous
+                    };
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        evidenceOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                    }
+
+                    await using (var evidence = new FileStream(recoveryEvidencePath, evidenceOptions))
+                    {
+                        await evidence.WriteAsync(Encoding.UTF8.GetBytes(recoveryEvidence), cancellationToken).ConfigureAwait(false);
+                        await evidence.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    RestrictFilePermissions(recoveryEvidencePath);
+                    LastMigrationSnapshotPath = fullSnapshotPath;
+                    LastMigrationSnapshotSha384 = actualSha384;
+                }
+                catch
+                {
+                    try
+                    {
+                        if (File.Exists(tempRestorePath))
+                        {
+                            File.Delete(tempRestorePath);
+                        }
+                    }
+                    catch
+                    {
+                    }
+
+                    foreach (var moved in movedItems.AsEnumerable().Reverse())
+                    {
+                        try
+                        {
+                            if (File.Exists(moved.Destination))
+                            {
+                                File.Move(moved.Destination, moved.Source, overwrite: true);
+                            }
+                        }
+                        catch (Exception rollbackException) when (
+                            rollbackException is IOException or UnauthorizedAccessException)
+                        {
+                        }
+                    }
+
+                    throw;
+                }
+            }
+            catch (Exception exception) when (LocalStoreFailures.TryTranslate(exception, out var translated))
+            {
+                throw translated;
+            }
+            finally
+            {
+                if (gateCleared)
+                {
+                    derivedKeyCache.Clear();
+                }
+
+                initializationGate.Release();
+            }
+
+            await InitializeCoreAsync(cancellationToken);
+            return new LocalStoreRecoveryResult(recoveryId, preservedAt, preservedItemCount);
+        }
+        catch (Exception profileBodyFailure)
+        {
+            profilePhysicalRestore.RecordBodyFailure(profileBodyFailure);
+            ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure);
+            throw;
+        }
     }
 
     public Task PurgeKnownDemoDataAsync(CancellationToken cancellationToken)
@@ -6727,6 +7156,15 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
 
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken, Action<Exception>? recordOpenFailure = null, Action<Exception>? recordOpenRetirement = null)
     {
+        var (connection, _) = await OpenConnectionWithKeyAsync(cancellationToken, recordOpenFailure, recordOpenRetirement).ConfigureAwait(false);
+        return connection;
+    }
+
+    private async Task<(SqliteConnection Connection, string? EncryptionKey)> OpenConnectionWithKeyAsync(
+        CancellationToken cancellationToken,
+        Action<Exception>? recordOpenFailure = null,
+        Action<Exception>? recordOpenRetirement = null)
+    {
         SqliteRuntime.Initialize();
 
         SqliteConnection? connection = null;
@@ -6766,7 +7204,7 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
             await RequireSelectedProfileEpochAsync(connection, cancellationToken);
             RestrictLocalStorePermissions();
 
-            return connection;
+            return (connection, encryptionKey);
         }
         catch (Exception exception)
         {
@@ -7903,6 +8341,12 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
         SqliteConnection connection,
         CancellationToken cancellationToken)
     {
+        var userVersion = await ScalarAsync<long>(connection, "PRAGMA user_version;", cancellationToken);
+        if (userVersion > SqliteSchema.Migrations.Count)
+        {
+            throw UnsupportedMigrationHistory(isDowngrade: true);
+        }
+
         var migrationTableExists = await ScalarAsync<long>(connection, """
             SELECT EXISTS(SELECT 1 FROM sqlite_master
                 WHERE type = 'table' AND name = 'schema_migrations');
@@ -7944,10 +8388,13 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
                 {
                     while (await reader.ReadAsync(cancellationToken))
                     {
-                        if (observed.Count >= SqliteSchema.Migrations.Count || reader.IsDBNull(0) || reader.GetInt64(1) != 1)
+                        if (observed.Count >= SqliteSchema.Migrations.Count)
+                            throw UnsupportedMigrationHistory(isDowngrade: true);
+                        if (reader.IsDBNull(0) || reader.GetInt64(1) != 1)
                             throw UnsupportedMigrationHistory();
                         var id = reader.GetString(0);
-                        if (!known.Contains(id) || !observed.Add(id)) throw UnsupportedMigrationHistory();
+                        if (!known.Contains(id)) throw UnsupportedMigrationHistory(isDowngrade: true);
+                        if (!observed.Add(id)) throw UnsupportedMigrationHistory();
                     }
 
                 }
@@ -7975,11 +8422,16 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
             throw UnsupportedMigrationHistory();
     }
 
-    private static LocalStoreFailureException UnsupportedMigrationHistory(Exception? reason = null) => new(
+    private static LocalStoreFailureException UnsupportedMigrationHistory(
+        Exception? reason = null,
+        bool isDowngrade = false) => new(
         LocalStoreFailureKind.Unavailable,
         "Tapal cannot open this local mailbox because its migration history is newer or needs review.",
         "Open it with a compatible Tapal version or restore a known-good backup. The local mailbox was not rebuilt.",
-        reason ?? new InvalidOperationException("The local mailbox has an unsupported migration history."));
+        reason ?? new InvalidOperationException("The local mailbox has an unsupported migration history."))
+    {
+        IsDowngradeRequired = isDowngrade,
+    };
 
     private static async Task ExecuteNonQueryAsync(
         SqliteConnection connection,

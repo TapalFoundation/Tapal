@@ -4904,7 +4904,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
 
     public bool CanPreserveAndRebuildLocalMailbox =>
         AllowsAppEffect(TapalAppEffect.ImportOrCleanup) && !initialized && startupReplayHeldStage is null &&
-        (startupStorageFailure?.Kind == LocalStoreFailureKind.Corrupt || isMissingEncryptionKeyStartupFailure);
+        !IsDowngradeStartupFailure &&
+        (startupStorageFailure?.Kind is LocalStoreFailureKind.Corrupt or LocalStoreFailureKind.MigrationFailedRestored ||
+         isMissingEncryptionKeyStartupFailure);
 
     public bool HasOnboardingStartupStorageAttention =>
         IsOnboardingWizardOpen && MailLoading.IsError && CanPreserveAndRebuildLocalMailbox;
@@ -12880,6 +12882,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
     [RelayCommand]
     private async Task RetryLocalMailboxAsync()
     {
+        startupRecoveryStatusMessage = null;
         if (startupFoundationReady && !startupComplete)
         {
             if (startupReplayHeldStage is not null)
@@ -12971,6 +12974,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
             return;
         }
         var archiveMissingKey = isMissingEncryptionKeyStartupFailure;
+        startupRecoveryStatusMessage = null;
         isLocalStoreRecoveryBusy = true;
         MailLoading.SetLoading(archiveMissingKey
             ? "Archiving the unreadable legacy cache and preparing a fresh mailbox..."

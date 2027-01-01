@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite.Core" />
     <PackageReference Include="SQLitePCLRaw.core" />
+    <PackageReference Include="Innvt.Framework.Contracts" Condition="'$(InnvtFrameworkMode)' != 'LocalSource'" />
   </ItemGroup>
 
   <ItemGroup>
