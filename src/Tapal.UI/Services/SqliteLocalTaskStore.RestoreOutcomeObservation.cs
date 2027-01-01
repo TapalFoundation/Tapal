@@ -99,7 +99,7 @@ public sealed partial class SqliteLocalTaskStore
             SELECT (SELECT count(*) FROM main.sqlite_schema WHERE type='table'),
                 (SELECT count(*) FROM main.sqlite_schema WHERE type='table' AND name NOT IN
                 ('local_tasks','local_task_metadata','local_tasks_fts','local_tasks_fts_data','local_tasks_fts_idx',
-                 'local_tasks_fts_content','local_tasks_fts_docsize','local_tasks_fts_config','local_task_lists')),
+                 'local_tasks_fts_content','local_tasks_fts_docsize','local_tasks_fts_config','local_task_lists','_innvt_schema_migrations')),
                 (SELECT count(*) FROM local_tasks),(SELECT count(*) FROM local_tasks_fts),
                 (SELECT count(*) FROM local_task_metadata WHERE key NOT IN ($store,$counter,$legacy)),
                 (SELECT count(*) FROM local_task_metadata),
@@ -107,7 +107,8 @@ public sealed partial class SqliteLocalTaskStore
                     THEN value ELSE NULL END FROM local_task_metadata WHERE key=$store),
                 (SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB)) BETWEEN 1 AND 20 AND instr(value,char(0))=0
                     THEN value ELSE NULL END FROM local_task_metadata WHERE key=$counter),
-                (SELECT count(*) FROM main.sqlite_schema WHERE type='table' AND name='local_task_lists');
+                (SELECT count(*) FROM main.sqlite_schema WHERE type='table' AND name='local_task_lists'),
+                (SELECT count(*) FROM main.sqlite_schema WHERE type='table' AND name='_innvt_schema_migrations');
             """);
         await using var owner = new TaskPhysicalRetirement<SqliteCommand>(command, context.Physical);
         try
@@ -119,7 +120,8 @@ public sealed partial class SqliteLocalTaskStore
             await using var rowsOwner = new TaskPhysicalRetirement<SqliteDataReader>(rows, context.Physical);
             try
             {
-                if (!await rows.ReadAsync(token).ConfigureAwait(false) || rows.FieldCount != 9 || rows.GetInt64(8) is not (0 or 1) || rows.GetInt64(0) != 8 + rows.GetInt64(8) ||
+                if (!await rows.ReadAsync(token).ConfigureAwait(false) || rows.FieldCount != 10 || rows.GetInt64(8) is not (0 or 1) || rows.GetInt64(9) is not (0 or 1) ||
+                    rows.GetInt64(0) != 8 + rows.GetInt64(8) + rows.GetInt64(9) ||
                     rows.GetInt64(1) != 0 || rows.GetInt64(4) != 0 || rows.GetInt64(5) is < 2 or > 3 || rows.IsDBNull(6) || rows.IsDBNull(7))
                     throw new TaskSqlOwnershipException();
                 hasLists = rows.GetInt64(8) == 1;
@@ -152,7 +154,8 @@ public sealed partial class SqliteLocalTaskStore
             catch (Exception error) { schemaOwner.RecordBodyFailure(error); context.RecordBody(error); throw; }
             await schemaOwner.DisposeAsync().ConfigureAwait(false);
             command.CommandText = "PRAGMA user_version;";
-            if (Convert.ToInt64(await command.ExecuteScalarAsync(token).ConfigureAwait(false), CultureInfo.InvariantCulture) != 0)
+            var userVersion = Convert.ToInt64(await command.ExecuteScalarAsync(token).ConfigureAwait(false), CultureInfo.InvariantCulture);
+            if (userVersion is not (0 or SqliteLocalTaskStore.CurrentTaskMigrationVersion))
                 throw new TaskSqlOwnershipException();
             command.CommandText = "PRAGMA encoding;";
             var encoding = Convert.ToString(await command.ExecuteScalarAsync(token).ConfigureAwait(false), CultureInfo.InvariantCulture) switch

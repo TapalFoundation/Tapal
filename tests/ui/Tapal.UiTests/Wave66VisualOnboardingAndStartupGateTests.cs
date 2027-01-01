@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -46,7 +47,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 platform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.2");
+                "0.5.3");
 
             var legacyPath = Path.Combine(platform.Paths.ConfigDirectory, "onboarding-state.json");
             File.WriteAllText(
@@ -221,7 +222,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 platform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.1");
+                "0.5.2");
         });
 
         await fixture.OnActorAsync(async () =>
@@ -230,7 +231,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(File.Exists(v1Path));
             Assert.True(fixture.GateService.CurrentState.OnboardingCompleted);
             Assert.True(fixture.GateService.HasCompletedWave33Onboarding);
-            Assert.Equal("0.5.1", fixture.GateService.CurrentState.LastSeenAppVersion);
+            Assert.Equal("0.5.2", fixture.GateService.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WhatsNewUpdate, fixture.GateService.EvaluateStartupRoute());
 
             var vm = fixture.ViewModel;
@@ -239,7 +240,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(vm.IsMailWorkspaceVisible);
             Assert.True(vm.IsWhatsNewDialogOpen);
             Assert.Equal(InnvtStartupStage.WhatsNew, vm.ActiveStartupStage);
-            Assert.Equal("0.5.2", vm.CurrentWhatsNewRelease.AppVersion);
+            Assert.Equal("0.5.3", vm.CurrentWhatsNewRelease.AppVersion);
             Assert.Equal(3, vm.CurrentWhatsNewRelease.Highlights.Count);
 
             await vm.InitializeAsync();
@@ -254,7 +255,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
 
             var nextGate = new TapalOnboardingGateService(fixture.Platform);
-            Assert.Equal("0.5.2", nextGate.CurrentState.LastSeenAppVersion);
+            Assert.Equal("0.5.3", nextGate.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WorkspaceReady, nextGate.EvaluateStartupRoute());
 
             vm.ShowWhatsNewCommand.Execute(null);
@@ -480,7 +481,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtBackupProvider.CustomFolder, completed.BackupProvider);
             Assert.Equal(customFolder, completed.BackupCustomPath);
             Assert.Equal(InnvtBackupCadence.Weekly, completed.BackupCadence);
-            Assert.Equal("0.5.2", completed.LastSeenAppVersion);
+            Assert.Equal("0.5.3", completed.LastSeenAppVersion);
             AssertFileMode0600OnUnix(v1Path);
 
             await gate.WriteBackupManifestAsync(customFolder, CancellationToken.None);
@@ -490,7 +491,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(InnvtBackupLocationResolver.TryParseManifestJson(manifestJson, out var parsedManifest));
             Assert.NotNull(parsedManifest);
             Assert.Equal("com.tapal.app", parsedManifest!.ApplicationId);
-            Assert.Equal("0.5.2", parsedManifest.AppVersion);
+            Assert.Equal("0.5.3", parsedManifest.AppVersion);
             Assert.Equal(InnvtBackupProvider.CustomFolder, parsedManifest.Provider);
             Assert.Equal(InnvtBackupCadence.Weekly, parsedManifest.Cadence);
 
@@ -572,6 +573,257 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
         if (!OperatingSystem.IsWindows())
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        }
+    }
+
+    [Fact]
+    public async Task StartupRecoveryCard_EnforcesCalmButtonHierarchy_HidesArchiveOnDowngrade_AndRestoresPreMigrationSnapshotAsync()
+    {
+        TestLiveUiDispatcher.EnsureInitialized();
+
+        // 1. Calm button hierarchy & XAML Wave 35 recovery bindings.
+        await TestLiveUiDispatcher.InvokeAsync(async () =>
+        {
+            var host = new InnvtStartupRecoveryHost
+            {
+                AppDisplayName = "Tapal",
+                Reason = InnvtStartupRecoveryReason.ProfileCorruptOrLocked,
+                CanRetry = true,
+                CanRestoreFromBackup = false,
+                CanArchiveAndStartFresh = true,
+            };
+
+            var buttons = host.GetLogicalDescendants().OfType<Button>().ToArray();
+            var archiveBtn = buttons.Single(b => b.Name == "PART_ArchiveButton");
+            var confirmBtn = buttons.Single(b => b.Name == "PART_ConfirmArchiveButton");
+            var quitBtn = buttons.Single(b => b.Name == "PART_QuitButton");
+
+            Assert.Contains("secondary", archiveBtn.Classes);
+            Assert.DoesNotContain("destructive", archiveBtn.Classes);
+            Assert.DoesNotContain("primary", archiveBtn.Classes);
+            Assert.Contains("destructive", confirmBtn.Classes);
+            Assert.True(quitBtn.IsVisible);
+            Assert.True(quitBtn.IsEnabled);
+
+            var repoRoot = RepositoryRoot();
+            var xaml = await File.ReadAllTextAsync(Path.Combine(repoRoot, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+            Assert.Contains("CanRestoreFromBackup=\"{Binding CanRestoreStartupFromBackup}\"", xaml, StringComparison.Ordinal);
+            Assert.Contains("BackupSummaryPreview=\"{Binding StartupRecoveryBackupSummary}\"", xaml, StringComparison.Ordinal);
+            Assert.Contains("RestoreFromBackupCommand=\"{Binding ExecuteStartupRestoreFromBackupCommand}\"", xaml, StringComparison.Ordinal);
+            Assert.Contains("StatusMessage=\"{Binding StartupRecoveryStatusMessage}\"", xaml, StringComparison.Ordinal);
+        });
+
+        // 2. DowngradeRequired hides Archive & Start Fresh cleanly without deleting data.
+        var downgradeRoot = Path.Combine(Path.GetTempPath(), $"tapal-w68-ui-downgrade-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(downgradeRoot);
+        try
+        {
+            var seedPlatform = new LocalDevelopmentPlatformServices(downgradeRoot);
+            TapalOnboardingGateService.MarkCompletedInConfigDirectory(
+                seedPlatform.Paths.ConfigDirectory,
+                InnvtBackupProvider.LocalOnly,
+                InnvtBackupCadence.Daily,
+                "0.5.3");
+            var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
+                new TapalStoreOptions(
+                    Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db"),
+                    Path.Combine(seedPlatform.Paths.DataDirectory, "blobs"),
+                    EncryptAtRest: true,
+                    EnableFullTextSearch: true),
+                seedPlatform.SecretStore);
+            await seedStore.InitializeAsync(CancellationToken.None);
+            var sqlKey = await seedPlatform.SecretStore.ReadAsync("tapal.local-store.key", CancellationToken.None);
+            SqliteConnection.ClearAllPools();
+
+            await using (var raw = new SqliteConnection(new SqliteConnectionStringBuilder
+                         {
+                             DataSource = Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db"),
+                             Pooling = false
+                         }.ToString()))
+            {
+                await raw.OpenAsync();
+                await using (var keyCmd = raw.CreateCommand())
+                {
+                    keyCmd.CommandText = $"PRAGMA key = '{sqlKey!.Replace("'", "''", StringComparison.Ordinal)}';";
+                    await keyCmd.ExecuteNonQueryAsync();
+                }
+
+                await using var verCmd = raw.CreateCommand();
+                verCmd.CommandText = "PRAGMA user_version = 999;";
+                await verCmd.ExecuteNonQueryAsync();
+            }
+
+            SqliteConnection.ClearAllPools();
+
+            var services = await TestLiveUiDispatcher.InvokeAsync(() =>
+                AppCompositionRoot.Build(downgradeRoot, liveUiPresentationActor: true));
+            MainWindowViewModel vm = null!;
+            await TestLiveUiDispatcher.InvokeAsync(() =>
+            {
+                vm = services.GetRequiredService<MainWindowViewModel>();
+                return Task.CompletedTask;
+            });
+
+            try
+            {
+                await TestLiveUiDispatcher.InvokeAsync(vm.InitializeAsync);
+                await TestLiveUiDispatcher.InvokeAsync(() =>
+                {
+                    Assert.True(vm.IsStartupRecoveryActive);
+                    Assert.True(vm.IsDowngradeStartupFailure);
+                    Assert.False(vm.CanPreserveAndRebuildLocalMailbox);
+                    Assert.False(vm.CanRestoreStartupFromBackup);
+                    Assert.Equal(InnvtStartupRecoveryReason.DowngradeRequired, vm.StartupRecoveryReason);
+
+                    var host = new InnvtStartupRecoveryHost
+                    {
+                        AppDisplayName = "Tapal",
+                        Reason = vm.StartupRecoveryReason,
+                        ErrorTitle = vm.StartupRecoveryTitle,
+                        ErrorSummary = vm.StartupRecoverySummary,
+                        DetailDiagnostics = vm.StartupRecoveryTechnicalDetails,
+                        CanRetry = vm.CanRetryLocalMailbox,
+                        CanRestoreFromBackup = vm.CanRestoreStartupFromBackup,
+                        BackupSummaryPreview = vm.StartupRecoveryBackupSummary,
+                        CanArchiveAndStartFresh = vm.CanPreserveAndRebuildLocalMailbox,
+                    };
+
+                    var buttons = host.GetLogicalDescendants().OfType<Button>().ToArray();
+                    var archiveBtn = buttons.Single(b => b.Name == "PART_ArchiveButton");
+                    Assert.False(archiveBtn.IsVisible);
+                    return Task.CompletedTask;
+                });
+            }
+            finally
+            {
+                await TestLiveUiDispatcher.InvokeAsync(() => vm.DisposeAsync().AsTask());
+                await services.DisposeAsync();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(downgradeRoot))
+            {
+                Directory.Delete(downgradeRoot, recursive: true);
+            }
+        }
+
+        // 3. BackupAvailable with pre-migration snapshot promotes Restore CTA & restores cleanly end-to-end.
+        var restoreRoot = Path.Combine(Path.GetTempPath(), $"tapal-w68-ui-restore-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(restoreRoot);
+        try
+        {
+            var seedPlatform = new LocalDevelopmentPlatformServices(restoreRoot);
+            TapalOnboardingGateService.MarkCompletedInConfigDirectory(
+                seedPlatform.Paths.ConfigDirectory,
+                InnvtBackupProvider.LocalOnly,
+                InnvtBackupCadence.Daily,
+                "0.5.3");
+            var dbPath = Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db");
+            var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
+                new TapalStoreOptions(
+                    dbPath,
+                    Path.Combine(seedPlatform.Paths.DataDirectory, "blobs"),
+                    EncryptAtRest: true,
+                    EnableFullTextSearch: true),
+                seedPlatform.SecretStore);
+            await seedStore.InitializeAsync(CancellationToken.None);
+            await seedStore.UpsertAccountAsync(
+                new MailAccount("acc-ui-restore", "Restored Owner", "restored@example.invalid", MailProviderKind.ImapSmtp, true),
+                CancellationToken.None);
+            SqliteConnection.ClearAllPools();
+
+            var snapshotDir = Path.Combine(seedPlatform.Paths.DataDirectory, "migration-snapshots");
+            Directory.CreateDirectory(snapshotDir);
+            const string snapshotFileName = "tapal.db.pre-v123.20270101-120000000Z.bak";
+            var snapshotPath = Path.Combine(snapshotDir, snapshotFileName);
+            var snapshotBytes = await File.ReadAllBytesAsync(dbPath);
+            await File.WriteAllBytesAsync(snapshotPath, snapshotBytes);
+            var sha384 = Convert.ToHexStringLower(SHA384.HashData(snapshotBytes));
+            await File.WriteAllTextAsync(
+                Path.Combine(snapshotDir, "tapal.db.pre-v123.20270101-120000000Z.sha384.json"),
+                JsonSerializer.Serialize(new
+                {
+                    schemaVersion = 1,
+                    applicationId = "com.tapal.app",
+                    appVersion = "0.5.3",
+                    targetSchemaVersion = 123,
+                    plaintextSha384 = sha384,
+                    snapshotFileName,
+                    encrypted = false,
+                    createdUtc = "2027-01-01T12:00:00.0000000Z"
+                }));
+
+            // Corrupt active DB (leaving verified snapshot in migration-snapshots/).
+            await File.WriteAllBytesAsync(dbPath, Encoding.UTF8.GetBytes("corrupted-active-database"));
+
+            var services = await TestLiveUiDispatcher.InvokeAsync(() =>
+                AppCompositionRoot.Build(restoreRoot, liveUiPresentationActor: true));
+            MainWindowViewModel vm = null!;
+            ILocalMailStore liveMailStore = null!;
+            await TestLiveUiDispatcher.InvokeAsync(() =>
+            {
+                vm = services.GetRequiredService<MainWindowViewModel>();
+                liveMailStore = services.GetRequiredService<ILocalMailStore>();
+                return Task.CompletedTask;
+            });
+
+            try
+            {
+                await TestLiveUiDispatcher.InvokeAsync(vm.InitializeAsync);
+                await TestLiveUiDispatcher.InvokeAsync(async () =>
+                {
+                    Assert.True(vm.IsStartupRecoveryActive);
+                    Assert.True(vm.CanRestoreStartupFromBackup);
+                    Assert.False(string.IsNullOrWhiteSpace(vm.StartupRecoveryBackupSummary));
+                    Assert.Contains("Pre-update snapshot", vm.StartupRecoveryBackupSummary, StringComparison.Ordinal);
+                    Assert.Equal(InnvtStartupRecoveryReason.BackupAvailable, vm.StartupRecoveryReason);
+
+                    var host = new InnvtStartupRecoveryHost
+                    {
+                        AppDisplayName = "Tapal",
+                        Reason = vm.StartupRecoveryReason,
+                        ErrorTitle = vm.StartupRecoveryTitle,
+                        ErrorSummary = vm.StartupRecoverySummary,
+                        DetailDiagnostics = vm.StartupRecoveryTechnicalDetails,
+                        CanRetry = vm.CanRetryLocalMailbox,
+                        CanRestoreFromBackup = vm.CanRestoreStartupFromBackup,
+                        BackupSummaryPreview = vm.StartupRecoveryBackupSummary,
+                        CanArchiveAndStartFresh = vm.CanPreserveAndRebuildLocalMailbox,
+                        RestoreFromBackupCommand = vm.ExecuteStartupRestoreFromBackupCommand,
+                    };
+
+                    var buttons = host.GetLogicalDescendants().OfType<Button>().ToArray();
+                    var restoreBtn = buttons.Single(b => b.Name == "PART_RestoreBackupButton");
+                    var summaryBanner = host.GetLogicalDescendants().OfType<Border>().Single(b => b.Name == "PART_BackupSummaryBanner");
+                    Assert.True(restoreBtn.IsVisible);
+                    Assert.Contains("primary", restoreBtn.Classes);
+                    Assert.True(summaryBanner.IsVisible);
+
+                    await vm.ExecuteStartupRestoreFromBackupCommand.ExecuteAsync(null);
+
+                    Assert.True(vm.IsStartupComplete);
+                    Assert.True(vm.IsInitialized);
+                    Assert.False(vm.IsStartupRecoveryActive);
+                    var accounts = await liveMailStore.ListAccountsAsync(CancellationToken.None);
+                    var restoredAccount = Assert.Single(accounts);
+                    Assert.Equal("acc-ui-restore", restoredAccount.Id);
+                });
+            }
+            finally
+            {
+                await TestLiveUiDispatcher.InvokeAsync(() => vm.DisposeAsync().AsTask());
+                await services.DisposeAsync();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(restoreRoot))
+            {
+                Directory.Delete(restoreRoot, recursive: true);
+            }
         }
     }
 

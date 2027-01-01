@@ -4,6 +4,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Innvt.Framework.Abstractions.Lifecycle;
+using Innvt.Framework.Abstractions.Security;
+using Innvt.Framework.Core.Protection;
 
 namespace Tapal.Platform;
 
@@ -291,31 +294,42 @@ internal sealed class MacOSEnvelopeSecretVault : IDisposable
         }
 
         using var linked = CreateLinkedWaitTokenSource(cancellationToken);
-        var readResult = await RunKeychainOffUiAsync(
-            () => keychainClient.ReadGenericItem(serviceName, MasterKekAccountName),
+        var identity = new InnvtAppIdentity(
+            brandId: "tapal",
+            displayName: "Tapal",
+            applicationId: "com.tapal.app",
+            keychainService: serviceName);
+        var transferAdapter = new KeychainClientTransferAdapter(this);
+        var legacyLocalProvider = new Local0600MasterKeyProvider(
+            vaultDirectory,
+            InnvtSecureStorageCustodyMode.MacOsAdHocLocal0600,
+            Path.GetFileName(localKekFilePath));
+        var upgradeProvider = new CustodyUpgradeMasterKeyProvider(
+            transferAdapter,
+            legacyLocalProvider,
+            vaultDirectory);
+
+        using var readOutcome = await RunKeychainOffUiAsync(
+            () => upgradeProvider.TryReadMasterKey(identity, MasterKekAccountName),
             linked.Token).ConfigureAwait(false);
 
-        if (MacOSDataProtectionKeychainKekClient.IsAccessDeniedOrCanceled(readResult.Status))
+        if (readOutcome.Status is MasterKeyCustodyStatus.UserDenied or MasterKeyCustodyStatus.InteractionNotAllowed)
         {
-            LatchDeniedAndThrow(readResult.Status, readResult.Data);
+            LatchDeniedAndThrow(readOutcome.OsStatus, null);
         }
 
-        if (readResult.Status == MacOSDataProtectionKeychainKekClient.ErrSecSuccess &&
-            readResult.Data is { Length: MasterKekBytes } loadedKey)
+        if (readOutcome.IsSucceeded)
         {
+            var loadedKey = new byte[MasterKekBytes];
+            readOutcome.CopyKeyTo(loadedKey);
             cachedMasterKek = loadedKey;
             return cachedMasterKek;
         }
 
-        if (readResult.Data is not null)
-        {
-            CryptographicOperations.ZeroMemory(readResult.Data);
-        }
-
-        if (readResult.Status != MacOSDataProtectionKeychainKekClient.ErrSecItemNotFound)
+        if (readOutcome.Status != MasterKeyCustodyStatus.NotFound)
         {
             throw new InvalidOperationException(
-                $"Could not read master key from macOS Data Protection Keychain. OSStatus: {readResult.Status}.");
+                $"Could not read master key from macOS Data Protection Keychain. OSStatus: {readOutcome.OsStatus}.");
         }
 
         if (!createIfMissing)
@@ -379,6 +393,138 @@ internal sealed class MacOSEnvelopeSecretVault : IDisposable
 
         throw new InvalidOperationException(
             $"Could not create master key in macOS Data Protection Keychain. OSStatus: {addStatus}.");
+    }
+
+    private sealed class KeychainClientTransferAdapter(MacOSEnvelopeSecretVault owner) : ICustodyTransferMasterKeyProvider
+    {
+        public InnvtSecureStorageCustodyMode CustodyMode => InnvtSecureStorageCustodyMode.MacOsDataProtectionKeychain;
+
+        public MasterKeyOutcome TryReadMasterKey(InnvtAppIdentity identity, string accountName)
+        {
+            var result = owner.keychainClient.ReadGenericItem(identity.KeychainService, accountName);
+            if (MacOSDataProtectionKeychainKekClient.IsAccessDeniedOrCanceled(result.Status))
+            {
+                if (result.Data is not null)
+                {
+                    CryptographicOperations.ZeroMemory(result.Data);
+                }
+
+                var status = result.Status == MacOSDataProtectionKeychainKekClient.ErrSecInteractionNotAllowed
+                    ? MasterKeyCustodyStatus.InteractionNotAllowed
+                    : MasterKeyCustodyStatus.UserDenied;
+                return MasterKeyOutcome.Denied(CustodyMode, status, result.Status);
+            }
+
+            if (result.Status == MacOSDataProtectionKeychainKekClient.ErrSecSuccess &&
+                result.Data is { Length: MasterKekBytes } key)
+            {
+                try
+                {
+                    return MasterKeyOutcome.Success(key, CustodyMode);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(key);
+                }
+            }
+
+            if (result.Data is not null)
+            {
+                CryptographicOperations.ZeroMemory(result.Data);
+            }
+
+            if (result.Status == MacOSDataProtectionKeychainKekClient.ErrSecItemNotFound)
+            {
+                return MasterKeyOutcome.NotFound(CustodyMode);
+            }
+
+            return MasterKeyOutcome.Failed(
+                CustodyMode,
+                result.Status,
+                diagnosticMessage: $"Could not read master key from macOS Data Protection Keychain. OSStatus: {result.Status}.");
+        }
+
+        public MasterKeyOutcome TryStoreExistingMasterKey(
+            InnvtAppIdentity identity,
+            string accountName,
+            ReadOnlySpan<byte> existingKeyBytes32)
+        {
+            if (existingKeyBytes32.Length != MasterKekBytes)
+            {
+                return MasterKeyOutcome.Failed(CustodyMode, diagnosticMessage: "Unexpected master key length.");
+            }
+
+            var copy = existingKeyBytes32.ToArray();
+            try
+            {
+                var status = owner.keychainClient.AddGenericItem(identity.KeychainService, accountName, copy);
+                if (MacOSDataProtectionKeychainKekClient.IsAccessDeniedOrCanceled(status))
+                {
+                    var denied = status == MacOSDataProtectionKeychainKekClient.ErrSecInteractionNotAllowed
+                        ? MasterKeyCustodyStatus.InteractionNotAllowed
+                        : MasterKeyCustodyStatus.UserDenied;
+                    return MasterKeyOutcome.Denied(CustodyMode, denied, status);
+                }
+
+                if (status == MacOSDataProtectionKeychainKekClient.ErrSecSuccess)
+                {
+                    return MasterKeyOutcome.Success(copy, CustodyMode);
+                }
+
+                if (status == MacOSDataProtectionKeychainKekClient.ErrSecDuplicateItem)
+                {
+                    return TryReadMasterKey(identity, accountName);
+                }
+
+                return MasterKeyOutcome.Failed(
+                    CustodyMode,
+                    status,
+                    diagnosticMessage: $"Could not store master key in macOS Data Protection Keychain. OSStatus: {status}.");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(copy);
+            }
+        }
+
+        public MasterKeyOutcome GetOrCreateMasterKey(InnvtAppIdentity identity, string accountName)
+        {
+            var existing = TryReadMasterKey(identity, accountName);
+            if (existing.IsSucceeded || existing.Status != MasterKeyCustodyStatus.NotFound)
+            {
+                return existing;
+            }
+
+            existing.Dispose();
+            var generated = RandomNumberGenerator.GetBytes(MasterKekBytes);
+            try
+            {
+                return TryStoreExistingMasterKey(identity, accountName, generated);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(generated);
+            }
+        }
+
+        public bool TryDeleteMasterKey(
+            InnvtAppIdentity identity,
+            string accountName,
+            out MasterKeyCustodyStatus status,
+            out int osStatus)
+        {
+            osStatus = owner.keychainClient.DeleteGenericItem(identity.KeychainService, accountName);
+            if (osStatus == MacOSDataProtectionKeychainKekClient.ErrSecSuccess)
+            {
+                status = MasterKeyCustodyStatus.Success;
+                return true;
+            }
+
+            status = osStatus == MacOSDataProtectionKeychainKekClient.ErrSecItemNotFound
+                ? MasterKeyCustodyStatus.NotFound
+                : MasterKeyCustodyStatus.Error;
+            return false;
+        }
     }
 
     private async Task<byte[]?> EnsureLocalAdHocKekAsync(bool createIfMissing, CancellationToken cancellationToken)

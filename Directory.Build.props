@@ -13,12 +13,12 @@
     <Authors>Tapal Foundation contributors</Authors>
     <Company>Tapal Foundation</Company>
     <Product>Tapal</Product>
-    <Version>0.5.2</Version>
-    <AppDisplayVersion>0.5.2</AppDisplayVersion>
-    <AppVersionCode>6</AppVersionCode>
-    <AssemblyVersion>0.5.2.0</AssemblyVersion>
-    <FileVersion>0.5.2.0</FileVersion>
-    <InformationalVersion>0.5.2-alpha</InformationalVersion>
+    <Version>0.5.3</Version>
+    <AppDisplayVersion>0.5.3</AppDisplayVersion>
+    <AppVersionCode>7</AppVersionCode>
+    <AssemblyVersion>0.5.3.0</AssemblyVersion>
+    <FileVersion>0.5.3.0</FileVersion>
+    <InformationalVersion>0.5.3-alpha</InformationalVersion>
     <RepositoryUrl>https://github.com/TapalFoundation/Tapal</RepositoryUrl>
   </PropertyGroup>
   <PropertyGroup>

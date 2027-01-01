@@ -8,7 +8,9 @@ public enum LocalStoreFailureKind
     Corrupt,
     ReadOnly,
     Busy,
-    Unavailable
+    Unavailable,
+    DowngradeRequired,
+    MigrationFailedRestored
 }
 
 public sealed class LocalStoreFailureException : IOException
@@ -27,6 +29,8 @@ public sealed class LocalStoreFailureException : IOException
     public LocalStoreFailureKind Kind { get; }
 
     public string UserAction { get; }
+
+    public bool IsDowngradeRequired { get; init; }
 }
 
 public sealed record LocalStoreRecoveryResult(
@@ -127,6 +131,12 @@ public static class LocalStoreFailures
             LocalStoreFailureKind.Busy => (
                 "Tapal's local mailbox is temporarily busy in another operation.",
                 "Wait for the current Tapal operation to finish, then retry."),
+            LocalStoreFailureKind.DowngradeRequired => (
+                "This local database was saved by a newer version of Tapal.",
+                "Install the latest version of Tapal to open your saved data without losing any items."),
+            LocalStoreFailureKind.MigrationFailedRestored => (
+                "A database update could not finish cleanly, so Tapal automatically restored your pre-update snapshot with zero data loss.",
+                "Try opening Tapal again or review technical details."),
             _ => (
                 "Tapal could not access its local mailbox storage.",
                 "Check that the disk is connected and writable, then reopen Tapal or use Support for recovery.")

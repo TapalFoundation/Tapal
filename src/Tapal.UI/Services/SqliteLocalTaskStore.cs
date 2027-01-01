@@ -1337,13 +1337,44 @@ public sealed partial class SqliteLocalTaskStore : ILocalTaskListStore, ILocalTa
 
             EnsureStorageWritable(existingDatabase);
             await ValidateWalHeaderAsync(cancellationToken);
-            var connection = await OpenConnectionAsync(cancellationToken);
+            var (connection, resolvedKey) = await OpenConnectionWithKeyAsync(cancellationToken);
             await using var taskPhysical47 = RetainTaskPhysical(connection);
             try
             {
                 if (existingDatabase)
                 {
                     await VerifyDatabaseIntegrityAsync(connection, cancellationToken);
+                    if (!(RestoreTaskCurrent.Value is { } versionRestoreTarget && versionRestoreTarget.Target.OwnsStore(this)))
+                    {
+                        var versionCommand = CreateTaskPhysical(() => connection.CreateCommand());
+                        await using var taskPhysicalVersion = RetainTaskPhysical(versionCommand);
+                        try
+                        {
+                            versionCommand.CommandText = "PRAGMA user_version;";
+                            var versionScalar = await versionCommand.ExecuteScalarAsync(cancellationToken);
+                            var observedUserVersion = versionScalar is null or DBNull
+                                ? 0
+                                : Convert.ToInt32(versionScalar, CultureInfo.InvariantCulture);
+                            if (observedUserVersion > CurrentTaskMigrationVersion)
+                            {
+                                throw new LocalStoreFailureException(
+                                    LocalStoreFailureKind.DowngradeRequired,
+                                    "This local task database was saved by a newer version of Tapal.",
+                                    "Install the latest version of Tapal to open your tasks without losing any items.",
+                                    new InvalidOperationException(
+                                        $"Task database schema v{observedUserVersion} is newer than supported v{CurrentTaskMigrationVersion}."))
+                                {
+                                    IsDowngradeRequired = true,
+                                };
+                            }
+                        }
+                        catch (Exception taskBodyFailure)
+                        {
+                            taskPhysicalVersion.RecordBodyFailure(taskBodyFailure);
+                            RecordTaskMutationBodyFailure(taskBodyFailure);
+                            throw;
+                        }
+                    }
                 }
                 await RequireTaskStartupCompatibilityAsync(connection, cancellationToken);
 
@@ -1351,126 +1382,11 @@ public sealed partial class SqliteLocalTaskStore : ILocalTaskListStore, ILocalTa
                 await using var taskPhysical48 = RetainTaskPhysical(command);
                 try
                 {
-                    command.CommandText = InitialTaskSchemaStatement();
-                    await command.ExecuteNonQueryAsync(cancellationToken);
+                    if (RestoreTaskCurrent.Value is { } restoreTarget && restoreTarget.Target.OwnsStore(this))
                     {
-                        var columns = CreateTaskPhysical(() => connection.CreateCommand());
-                        await using var taskPhysical49 = RetainTaskPhysical(columns);
-                        try
-                        {
-                            columns.CommandText = "PRAGMA table_info(local_tasks);";
-                            var hasReminderVersion = false;
-                            var hasCreationOperationId = false;
-                            var hasTaskIncarnation = false;
-                            var hasPriority = false;
-                            var hasListId = false;
-                            var hasSourceAccountIncarnation = false;
-                            var hasSourceMessageIncarnation = false;
-                            {
-                                var reader = await CreateTaskPhysicalAsync(() => columns.ExecuteReaderAsync(cancellationToken));
-                                await using var taskPhysical50 = RetainTaskPhysical(reader);
-                                try
-                                {
-                                    while (await reader.ReadAsync(cancellationToken))
-                                    {
-                                        hasReminderVersion |= string.Equals(reader.GetString(1), "reminder_version", StringComparison.Ordinal);
-                                        hasCreationOperationId |= string.Equals(reader.GetString(1), "creation_operation_id", StringComparison.Ordinal);
-                                        hasTaskIncarnation |= string.Equals(reader.GetString(1), "task_incarnation", StringComparison.Ordinal);
-                                        hasPriority |= string.Equals(reader.GetString(1), "priority", StringComparison.Ordinal);
-                                        hasListId |= string.Equals(reader.GetString(1), "list_id", StringComparison.Ordinal);
-                                        hasSourceAccountIncarnation |= string.Equals(reader.GetString(1), "source_account_incarnation_id", StringComparison.Ordinal);
-                                        hasSourceMessageIncarnation |= string.Equals(reader.GetString(1), "source_message_local_incarnation_token", StringComparison.Ordinal);
-                                    }
-                                }
-                                catch (Exception taskBodyFailure)
-                                { taskPhysical50.RecordBodyFailure(taskBodyFailure); RecordTaskMutationBodyFailure(taskBodyFailure); throw; }
-                            }
-                            if (!hasReminderVersion)
-                            {
-                                var migration = CreateTaskPhysical(() => connection.CreateCommand());
-                                await using var taskPhysical51 = RetainTaskPhysical(migration);
-                                try
-                                {
-                                    migration.CommandText = ReminderVersionColumn.AddStatement;
-                                    await migration.ExecuteNonQueryAsync(cancellationToken);
-
-                                }
-                                catch (Exception taskBodyFailure)
-                                { taskPhysical51.RecordBodyFailure(taskBodyFailure); RecordTaskMutationBodyFailure(taskBodyFailure); throw; }
-                            }
-                            if (!hasCreationOperationId)
-                            {
-                                var migration = CreateTaskPhysical(() => connection.CreateCommand());
-                                await using var taskPhysical52 = RetainTaskPhysical(migration);
-                                try
-                                {
-                                    migration.CommandText = CreationOperationColumn.AddStatement;
-                                    await migration.ExecuteNonQueryAsync(cancellationToken);
-
-                                }
-                                catch (Exception taskBodyFailure)
-                                { taskPhysical52.RecordBodyFailure(taskBodyFailure); RecordTaskMutationBodyFailure(taskBodyFailure); throw; }
-                            }
-                            await EnsureTaskIdentitySchemaAsync(connection, hasTaskIncarnation, cancellationToken);
-                            // Additive and restartable: old tasks remain unknown (NULL),
-                            // and interrupted initialization adds only missing columns.
-                            if (!hasSourceAccountIncarnation)
-                            {
-                                var migration = CreateTaskPhysical(() => connection.CreateCommand());
-                                await using var taskPhysical53 = RetainTaskPhysical(migration);
-                                try
-                                {
-                                    migration.CommandText = SourceAccountIncarnationColumn.AddStatement;
-                                    await migration.ExecuteNonQueryAsync(cancellationToken);
-
-                                }
-                                catch (Exception taskBodyFailure)
-                                { taskPhysical53.RecordBodyFailure(taskBodyFailure); RecordTaskMutationBodyFailure(taskBodyFailure); throw; }
-                            }
-                            if (!hasSourceMessageIncarnation)
-                            {
-                                var migration = CreateTaskPhysical(() => connection.CreateCommand());
-                                await using var taskPhysical54 = RetainTaskPhysical(migration);
-                                try
-                                {
-                                    migration.CommandText = SourceMessageIncarnationColumn.AddStatement;
-                                    await migration.ExecuteNonQueryAsync(cancellationToken);
-
-                                }
-                                catch (Exception taskBodyFailure)
-                                { taskPhysical54.RecordBodyFailure(taskBodyFailure); RecordTaskMutationBodyFailure(taskBodyFailure); throw; }
-                            }
-                            // Append after all original columns, for new and old stores.
-                            // Restarting adds only a missing column; every old row receives None.
-                            if (!hasPriority)
-                            {
-                                var migration = CreateTaskPhysical(() => connection.CreateCommand());
-                                await using var priorityMigration = RetainTaskPhysical(migration);
-                                try
-                                {
-                                    migration.CommandText = PriorityColumn.AddStatement;
-                                    await migration.ExecuteNonQueryAsync(cancellationToken);
-                                }
-                                catch (Exception taskBodyFailure)
-                                { priorityMigration.RecordBodyFailure(taskBodyFailure); RecordTaskMutationBodyFailure(taskBodyFailure); throw; }
-                            }
-                            if (!hasListId)
-                            {
-                                var migration = CreateTaskPhysical(() => connection.CreateCommand());
-                                await using var listMigration = RetainTaskPhysical(migration);
-                                try
-                                {
-                                    migration.CommandText = ListIdColumn.AddStatement;
-                                    await migration.ExecuteNonQueryAsync(cancellationToken);
-                                }
-                                catch (Exception body)
-                                { listMigration.RecordBodyFailure(body); RecordTaskMutationBodyFailure(body); throw; }
-                            }
-                        }
-                        catch (Exception taskBodyFailure)
-                        { taskPhysical49.RecordBodyFailure(taskBodyFailure); RecordTaskMutationBodyFailure(taskBodyFailure); throw; }
-                    }
-                    {
+                        command.CommandText = InitialTaskSchemaStatement();
+                        await command.ExecuteNonQueryAsync(cancellationToken);
+                        await ApplyLegacyColumnAdditionsAsync(connection, cancellationToken);
                         var creationIndex = CreateTaskPhysical(() => connection.CreateCommand());
                         await using var taskPhysical55 = RetainTaskPhysical(creationIndex);
                         try
@@ -1481,6 +1397,11 @@ public sealed partial class SqliteLocalTaskStore : ILocalTaskListStore, ILocalTa
                         catch (Exception taskBodyFailure)
                         { taskPhysical55.RecordBodyFailure(taskBodyFailure); RecordTaskMutationBodyFailure(taskBodyFailure); throw; }
                     }
+                    else
+                    {
+                        await RunWave35TaskMigrationsAsync(connection, resolvedKey, existingDatabase, cancellationToken);
+                    }
+
                     await ImportLegacyTasksAsync(connection, cancellationToken);
                     RestrictDatabasePermissions();
                     initialized = true;
@@ -1791,6 +1712,12 @@ public sealed partial class SqliteLocalTaskStore : ILocalTaskListStore, ILocalTa
 
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken)
     {
+        var (connection, _) = await OpenConnectionWithKeyAsync(cancellationToken).ConfigureAwait(false);
+        return connection;
+    }
+
+    private async Task<(SqliteConnection Connection, string? EncryptionKey)> OpenConnectionWithKeyAsync(CancellationToken cancellationToken)
+    {
         if (encryptAtRest) HoldObservedRollbackJournal(cancellationToken);
         // All callers retain LocalDatabaseLease. Classify the old plaintext
         // header before reading or creating a production key or opening SQLite.
@@ -1900,7 +1827,7 @@ public sealed partial class SqliteLocalTaskStore : ILocalTaskListStore, ILocalTa
             {
                 settings.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 10000;";
                 await settings.ExecuteNonQueryAsync(cancellationToken);
-                return connection;
+                return (connection, key);
 
             }
             catch (Exception taskBodyFailure)

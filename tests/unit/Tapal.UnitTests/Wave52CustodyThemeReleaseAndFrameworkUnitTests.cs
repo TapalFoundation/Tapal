@@ -296,11 +296,11 @@ public sealed class Wave52CustodyThemeReleaseAndFrameworkUnitTests
     {
         var root = RepositoryRoot();
         using var globalDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "global.json")));
-        Assert.Equal("10.0.401", globalDoc.RootElement.GetProperty("sdk").GetProperty("version").GetString());
+        Assert.Equal("10.0.405", globalDoc.RootElement.GetProperty("sdk").GetProperty("version").GetString());
 
         using var publicSourceDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "scripts", "public-source.json")));
         Assert.Equal(
-            "c376dfd27b8c14545606beafbba7f2bf1c524c827b5ca0b367b691773f3daec4",
+            "0d11bcf45c9ddc9c080eaa0bb58836d3258c167208be71e7f96ce939e2ea39e3",
             publicSourceDoc.RootElement.GetProperty("frameworkControlSha256").GetString());
 
         var mimeProj = File.ReadAllText(Path.Combine(root, "src", "Tapal.Mime", "Tapal.Mime.csproj"));

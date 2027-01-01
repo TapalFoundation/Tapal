@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Innvt.Framework.Abstractions.Lifecycle;
 using Microsoft.Data.Sqlite;
 using Tapal.App.Services;
 using Tapal.Core.Contracts;
@@ -431,6 +433,190 @@ public sealed class SqliteLocalTaskStoreTests
             }
 
             child?.Dispose();
+            DeleteTemporaryRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task Legacy_v052_task_database_graduates_to_wave35_ledger_and_preserves_tasks()
+    {
+        SqliteRuntime.Initialize();
+        var root = Directory.CreateTempSubdirectory("tapal-w68-task-legacy-").FullName;
+        try
+        {
+            var platform = new LocalDevelopmentPlatformServices(root);
+            var taskDbPath = Path.Combine(platform.Paths.DataDirectory, "local-tasks.db");
+
+            var seed = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
+            var saved = await seed.SaveAsync(
+                new LocalTaskDraft(
+                    null,
+                    "Preserve v0.5.2 task",
+                    "Created before Wave 35 ledger",
+                    LocalTaskStatus.InProgress,
+                    DateTimeOffset.UtcNow.AddDays(3),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null),
+                CancellationToken.None);
+            SqliteConnection.ClearAllPools();
+
+            // Simulate exact v0.5.2 on-disk state: no _innvt_schema_migrations table and PRAGMA user_version = 0.
+            await using (var raw = new SqliteConnection(new SqliteConnectionStringBuilder
+                         {
+                             DataSource = taskDbPath,
+                             Pooling = false
+                         }.ToString()))
+            {
+                await raw.OpenAsync();
+                await using var cmd = raw.CreateCommand();
+                cmd.CommandText = "DROP TABLE _innvt_schema_migrations; PRAGMA user_version = 0;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            SqliteConnection.ClearAllPools();
+
+            var upgraded = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
+            var loaded = await upgraded.GetAsync(saved.Id, CancellationToken.None);
+            Assert.NotNull(loaded);
+            Assert.Equal("Preserve v0.5.2 task", loaded!.Title);
+            Assert.Equal(InnvtMigrationOutcome.Migrated, upgraded.LastMigrationReport?.Outcome);
+            Assert.Equal(SqliteLocalTaskStore.CurrentTaskMigrationVersion, upgraded.LastMigrationReport?.FinalSchemaVersion);
+
+            SqliteConnection.ClearAllPools();
+            await using (var verifyConn = new SqliteConnection(new SqliteConnectionStringBuilder
+                         {
+                             DataSource = taskDbPath,
+                             Pooling = false,
+                             Mode = SqliteOpenMode.ReadOnly
+                         }.ToString()))
+            {
+                await verifyConn.OpenAsync();
+                await using var verCmd = verifyConn.CreateCommand();
+                verCmd.CommandText = "PRAGMA user_version;";
+                Assert.Equal(
+                    SqliteLocalTaskStore.CurrentTaskMigrationVersion,
+                    Convert.ToInt32(await verCmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+            }
+
+            SqliteConnection.ClearAllPools();
+
+            // Subsequent open passes StartupCompatibility + sees UpToDate ledger cleanly.
+            var reopened = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
+            var reloaded = await reopened.GetAsync(saved.Id, CancellationToken.None);
+            Assert.NotNull(reloaded);
+            Assert.Equal("Preserve v0.5.2 task", reloaded!.Title);
+            Assert.Equal(InnvtMigrationOutcome.UpToDate, reopened.LastMigrationReport?.Outcome);
+        }
+        finally
+        {
+            DeleteTemporaryRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task Task_database_simulated_migration_failure_restores_snapshot_with_zero_data_loss()
+    {
+        SqliteRuntime.Initialize();
+        var root = Directory.CreateTempSubdirectory("tapal-w68-task-fail-").FullName;
+        try
+        {
+            var platform = new LocalDevelopmentPlatformServices(root);
+            var taskDbPath = Path.Combine(platform.Paths.DataDirectory, "local-tasks.db");
+
+            var seed = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
+            var saved = await seed.SaveAsync(
+                new LocalTaskDraft(
+                    null,
+                    "Survive failed v6 migration",
+                    "Rollback guard task",
+                    LocalTaskStatus.InProgress,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null),
+                CancellationToken.None);
+            SqliteConnection.ClearAllPools();
+
+            await using (var raw = new SqliteConnection(new SqliteConnectionStringBuilder
+                         {
+                             DataSource = taskDbPath,
+                             Pooling = false
+                         }.ToString()))
+            {
+                await raw.OpenAsync();
+                await using var cmd = raw.CreateCommand();
+                cmd.CommandText = "DROP TABLE _innvt_schema_migrations; PRAGMA user_version = 0;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            SqliteConnection.ClearAllPools();
+
+            var failing = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false)
+            {
+                BeforeTaskMigrationTestHook = ver => ver == 6 ? new InvalidOperationException("Simulated v6 task failure") : null
+            };
+            var failure = await Assert.ThrowsAsync<LocalStoreFailureException>(
+                () => failing.SearchAsync(new LocalTaskQuery(), new PageRequest(0, 20), CancellationToken.None));
+
+            Assert.Equal(LocalStoreFailureKind.MigrationFailedRestored, failure.Kind);
+            Assert.Equal(InnvtMigrationOutcome.RestoredPreMigrationSnapshotAfterFailure, failing.LastMigrationReport?.Outcome);
+            Assert.True(failing.LastMigrationReport?.RestoredFromSnapshot);
+
+            SqliteConnection.ClearAllPools();
+
+            var recovered = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
+            var loaded = await recovered.GetAsync(saved.Id, CancellationToken.None);
+            Assert.NotNull(loaded);
+            Assert.Equal("Survive failed v6 migration", loaded!.Title);
+        }
+        finally
+        {
+            DeleteTemporaryRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task Task_database_downgrade_refuses_future_user_version_cleanly()
+    {
+        SqliteRuntime.Initialize();
+        var root = Directory.CreateTempSubdirectory("tapal-w68-task-downgrade-").FullName;
+        try
+        {
+            var platform = new LocalDevelopmentPlatformServices(root);
+            var taskDbPath = Path.Combine(platform.Paths.DataDirectory, "local-tasks.db");
+
+            var seed = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
+            _ = await seed.SearchAsync(new LocalTaskQuery(), new PageRequest(0, 20), CancellationToken.None);
+            SqliteConnection.ClearAllPools();
+
+            await using (var raw = new SqliteConnection(new SqliteConnectionStringBuilder
+                         {
+                             DataSource = taskDbPath,
+                             Pooling = false
+                         }.ToString()))
+            {
+                await raw.OpenAsync();
+                await using var cmd = raw.CreateCommand();
+                cmd.CommandText = "PRAGMA user_version = 99;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            SqliteConnection.ClearAllPools();
+
+            var olderStore = new SqliteLocalTaskStore(platform, new LocalTaskStore(platform), encryptAtRest: false);
+            var failure = await Assert.ThrowsAsync<LocalStoreFailureException>(
+                () => olderStore.SearchAsync(new LocalTaskQuery(), new PageRequest(0, 20), CancellationToken.None));
+
+            Assert.Equal(LocalStoreFailureKind.DowngradeRequired, failure.Kind);
+            Assert.True(failure.IsDowngradeRequired);
+        }
+        finally
+        {
             DeleteTemporaryRoot(root);
         }
     }

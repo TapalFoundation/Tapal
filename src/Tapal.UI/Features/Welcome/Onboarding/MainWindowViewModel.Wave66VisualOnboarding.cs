@@ -9,6 +9,7 @@ using Innvt.Framework.Avalonia.Controls.Onboarding;
 using Tapal.App.Diagnostics;
 using Tapal.App.Services;
 using Tapal.Data.Store;
+using Tapal.Data.Store.Sqlite;
 
 namespace Tapal.App.ViewModels;
 
@@ -20,6 +21,7 @@ public sealed partial class MainWindowViewModel
     private InnvtBackupCadence selectedBackupCadence = InnvtBackupCadence.Daily;
     private bool isWhatsNewDialogOpen;
     private bool isLocalStoreRecoveryBusy;
+    private string? startupRecoveryStatusMessage;
     private string backupDestinationStatus = "Encrypted on this device until you choose another destination.";
 
     public event EventHandler? BackupFolderPickerRequested;
@@ -111,10 +113,43 @@ public sealed partial class MainWindowViewModel
     public string StartupRecoveryBusyMessage =>
         IsStartupRecoveryBusy ? MailLoading.Detail : string.Empty;
 
+    public string? StartupRecoveryStatusMessage => startupRecoveryStatusMessage;
+
+    public bool IsDowngradeStartupFailure =>
+        startupStorageFailure is not null &&
+        SqliteLocalMailStore.IsDowngradeRequiredException(startupStorageFailure);
+
+    public bool IsMigrationRestoredStartupFailure =>
+        startupStorageFailure is not null &&
+        SqliteLocalMailStore.IsMigrationFailedRestoredException(startupStorageFailure);
+
+    private TapalOnboardingGateService.TapalDetectedBackupInfo? DetectedStartupRecoveryBackup =>
+        IsStartupRecoveryActive &&
+        !IsDowngradeStartupFailure &&
+        tapalOnboardingGate.TryDetectLatestRecoveryBackup(out var found)
+            ? found
+            : null;
+
+    public bool CanRestoreStartupFromBackup =>
+        !isLocalStoreRecoveryBusy && DetectedStartupRecoveryBackup is not null;
+
+    public string? StartupRecoveryBackupSummary =>
+        DetectedStartupRecoveryBackup?.SummaryPreview;
+
     public InnvtStartupRecoveryReason StartupRecoveryReason
     {
         get
         {
+            if (IsDowngradeStartupFailure)
+            {
+                return InnvtStartupRecoveryReason.DowngradeRequired;
+            }
+
+            if (IsMigrationRestoredStartupFailure)
+            {
+                return InnvtStartupRecoveryReason.MigrationFailedRestored;
+            }
+
             if (isMissingEncryptionKeyStartupFailure)
             {
                 return InnvtStartupRecoveryReason.KeychainUnavailable;
@@ -122,7 +157,9 @@ public sealed partial class MainWindowViewModel
 
             if (startupStorageFailure?.Kind == LocalStoreFailureKind.Corrupt)
             {
-                return InnvtStartupRecoveryReason.ProfileCorruptOrLocked;
+                return CanRestoreStartupFromBackup
+                    ? InnvtStartupRecoveryReason.BackupAvailable
+                    : InnvtStartupRecoveryReason.ProfileCorruptOrLocked;
             }
 
             var detail = MailLoading.Detail ?? string.Empty;
@@ -132,23 +169,38 @@ public sealed partial class MainWindowViewModel
                 return InnvtStartupRecoveryReason.KeychainUnavailable;
             }
 
-            return InnvtStartupRecoveryReason.UnknownStartupFailure;
+            return CanRestoreStartupFromBackup
+                ? InnvtStartupRecoveryReason.BackupAvailable
+                : InnvtStartupRecoveryReason.UnknownStartupFailure;
         }
     }
 
     public string StartupRecoveryTitle =>
-        isMissingEncryptionKeyStartupFailure
-            ? "Your mailbox needs a fresh start"
-            : startupStorageFailure?.Kind == LocalStoreFailureKind.Corrupt
-                ? "Your local mailbox needs recovery"
-                : "We couldn't open your local mailbox";
+        StartupRecoveryReason switch
+        {
+            InnvtStartupRecoveryReason.DowngradeRequired => "Update Tapal to open this mailbox",
+            InnvtStartupRecoveryReason.MigrationFailedRestored => "Update paused — your mailbox is safe",
+            InnvtStartupRecoveryReason.BackupAvailable => "Restore your local mailbox",
+            InnvtStartupRecoveryReason.ProfileCorruptOrLocked => "Your local mailbox needs recovery",
+            InnvtStartupRecoveryReason.KeychainUnavailable when isMissingEncryptionKeyStartupFailure => "Your mailbox needs a fresh start",
+            _ => "We couldn't open your local mailbox",
+        };
 
     public string StartupRecoverySummary =>
-        isMissingEncryptionKeyStartupFailure
-            ? "Tapal found an older local mailbox from a previous build. Your existing files will be safely backed up before starting fresh."
-            : startupStorageFailure?.Kind == LocalStoreFailureKind.Corrupt
-                ? "Tapal couldn't open the local mailbox cache. Your existing files are untouched and will be safely backed up before rebuilding."
-                : "Your saved files haven't been changed. Try again, or expand technical details below.";
+        StartupRecoveryReason switch
+        {
+            InnvtStartupRecoveryReason.DowngradeRequired =>
+                "This local database was saved by a newer version of Tapal. Your existing files are untouched — install the latest version to continue without losing any mail or tasks.",
+            InnvtStartupRecoveryReason.MigrationFailedRestored =>
+                "A database update could not finish cleanly, so Tapal automatically restored your pre-update snapshot with zero data loss. Try again or inspect technical details below.",
+            InnvtStartupRecoveryReason.BackupAvailable =>
+                "Tapal couldn't finish opening the active local mailbox, but a verified backup is ready to restore. Your current files will be safely preserved first.",
+            InnvtStartupRecoveryReason.KeychainUnavailable when isMissingEncryptionKeyStartupFailure =>
+                "Tapal found an older local mailbox from a previous build. Your existing files will be safely backed up before starting fresh.",
+            InnvtStartupRecoveryReason.ProfileCorruptOrLocked =>
+                "Tapal couldn't open the local mailbox cache. Your existing files are untouched and will be safely backed up before rebuilding.",
+            _ => "Your saved files haven't been changed. Try again, or expand technical details below.",
+        };
 
     public string StartupRecoveryTechnicalDetails =>
         IsStartupRecoveryActive ? MailLoading.Detail : string.Empty;
@@ -342,6 +394,82 @@ public sealed partial class MainWindowViewModel
     private void QuitApplication() => QuitApplicationRequested?.Invoke(this, EventArgs.Empty);
 
     [RelayCommand]
+    private async Task ExecuteStartupRestoreFromBackupAsync()
+    {
+        if (statusPresentationActor is { IsCurrentActor: false })
+        {
+            throw new StatusPresentationAffinityException();
+        }
+
+        if (disposed || Volatile.Read(ref startupShutdownRequested) || isLocalStoreRecoveryBusy)
+        {
+            return;
+        }
+
+        if (IsDowngradeStartupFailure ||
+            !tapalOnboardingGate.TryDetectLatestRecoveryBackup(out var backup) ||
+            backup is null)
+        {
+            startupRecoveryStatusMessage = "No verified backup snapshot was found to restore.";
+            NotifyStartupRecoveryPresentationChanged();
+            return;
+        }
+
+        if (!backup.IsPreMigrationSnapshot || string.IsNullOrWhiteSpace(backup.SnapshotFilePath))
+        {
+            startupRecoveryStatusMessage =
+                $"Verified backup manifest found at {backup.BackupDirectoryPath}. Open this folder or retry after confirming backup files.";
+            NotifyStartupRecoveryPresentationChanged();
+            return;
+        }
+
+        isLocalStoreRecoveryBusy = true;
+        startupRecoveryStatusMessage = null;
+        MailLoading.SetLoading("Restoring verified pre-update snapshot...");
+        NotifyStartupRecoveryPresentationChanged();
+        NotifyMailStateChanged();
+        try
+        {
+            var result = await localStoreRecoveryService.RestorePreMigrationSnapshotAsync(
+                backup.SnapshotFilePath,
+                backup.ExpectedSha384,
+                CancellationToken.None);
+            startupStorageFailure = null;
+            isMissingEncryptionKeyStartupFailure = false;
+            isLocalStoreRecoveryConfirmationOpen = false;
+            isLocalStoreRecoveryBusy = false;
+            startupRecoveryStatusMessage = "Pre-update snapshot restored. Reopening your mailbox...";
+            StatusText = "Local mailbox restored from pre-update snapshot";
+            NotifyLocalStoreRecoveryStateChanged();
+            await InitializeAsync();
+            if (initialized)
+            {
+                startupRecoveryStatusMessage = null;
+                NotifyStartupRecoveryPresentationChanged();
+            }
+
+            AddAudit(
+                "TAPAL",
+                "Snapshot restored",
+                $"Snapshot {result.RecoveryId}; {result.PreservedItemCount} previous file(s) archived");
+        }
+        catch (Exception exception) when (
+            IsStartupStorageFailure(exception) || exception is InvalidDataException or IOException)
+        {
+            isLocalStoreRecoveryBusy = false;
+            startupStorageFailure = exception as LocalStoreFailureException ?? startupStorageFailure;
+            isMissingEncryptionKeyStartupFailure = SqliteLocalMailStore.IsMissingMailboxEncryptionKeyException(exception);
+            var detail = DescribeStartupFailure(exception);
+            startupRecoveryStatusMessage = $"Could not restore snapshot: {exception.Message}";
+            MailLoading.SetError(detail);
+            StatusText = "Local mailbox recovery needs attention";
+            AccountSetupStatus = detail;
+            NotifyMailStateChanged();
+            NotifyLocalStoreRecoveryStateChanged();
+        }
+    }
+
+    [RelayCommand]
     private async Task ExecuteStartupArchiveAndStartFreshAsync()
     {
         if (!CanPreserveAndRebuildLocalMailbox)
@@ -369,6 +497,16 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsStartupRecoveryBusy));
         if (owns?.Invoke() == false) return;
         OnPropertyChanged(nameof(StartupRecoveryBusyMessage));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(StartupRecoveryStatusMessage));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(IsDowngradeStartupFailure));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(IsMigrationRestoredStartupFailure));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(CanRestoreStartupFromBackup));
+        if (owns?.Invoke() == false) return;
+        OnPropertyChanged(nameof(StartupRecoveryBackupSummary));
         if (owns?.Invoke() == false) return;
         OnPropertyChanged(nameof(StartupRecoveryReason));
         if (owns?.Invoke() == false) return;

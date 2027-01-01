@@ -54,6 +54,10 @@ public sealed partial class SqliteLocalTaskStore
     [ new("id", "TEXT", true, 1), new("name", "TEXT", true),
         new("created_at_utc", "TEXT", true), new("updated_at_utc", "TEXT", true),
         new("revision", "INTEGER", true) ];
+    private static readonly TaskStartupColumn[] TaskMigrationLedgerColumns =
+    [ new("version", "INTEGER", true, 1), new("name", "TEXT", true),
+        new("checksum_sha384", "TEXT", true), new("app_version", "TEXT", true),
+        new("applied_utc", "TEXT", true) ];
 
     private sealed record TaskStartupIndex(string Name, string Table, string Definition)
     {
@@ -159,6 +163,10 @@ public sealed partial class SqliteLocalTaskStore
                         case "local_task_lists":
                             await ReadTaskStartupColumnsAsync(connection, transaction, item.Name, false, TaskListColumns, token);
                             RequireTaskStartupSql(item.Sql, TaskTableCreateStatement(item.Name, TaskListColumns));
+                            break;
+                        case "_innvt_schema_migrations":
+                            await ReadTaskStartupColumnsAsync(connection, transaction, item.Name, false, TaskMigrationLedgerColumns, token);
+                            RequireTaskStartupSql(item.Sql, TaskTableCreateStatement(item.Name, TaskMigrationLedgerColumns));
                             break;
                         case "local_tasks_fts": RequireTaskStartupSql(item.Sql, TaskFtsCreateStatement); break;
                         default:
