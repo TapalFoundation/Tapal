@@ -300,7 +300,7 @@ public sealed class Wave52CustodyThemeReleaseAndFrameworkUnitTests
 
         using var publicSourceDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "scripts", "public-source.json")));
         Assert.Equal(
-            "d7d7c075873939f8dcb6bb31c3f641dc49f3ac8b0cf9da6373ea6e75def3812c",
+            "182d5f87571302bc060bff151bfcd5660281f3716d98b53c1e1db70d55eff795",
             publicSourceDoc.RootElement.GetProperty("frameworkControlSha256").GetString());
 
         var mimeProj = File.ReadAllText(Path.Combine(root, "src", "Tapal.Mime", "Tapal.Mime.csproj"));

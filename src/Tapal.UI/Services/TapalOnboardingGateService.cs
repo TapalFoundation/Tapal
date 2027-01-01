@@ -21,31 +21,53 @@ namespace Tapal.App.Services;
 /// </summary>
 public sealed class TapalOnboardingGateService
 {
-    public const string CurrentTermsVersion = "2026-12-30";
+    public const string CurrentTermsVersion = "2027-01-01";
+    public const string FullTermsUrl = "https://tapal.innvt.in/terms";
     public const string TermsSummaryText =
-        "Your mail stays encrypted on your device. Expand to read Terms, User Agreement & Privacy.";
+        "Encrypted on your device with optional cloud sync and zero ad tracking. Review Terms & Privacy.";
 
     public const string FullAgreementText =
-        "Tapal Terms of Use, User Agreement & Privacy Promise (Pre-Release Template v2026-12-30)\n\n" +
-        "1. Free Local-First Mail Client: Normal mail reading, composing, calendar, tasks, journal, rules, cleanup, direct provider sync, and encrypted local backup require no paid subscription or Innvt account.\n\n" +
-        "2. Encrypted Device Storage: Messages, attachments, and keys are stored locally in SQLCipher AES-256 with secrets protected by your operating system keystore (Keychain, DPAPI/CNG, Android Keystore, libsecret).\n\n" +
-        "3. Direct Provider Connections & Zero Telemetry: Tapal connects directly to Gmail, Microsoft 365/Outlook, iCloud, or IMAP/SMTP servers you choose. Tracking images are blocked by default and optional AI stays off until you enable it.\n\n" +
-        "4. User-Controlled Encrypted Backups: Choose this device, iCloud Drive, Google Drive, OneDrive, or any folder you trust. Cloud AI connectors remain unavailable in v1, and final commercial store counsel sign-off precedes retail App Store/Play release.";
+        "Tapal Terms of Service, User Agreement & Privacy Policy (v2027-01-01)\n\n" +
+        "1. Unified Communication Platform: Tapal brings Mail, Calendar, Contacts, Tasks, and Journal together today — with Chat, Calls, and Meetings arriving in Tapal v2 — inside one calm workspace. Core local features and direct provider connections require no paid subscription or Innvt account.\n\n" +
+        "2. Your Everyday Interface for Ava: Tapal is designed as your everyday workspace for Ava, your personal on-device intelligence. Optional AI features stay off until you enable them, and Ava never sends messages or triggers external actions without your approval.\n\n" +
+        "3. Encrypted Device Custody & Backups: Your workspace databases, messages, and keys remain encrypted on your device using SQLCipher AES-256 and your OS keystore (macOS Keychain, DPAPI/CNG, Android Keystore, libsecret). Choose local backups, iCloud Drive, Google Drive, OneDrive, or any folder you trust.\n\n" +
+        "4. Optional Connected Services & Innvt One: Direct IMAP/SMTP, Gmail, Microsoft 365/Outlook, iCloud, and CalDAV/CardDAV links connect straight to providers you choose. Optional Innvt One encrypted cloud sync and hosted services activate only when you explicitly turn them on.\n\n" +
+        "5. Zero Ad Tracking, Export & Control: Tapal contains zero ad-profiling or third-party tracking analytics, blocks remote tracking images by default, and lets you inspect, export, or delete your local workspace anytime.";
+
+    public static IReadOnlyList<InnvtTermsHighlight> DefaultTermsHighlights { get; } = Array.AsReadOnly(
+    [
+        new InnvtTermsHighlight(
+            "lock-filled",
+            "Unified & Local-First Custody",
+            "Your mail, calendar, contacts, tasks, journal, and future chat/call workspaces stay encrypted in SQLCipher AES-256 under your OS keystore."),
+        new InnvtTermsHighlight(
+            "sparkles",
+            "You Direct Ava at Every Step",
+            "Optional Ava intelligence stays off until you enable it and never sends messages or takes external actions without your confirmation."),
+        new InnvtTermsHighlight(
+            "verified-user-filled",
+            "Zero Ad Tracking, Chosen Connections",
+            "No ad profiling or third-party telemetry brokers. Connect directly to your providers, back up to a drive you trust, or opt into Innvt One later."),
+        new InnvtTermsHighlight(
+            "save",
+            "Full Control & Instant Export",
+            "Inspect privacy settings, change backup destinations, or export encrypted backups cleanly whenever you choose.")
+    ]);
 
     public static IReadOnlyList<InnvtOnboardingStoryItem> DefaultStoryItems { get; } = Array.AsReadOnly(
     [
         new InnvtOnboardingStoryItem(
-            "sparkles",
-            "Calm Brief",
-            "Important mail surfaces first while newsletter noise stays quiet."),
+            "mail",
+            "One Calm Communication Hub",
+            "Mail, Calendar, Chat, Calls & Meetings unified in one focused workspace instead of five noisy apps."),
         new InnvtOnboardingStoryItem(
-            "cleanup",
-            "One-Tap Cleanup",
-            "Group clutter by sender with clear preview and instant undo."),
+            "sparkles",
+            "Your Everyday Interface for Ava",
+            "Ava briefs your day, summarizes threads, prepares meetings, and drafts replies only with your approval."),
         new InnvtOnboardingStoryItem(
             "shield",
-            "Private & Offline",
-            "Encrypted on your device with direct sync and zero tracking.")
+            "Private on Device, Cloud When You Choose",
+            "Encrypted locally with direct provider sync and your own backups — plus optional Innvt One encrypted sync.")
     ]);
 
     public static InnvtWhatsNewRelease CurrentWhatsNewRelease => CreateWhatsNewRelease(CurrentAppVersion);
@@ -551,24 +573,24 @@ public sealed class TapalOnboardingGateService
         var version = NormalizeVersion(appVersion) ?? CurrentAppVersion;
         return new InnvtWhatsNewRelease(
             appVersion: version,
-            headline: "Clean in-place database upgrades, zero leftover clutter, and calm backup recovery.",
+            headline: "Calm communication, guided by Ava — with smooth draggable onboarding and cleaner Terms & Privacy.",
             highlights:
             [
                 new InnvtWhatsNewHighlight(
-                    "sparkles",
-                    "Zero-Clutter In-Place Updates",
-                    "Mail and task databases verify integrity before and after every update, automatically restoring if interrupted and cleaning up temporary files once verified."),
-                new InnvtWhatsNewHighlight(
-                    "storage",
-                    "Calm Backup Recovery",
-                    "Encrypted backups on this device, iCloud Drive, Google Drive, OneDrive, or your chosen folder restore your workspace directly without creating clutter folders."),
+                    "mail",
+                    "Unified Communication Workspace",
+                    "Framed cleanly across Mail, Calendar, Chat, Calls, and Meetings — built as your primary everyday workspace for Ava."),
                 new InnvtWhatsNewHighlight(
                     "shield",
-                    "Seamless Key Custody Continuity",
-                    "Encryption keys carry forward smoothly across Tapal updates and signing upgrades with zero repeated Keychain prompts.")
+                    "Google-Style Smooth Terms & Privacy",
+                    "Calm expandable Privacy highlights with zero jarring blue check highlights and an in-app full-document reader sheet."),
+                new InnvtWhatsNewHighlight(
+                    "sparkles",
+                    "Smooth Draggable Onboarding Chrome",
+                    "Move the window freely from the top bar or empty onboarding backdrop on macOS, Windows, and Linux.")
             ],
             technicalReleaseNotes:
-                $"Tapal v{version} adopts Innvt Framework Wave 36 (DeleteTemporarySnapshotAfterVerifiedSuccess = true across InnvtDatabaseMigrationOptions and OpenSource contracts, permanent removal of legacy archive-and-start-fresh UI and coordinators, verified pre/post integrity checks with automatic rollback, CustodyUpgradeMasterKeyProvider continuity, and calm Retry / Restore from Backup / Quit recovery on .NET 10.0.405).");
+                $"Tapal v{version} adopts Innvt Framework Wave 37 (InnvtOverlayDragHelper 44px PART_WindowDragStrip and backdrop BeginMoveDrag across startup/onboarding/WhatsNew overlays, InnvtCalmDisclosureToggleTheme removing Fluent #0078D4 checked blue, structured InnvtTermsHighlight summary cards, and PART_ReadFullTermsButton -> PART_FullTermsOverlay modal sheet on .NET 10.0.405).");
     }
 
     private static void MigrateLegacyCompletedStateIfNeeded(

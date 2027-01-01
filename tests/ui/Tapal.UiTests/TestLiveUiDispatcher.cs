@@ -30,31 +30,74 @@ internal static class TestLiveUiDispatcher
             return;
 
         var getService = current.GetType().GetMethod("GetService", [typeof(Type)]);
-        if (getService?.Invoke(current, [typeof(Avalonia.Platform.IAssetLoader)]) is not null)
-            return;
-
         var bindMethod = currentMutable.GetType()
             .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
             .SingleOrDefault(method => method.Name == "Bind" &&
                                        method.IsGenericMethodDefinition &&
                                        method.GetParameters().Length == 0);
+
+        EnsureRegistered(
+            current,
+            currentMutable,
+            getService,
+            bindMethod,
+            typeof(Avalonia.Platform.IAssetLoader),
+            () =>
+            {
+                var assetLoader = new Avalonia.Platform.StandardAssetLoader((Assembly?)null);
+                var registerParsers = typeof(Avalonia.Platform.AssetLoader).GetMethod(
+                    "RegisterResUriParsers",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                registerParsers?.Invoke(null, null);
+                return assetLoader;
+            });
+
+        EnsureRegistered(
+            current,
+            currentMutable,
+            getService,
+            bindMethod,
+            typeof(Avalonia.Platform.ICursorFactory),
+            static () => DispatchProxy.Create<Avalonia.Platform.ICursorFactory, NoopCursorFactoryProxy>());
+
+        var globalClockType = typeof(Avalonia.Animation.Animatable).Assembly
+            .GetType("Avalonia.Animation.IGlobalClock");
+        if (globalClockType is not null)
+        {
+            EnsureRegistered(
+                current,
+                currentMutable,
+                getService,
+                bindMethod,
+                globalClockType,
+                () => DispatchProxy.Create(globalClockType, typeof(NoopGlobalClockProxy)));
+        }
+    }
+
+    private static void EnsureRegistered<TService>(
+        object current,
+        object currentMutable,
+        MethodInfo? getService,
+        MethodInfo? bindMethod,
+        Type serviceType,
+        Func<TService> factory)
+        where TService : class
+    {
+        if (getService?.Invoke(current, [serviceType]) is not null)
+            return;
+
         var registration = bindMethod?
-            .MakeGenericMethod(typeof(Avalonia.Platform.IAssetLoader))
+            .MakeGenericMethod(serviceType)
             .Invoke(currentMutable, null);
+        var instance = factory();
         var toConstantMethod = registration?.GetType()
             .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
             .SingleOrDefault(method => method.Name == "ToConstant" &&
                                        method.IsGenericMethodDefinition &&
                                        method.GetParameters().Length == 1);
-        var assetLoader = new Avalonia.Platform.StandardAssetLoader((Assembly?)null);
         toConstantMethod?
-            .MakeGenericMethod(typeof(Avalonia.Platform.StandardAssetLoader))
-            .Invoke(registration, [assetLoader]);
-
-        var registerParsers = typeof(Avalonia.Platform.AssetLoader).GetMethod(
-            "RegisterResUriParsers",
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-        registerParsers?.Invoke(null, null);
+            .MakeGenericMethod(instance.GetType())
+            .Invoke(registration, [instance]);
     }
 
     internal static void EnsureInitialized()
@@ -147,6 +190,40 @@ internal static class TestLiveUiDispatcher
     {
         EnsureInitialized();
         return Dispatcher.UIThread.InvokeAsync(action);
+    }
+
+    private class NoopCursorFactoryProxy : DispatchProxy
+    {
+        private static readonly object? SharedCursor = Create<Avalonia.Platform.ICursorImpl, NoopCursorImplProxy>();
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.ReturnType == typeof(Avalonia.Platform.ICursorImpl) ? SharedCursor : null;
+    }
+
+    private class NoopCursorImplProxy : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => null;
+    }
+
+    private class NoopGlobalClockProxy : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            var returnType = targetMethod?.ReturnType;
+            if (returnType is null || returnType == typeof(void))
+                return null;
+            if (returnType == typeof(IDisposable))
+                return NoopDisposable.Instance;
+            if (returnType.IsValueType)
+                return Activator.CreateInstance(returnType);
+            return null;
+        }
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        internal static readonly NoopDisposable Instance = new();
+        public void Dispose() { }
     }
 
     private sealed class NoopInputProvider : ManagedDispatcherImpl.IManagedDispatcherInputProvider

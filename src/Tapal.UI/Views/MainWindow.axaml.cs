@@ -2590,8 +2590,9 @@ public partial class MainWindow : UserControl
 
     private void OnWindowDragRegionPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed ||
-            !IsWindowDragBackground(e.Source as Control) ||
+        if (e.Handled ||
+            !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed ||
+            !IsWindowDragBackground(e.Source as Control, sender as Control) ||
             IsFromInteractiveElement(e.Source as Control))
         {
             return;
@@ -2599,6 +2600,7 @@ public partial class MainWindow : UserControl
 
         if (TopLevel.GetTopLevel(this) is Window window)
         {
+            e.Handled = true;
             window.BeginMoveDrag(e);
         }
     }
@@ -2892,20 +2894,33 @@ public partial class MainWindow : UserControl
         }
     }
 
-    private static bool IsWindowDragBackground(Control? control) =>
-        string.Equals(control?.Tag as string, WindowDragBackgroundTag, StringComparison.Ordinal);
-
-    private static bool IsFromInteractiveElement(Control? control)
+    internal static bool IsWindowDragBackground(Control? control, Control? boundary = null)
     {
-        while (control is not null)
+        for (var current = control; current is not null; current = (current.GetVisualParent() as Control) ?? current.Parent as Control)
         {
-            if (control is Button or TextBox or ComboBox or CheckBox or SelectingItemsControl or
-                ScrollBar or GridSplitter or Thumb)
+            if (string.Equals(current.Tag as string, WindowDragBackgroundTag, StringComparison.Ordinal))
             {
                 return true;
             }
 
-            control = control.Parent as Control;
+            if (ReferenceEquals(current, boundary))
+            {
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool IsFromInteractiveElement(Control? control)
+    {
+        for (var current = control; current is not null; current = (current.GetVisualParent() as Control) ?? current.Parent as Control)
+        {
+            if (current is Button or ToggleButton or TextBox or SelectableTextBlock or ComboBox or SelectingItemsControl or
+                ScrollBar or GridSplitter or Thumb or Slider or Expander)
+            {
+                return true;
+            }
         }
 
         return false;

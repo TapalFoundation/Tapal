@@ -8,7 +8,9 @@ using System.Text;
 using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Microsoft.Data.Sqlite;
 using Innvt.Framework.Abstractions.Lifecycle;
 using Innvt.Framework.Abstractions.Onboarding;
@@ -20,6 +22,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Tapal.App.Composition;
 using Tapal.App.Services;
 using Tapal.App.ViewModels;
+using Tapal.App.Views;
 using Tapal.Core.Domain;
 using Tapal.Data.Store;
 using Tapal.Platform;
@@ -47,7 +50,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 platform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.4");
+                "0.5.5");
 
             var legacyPath = Path.Combine(platform.Paths.ConfigDirectory, "onboarding-state.json");
             File.WriteAllText(
@@ -222,7 +225,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 platform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.2");
+                "0.5.4");
         });
 
         await fixture.OnActorAsync(async () =>
@@ -231,7 +234,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(File.Exists(v1Path));
             Assert.True(fixture.GateService.CurrentState.OnboardingCompleted);
             Assert.True(fixture.GateService.HasCompletedWave33Onboarding);
-            Assert.Equal("0.5.2", fixture.GateService.CurrentState.LastSeenAppVersion);
+            Assert.Equal("0.5.4", fixture.GateService.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WhatsNewUpdate, fixture.GateService.EvaluateStartupRoute());
 
             var vm = fixture.ViewModel;
@@ -240,7 +243,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(vm.IsMailWorkspaceVisible);
             Assert.True(vm.IsWhatsNewDialogOpen);
             Assert.Equal(InnvtStartupStage.WhatsNew, vm.ActiveStartupStage);
-            Assert.Equal("0.5.4", vm.CurrentWhatsNewRelease.AppVersion);
+            Assert.Equal("0.5.5", vm.CurrentWhatsNewRelease.AppVersion);
             Assert.Equal(3, vm.CurrentWhatsNewRelease.Highlights.Count);
 
             await vm.InitializeAsync();
@@ -255,7 +258,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
 
             var nextGate = new TapalOnboardingGateService(fixture.Platform);
-            Assert.Equal("0.5.4", nextGate.CurrentState.LastSeenAppVersion);
+            Assert.Equal("0.5.5", nextGate.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WorkspaceReady, nextGate.EvaluateStartupRoute());
 
             vm.ShowWhatsNewCommand.Execute(null);
@@ -488,7 +491,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtBackupProvider.CustomFolder, completed.BackupProvider);
             Assert.Equal(customFolder, completed.BackupCustomPath);
             Assert.Equal(InnvtBackupCadence.Weekly, completed.BackupCadence);
-            Assert.Equal("0.5.4", completed.LastSeenAppVersion);
+            Assert.Equal("0.5.5", completed.LastSeenAppVersion);
             AssertFileMode0600OnUnix(v1Path);
 
             await gate.WriteBackupManifestAsync(customFolder, CancellationToken.None);
@@ -498,7 +501,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(InnvtBackupLocationResolver.TryParseManifestJson(manifestJson, out var parsedManifest));
             Assert.NotNull(parsedManifest);
             Assert.Equal("com.tapal.app", parsedManifest!.ApplicationId);
-            Assert.Equal("0.5.4", parsedManifest.AppVersion);
+            Assert.Equal("0.5.5", parsedManifest.AppVersion);
             Assert.Equal(InnvtBackupProvider.CustomFolder, parsedManifest.Provider);
             Assert.Equal(InnvtBackupCadence.Weekly, parsedManifest.Cadence);
 
@@ -629,7 +632,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 seedPlatform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.4");
+                "0.5.5");
             var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
                 new TapalStoreOptions(
                     Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db"),
@@ -731,7 +734,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 seedPlatform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.4");
+                "0.5.5");
             var dbPath = Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db");
             var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
                 new TapalStoreOptions(
@@ -759,7 +762,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 {
                     schemaVersion = 1,
                     applicationId = "com.tapal.app",
-                    appVersion = "0.5.4",
+                    appVersion = "0.5.5",
                     targetSchemaVersion = 123,
                     plaintextSha384 = sha384,
                     snapshotFileName,
@@ -836,6 +839,123 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 Directory.Delete(restoreRoot, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task Wave70_UnifiedCommunicationAvaOnboarding_DraggableChrome_AndGoogleStyleTermsSheetAsync()
+    {
+        // 1. Unified communication + Ava + non-contradictory copy and Google-style Terms metadata.
+        Assert.Equal(3, TapalOnboardingGateService.DefaultStoryItems.Count);
+        var joinedStories = string.Join(" ", TapalOnboardingGateService.DefaultStoryItems.Select(s => $"{s.Title} {s.Subtitle}"));
+        Assert.Contains("Mail", joinedStories, StringComparison.Ordinal);
+        Assert.Contains("Calendar", joinedStories, StringComparison.Ordinal);
+        Assert.Contains("Chat", joinedStories, StringComparison.Ordinal);
+        Assert.Contains("Calls", joinedStories, StringComparison.Ordinal);
+        Assert.Contains("Meetings", joinedStories, StringComparison.Ordinal);
+        Assert.Contains("Ava", joinedStories, StringComparison.Ordinal);
+        Assert.Contains("Innvt One", joinedStories, StringComparison.Ordinal);
+        Assert.DoesNotContain("Private & Offline", joinedStories, StringComparison.Ordinal);
+        Assert.DoesNotContain("Email, calmed.", joinedStories, StringComparison.Ordinal);
+
+        Assert.Equal(4, TapalOnboardingGateService.DefaultTermsHighlights.Count);
+        Assert.DoesNotContain("Pre-Release Template", TapalOnboardingGateService.FullAgreementText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Innvt One", TapalOnboardingGateService.FullAgreementText, StringComparison.Ordinal);
+        Assert.Contains("Ava", TapalOnboardingGateService.FullAgreementText, StringComparison.Ordinal);
+
+        // 2. XAML bindings + MainWindow ancestor drag hit-test / interactive guard.
+        var repoRoot = RepositoryRoot();
+        var xaml = await File.ReadAllTextAsync(Path.Combine(repoRoot, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        Assert.Contains("Headline=\"Calm communication, guided by Ava.\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("TermsHighlights=\"{Binding OnboardingTermsHighlights}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("FullTermsBody=\"{Binding OnboardingFullAgreementText}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("FullTermsUrl=\"{Binding OnboardingFullTermsUrl}\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Email, calmed.", xaml, StringComparison.Ordinal);
+
+        TestLiveUiDispatcher.EnsureInitialized();
+        await TestLiveUiDispatcher.InvokeAsync(() =>
+        {
+            var innerLabel = new TextBlock { Text = "Hero Subtitle" };
+            var innerButton = new Button { Content = "Continue" };
+            var innerToggle = new ToggleButton { Content = "Expand Terms" };
+            var dragRoot = new Grid { Tag = "WindowDragBackground" };
+            var innerHost = new StackPanel();
+            innerHost.Children.Add(innerLabel);
+            innerHost.Children.Add(innerButton);
+            innerHost.Children.Add(innerToggle);
+            dragRoot.Children.Add(innerHost);
+
+            Assert.True(MainWindow.IsWindowDragBackground(innerLabel, dragRoot));
+            Assert.False(MainWindow.IsFromInteractiveElement(innerLabel));
+            Assert.True(MainWindow.IsFromInteractiveElement(innerButton));
+            Assert.True(MainWindow.IsFromInteractiveElement(innerToggle));
+
+            // 3. Shared Framework Wave 37 overlay drag strip, calm disclosure toggle, 4 highlights & full-terms modal sheet.
+            var flowHost = new InnvtOnboardingFlowHost
+            {
+                AppDisplayName = "Tapal",
+                Headline = "Calm communication, guided by Ava.",
+                Subtitle = "Mail, Calendar, Chat, Calls, and Meetings unified in one local-first workspace — with Ava as your everyday personal intelligence.",
+                StoryItems = TapalOnboardingGateService.DefaultStoryItems,
+                TermsSummary = TapalOnboardingGateService.TermsSummaryText,
+                TermsHighlights = TapalOnboardingGateService.DefaultTermsHighlights,
+                FullAgreementText = TapalOnboardingGateService.FullAgreementText,
+                FullTermsBody = TapalOnboardingGateService.FullAgreementText,
+                FullTermsUrl = TapalOnboardingGateService.FullTermsUrl,
+                IsReducedMotion = true,
+            };
+
+            var controls = flowHost.GetLogicalDescendants().OfType<Control>().ToArray();
+            var dragStrip = controls.OfType<Border>().Single(c => c.Name == "PART_WindowDragStrip");
+            Assert.True(dragStrip.IsHitTestVisible);
+            Assert.True(dragStrip.Height >= 44d);
+            Assert.Equal(Brushes.Transparent, dragStrip.Background);
+            if (OperatingSystem.IsMacOS())
+            {
+                Assert.True(dragStrip.Margin.Left >= 78d);
+            }
+
+            var toggle = controls.OfType<ToggleButton>().Single(c => c.Name == "PART_AgreementToggle");
+            var body = controls.OfType<Border>().Single(c => c.Name == "PART_AgreementBody");
+            var overlay = controls.OfType<Grid>().Single(c => c.Name == "PART_FullTermsOverlay");
+            var chevron = controls.OfType<IconView>().Single(c => c.Name == "PART_AgreementChevron");
+
+            Assert.NotNull(toggle.Theme);
+            Assert.False(body.IsVisible);
+            Assert.False(overlay.IsVisible);
+
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(toggle.IsChecked);
+            Assert.True(body.IsVisible);
+            var rot = Assert.IsType<RotateTransform>(chevron.RenderTransform);
+            Assert.Equal(180d, rot.Angle);
+
+            if (toggle.Background is ISolidColorBrush toggleSolid)
+            {
+                Assert.False(toggleSolid.Color.A > 180 && toggleSolid.Color.R < 50 && toggleSolid.Color.B > 170);
+            }
+
+            for (var i = 0; i < 4; i++)
+            {
+                Assert.Contains(controls, c => c.Name == $"PART_TermsHighlight_{i}");
+            }
+
+            var readFullBtn = controls.OfType<Button>().Single(c => c.Name == "PART_ReadFullTermsButton");
+            readFullBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(flowHost.IsFullTermsOpen);
+            Assert.True(overlay.IsVisible);
+
+            var docText = controls.OfType<TextBlock>().Single(c => c.Name == "PART_FullTermsDocumentText");
+            var openUrlBtn = controls.OfType<Button>().Single(c => c.Name == "PART_OpenFullTermsUrlButton");
+            Assert.Contains("Your Everyday Interface for Ava", docText.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Pre-Release Template", docText.Text, StringComparison.OrdinalIgnoreCase);
+            Assert.True(openUrlBtn.IsVisible);
+
+            controls.OfType<Button>().Single(c => c.Name == "PART_CloseFullTermsButton")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(flowHost.IsFullTermsOpen);
+            Assert.False(overlay.IsVisible);
+            return Task.CompletedTask;
+        });
     }
 
     private static string RepositoryRoot()
