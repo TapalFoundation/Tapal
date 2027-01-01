@@ -34,7 +34,7 @@ public sealed class Wave61PackagingCalendarAndFrameworkPrepUnitTests
     public void FrameworkWave31_lockstep_public_source_tokens_and_app_display_name_match_frozen_hashes()
     {
         const string expectedWave31PublicSourceSha256 =
-            "d7d7c075873939f8dcb6bb31c3f641dc49f3ac8b0cf9da6373ea6e75def3812c";
+            "182d5f87571302bc060bff151bfcd5660281f3716d98b53c1e1db70d55eff795";
         const string expectedWave31TokensSha256 =
             "75f6e6a4ae973c4622d500d299fe78c7809448becfc717072b198aa8029176dd";
 

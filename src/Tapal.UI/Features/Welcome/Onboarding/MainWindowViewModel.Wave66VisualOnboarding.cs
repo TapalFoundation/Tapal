@@ -39,8 +39,14 @@ public sealed partial class MainWindowViewModel
     public string OnboardingTermsSummary =>
         TapalOnboardingGateService.TermsSummaryText;
 
+    public IReadOnlyList<InnvtTermsHighlight> OnboardingTermsHighlights =>
+        TapalOnboardingGateService.DefaultTermsHighlights;
+
     public string OnboardingFullAgreementText =>
         TapalOnboardingGateService.FullAgreementText;
+
+    public string OnboardingFullTermsUrl =>
+        TapalOnboardingGateService.FullTermsUrl;
 
     public IReadOnlyList<InnvtDetectedBackupLocation> DetectedBackupLocations { get; private set; } = [];
 

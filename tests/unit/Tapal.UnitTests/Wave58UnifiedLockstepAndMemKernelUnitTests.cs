@@ -17,7 +17,7 @@ namespace Tapal.UnitTests;
 public sealed class Wave58UnifiedLockstepAndMemKernelUnitTests
 {
     private const string ExpectedFrameworkPublicSourceSha256 =
-        "d7d7c075873939f8dcb6bb31c3f641dc49f3ac8b0cf9da6373ea6e75def3812c";
+        "182d5f87571302bc060bff151bfcd5660281f3716d98b53c1e1db70d55eff795";
 
     private const string ExpectedFrameworkDesignTokensSha256 =
         "75f6e6a4ae973c4622d500d299fe78c7809448becfc717072b198aa8029176dd";

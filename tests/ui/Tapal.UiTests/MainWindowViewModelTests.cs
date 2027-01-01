@@ -125,9 +125,10 @@ public sealed class MainWindowViewModelTests
                 Assert.Contains("IsOnboardingWizardOpen", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsMailWorkspaceVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("TapalOnboardingFlowHost", xaml, StringComparison.Ordinal);
-                Assert.Contains("Email, calmed.", xaml, StringComparison.Ordinal);
+                Assert.Contains("Calm communication, guided by Ava.", xaml, StringComparison.Ordinal);
                 Assert.Contains("OnboardingStoryItems", xaml, StringComparison.Ordinal);
                 Assert.Contains("OnboardingTermsSummary", xaml, StringComparison.Ordinal);
+                Assert.Contains("OnboardingTermsHighlights", xaml, StringComparison.Ordinal);
                 Assert.Contains("OnboardingFullAgreementText", xaml, StringComparison.Ordinal);
                 Assert.Contains("DetectedBackupLocations", xaml, StringComparison.Ordinal);
                 Assert.Contains("SelectedBackupProvider", xaml, StringComparison.Ordinal);
@@ -5719,7 +5720,7 @@ public sealed class MainWindowViewModelTests
         Assert.DoesNotContain("reader@example.com", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Welcome to Tapal", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Set Up Tapal", xaml, StringComparison.Ordinal);
-        Assert.Contains("Email, calmed.", xaml, StringComparison.Ordinal);
+        Assert.Contains("Calm communication, guided by Ava.", xaml, StringComparison.Ordinal);
         Assert.Contains("TapalOnboardingFlowHost", xaml, StringComparison.Ordinal);
         Assert.Contains("OnboardingStoryItems", xaml, StringComparison.Ordinal);
         Assert.Contains("DetectedBackupLocations", xaml, StringComparison.Ordinal);
