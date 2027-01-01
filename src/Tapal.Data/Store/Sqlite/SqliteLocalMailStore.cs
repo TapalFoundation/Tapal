@@ -562,6 +562,7 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
                 CurrentAppVersion = ProductionDefaults.CurrentProductVersion,
                 DatabaseFilePath = options.DatabasePath,
                 MaxRetainedSnapshots = 3,
+                DeleteTemporarySnapshotAfterVerifiedSuccess = true,
                 RequireIntegrityCheckBeforeAndAfter = true,
                 LegacyBaselineVersionProbeAsync = (_, _) => ValueTask.FromResult(baselineCount),
                 PrepareDatabaseFileReplacementAsync = _ =>
@@ -624,6 +625,7 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
                 CurrentAppVersion = ProductionDefaults.CurrentProductVersion,
                 DatabaseFilePath = options.DatabasePath,
                 MaxRetainedSnapshots = 3,
+                DeleteTemporarySnapshotAfterVerifiedSuccess = true,
                 RequireIntegrityCheckBeforeAndAfter = true,
                 LegacyBaselineVersionProbeAsync = (_, _) => ValueTask.FromResult(baselineCount),
                 PrepareDatabaseFileReplacementAsync = _ =>
@@ -823,184 +825,6 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
         }
         catch (Exception profileBodyFailure)
         {profilePhysical6.RecordBodyFailure(profileBodyFailure); ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure); throw; }
-    }
-
-    /// <summary>
-    /// Safely moves an existing encrypted mailbox (and companion task database if keyless) whose secure-store key
-    /// is missing from the active vault into a timestamped recovery archive folder, then initializes a fresh encrypted store.
-    /// Never deletes user files.
-    /// </summary>
-    public async Task<LocalStoreRecoveryResult> ArchiveMissingKeyCacheAndStartFreshAsync(
-        CancellationToken cancellationToken)
-    {
-        if (options.RequiredExistingProfile is not null)
-            throw new InvalidOperationException("Selected profile rebuild requires supported restore admission; existing files were preserved.");
-        if (!options.EncryptAtRest || secretStore is null)
-            throw new InvalidOperationException("Local mailbox archive recovery is only available when at-rest encryption and secure storage are active.");
-        var lifecycleLease = await AcquireOperationLeaseAsync(cancellationToken);
-        await using var profilePhysicalArchive = RetainProfileSqlResource(lifecycleLease);
-        using var lifecycleLeaseExecution = profilePhysicalArchive.EnterLifecycleExecution();
-        try
-        {
-            await initializationGate.WaitAsync(cancellationToken);
-            string recoveryId;
-            DateTimeOffset preservedAt;
-            var preservedItemCount = 0;
-            var gateCleared = false;
-            try
-            {
-                var existingKey = await secretStore.ReadAsync(options.EncryptionKeyName, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(existingKey) || !HasNonemptyMailboxPhysicalData())
-                {
-                    throw new InvalidOperationException(
-                        "Local mailbox archive recovery is only available when an existing encrypted mailbox has no matching key in secure storage.");
-                }
-
-                var archiveCompanionTasks = false;
-                var databaseDirectory = Path.GetDirectoryName(options.DatabasePath)!;
-                var localTasksDatabasePath = Path.Combine(databaseDirectory, "local-tasks.db");
-                if (File.Exists(localTasksDatabasePath))
-                {
-                    var taskKey = await secretStore.ReadAsync("tapal.local-tasks.sqlite.key.v1", cancellationToken);
-                    archiveCompanionTasks = string.IsNullOrWhiteSpace(taskKey);
-                }
-
-                SqliteConnection.ClearAllPools();
-                derivedKeyCache.Clear();
-                gateCleared = true;
-
-                preservedAt = DateTimeOffset.UtcNow;
-                recoveryId = $"legacy-key-archive-{preservedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
-                var recoveryDirectory = Path.Combine(databaseDirectory, "recovery", recoveryId);
-                Directory.CreateDirectory(recoveryDirectory);
-                RestrictDirectoryPermissions(recoveryDirectory);
-                var preservedDatabaseDirectory = Path.Combine(recoveryDirectory, "database");
-                Directory.CreateDirectory(preservedDatabaseDirectory);
-                RestrictDirectoryPermissions(preservedDatabaseDirectory);
-
-                var movedItems = new List<(string Source, string Destination)>();
-                try
-                {
-                    foreach (var source in new[]
-                             {
-                                 options.DatabasePath,
-                                 options.DatabasePath + "-wal",
-                                 options.DatabasePath + "-shm"
-                             })
-                    {
-                        if (!File.Exists(source))
-                        {
-                            continue;
-                        }
-
-                        var destination = Path.Combine(preservedDatabaseDirectory, Path.GetFileName(source));
-                        File.Move(source, destination);
-                        movedItems.Add((source, destination));
-                    }
-
-                    if (Directory.Exists(options.BlobRoot))
-                    {
-                        var destination = Path.Combine(recoveryDirectory, "blobs");
-                        Directory.Move(options.BlobRoot, destination);
-                        movedItems.Add((options.BlobRoot, destination));
-                    }
-
-                    if (archiveCompanionTasks)
-                    {
-                        var preservedTasksDirectory = Path.Combine(recoveryDirectory, "tasks");
-                        Directory.CreateDirectory(preservedTasksDirectory);
-                        RestrictDirectoryPermissions(preservedTasksDirectory);
-                        foreach (var source in new[]
-                                 {
-                                     localTasksDatabasePath,
-                                     localTasksDatabasePath + "-wal",
-                                     localTasksDatabasePath + "-shm",
-                                     localTasksDatabasePath + "-journal"
-                                 })
-                        {
-                            if (!File.Exists(source))
-                            {
-                                continue;
-                            }
-
-                            var destination = Path.Combine(preservedTasksDirectory, Path.GetFileName(source));
-                            File.Move(source, destination);
-                            movedItems.Add((source, destination));
-                        }
-                    }
-
-                    preservedItemCount = movedItems.Count;
-                    var recoveryEvidencePath = Path.Combine(recoveryDirectory, "recovery.json");
-                    var recoveryEvidence = DataJsonSerializer.SerializeRecoveryEvidence(
-                        new LocalStoreRecoveryEvidence(
-                            recoveryId,
-                            FormatInstant(preservedAt),
-                            preservedItemCount,
-                            "Tapal archived pre-upgrade local mailbox encrypted with an unavailable legacy secure-store key",
-                            FormatVersion: 2,
-                            DatabaseDirectory: "database",
-                            DatabaseFileName: Path.GetFileName(options.DatabasePath)));
-                    var evidenceOptions = new FileStreamOptions
-                    {
-                        Mode = FileMode.CreateNew,
-                        Access = FileAccess.Write,
-                        Share = FileShare.None,
-                        Options = FileOptions.Asynchronous
-                    };
-                    if (!OperatingSystem.IsWindows())
-                        evidenceOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                    {
-                        var evidence = AcquireProfileSqlPhysicalResource(() => new FileStream(recoveryEvidencePath, evidenceOptions));
-                        await using var profilePhysicalArchiveEvidence = RetainProfileSqlResource(evidence);
-                        try
-                        {
-                            await evidence.WriteAsync(Encoding.UTF8.GetBytes(recoveryEvidence), cancellationToken);
-                            await evidence.FlushAsync(cancellationToken);
-                        }
-                        catch (Exception profileBodyFailure)
-                        {profilePhysicalArchiveEvidence.RecordBodyFailure(profileBodyFailure); ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure); throw; }
-                    }
-                    RestrictFilePermissions(recoveryEvidencePath);
-                }
-                catch
-                {
-                    foreach (var moved in movedItems.AsEnumerable().Reverse())
-                    {
-                        try
-                        {
-                            if (File.Exists(moved.Destination))
-                            {
-                                File.Move(moved.Destination, moved.Source);
-                            }
-                            else if (Directory.Exists(moved.Destination))
-                            {
-                                Directory.Move(moved.Destination, moved.Source);
-                            }
-                        }
-                        catch (Exception rollbackException) when (
-                            rollbackException is IOException or UnauthorizedAccessException)
-                        {
-                        }
-                    }
-
-                    throw;
-                }
-            }
-            catch (Exception exception) when (LocalStoreFailures.TryTranslate(exception, out var translated))
-            {
-                throw translated;
-            }
-            finally
-            {
-                if (gateCleared) derivedKeyCache.Clear();
-                initializationGate.Release();
-            }
-
-            await InitializeCoreAsync(cancellationToken);
-            return new LocalStoreRecoveryResult(recoveryId, preservedAt, preservedItemCount);
-        }
-        catch (Exception profileBodyFailure)
-        {profilePhysicalArchive.RecordBodyFailure(profileBodyFailure); ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure); throw; }
     }
 
     /// <summary>

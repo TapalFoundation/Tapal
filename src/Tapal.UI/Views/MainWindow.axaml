@@ -817,19 +817,16 @@
                                                     ErrorTitle="{Binding StartupRecoveryTitle}"
                                                     ErrorSummary="{Binding StartupRecoverySummary}"
                                                     DetailDiagnostics="{Binding StartupRecoveryTechnicalDetails}"
-                                                    ArchiveDestinationPreview="your local Tapal recovery folder"
                                                     CanRetry="{Binding CanRetryLocalMailbox}"
                                                     CanMigrateLegacyKey="False"
                                                     CanRestoreFromBackup="{Binding CanRestoreStartupFromBackup}"
                                                     BackupSummaryPreview="{Binding StartupRecoveryBackupSummary}"
-                                                    CanArchiveAndStartFresh="{Binding CanPreserveAndRebuildLocalMailbox}"
                                                     IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
                                                     IsBusy="{Binding IsStartupRecoveryBusy}"
                                                     BusyMessage="{Binding StartupRecoveryBusyMessage}"
                                                     StatusMessage="{Binding StartupRecoveryStatusMessage}"
                                                     RetryCommand="{Binding RetryLocalMailboxCommand}"
                                                     RestoreFromBackupCommand="{Binding ExecuteStartupRestoreFromBackupCommand}"
-                                                    ArchiveAndStartFreshCommand="{Binding ExecuteStartupArchiveAndStartFreshCommand}"
                                                     QuitCommand="{Binding QuitApplicationCommand}"
                                                     HorizontalAlignment="Stretch"
                                                     VerticalAlignment="Stretch">
@@ -7774,10 +7771,10 @@
                                         <TextBlock Text="{Binding BackupPreferenceSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
                                         <WrapPanel ItemSpacing="8" LineSpacing="8">
                                             <Button Name="ShowWhatsNewButton"
-                                                    Content="What's New in Tapal v0.5.3"
+                                                    Content="What's New in Tapal v0.5.4"
                                                     Classes="InlineMailButton"
                                                     Command="{Binding ShowWhatsNewCommand}"
-                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.3"/>
+                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.4"/>
                                             <Button Name="ReplayWelcomeSetupButton"
                                                     Content="Replay Welcome &amp; Backup Setup"
                                                     Classes="InlineMailButton"

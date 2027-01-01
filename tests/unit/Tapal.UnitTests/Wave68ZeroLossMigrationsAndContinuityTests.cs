@@ -43,13 +43,11 @@ public sealed class Wave68ZeroLossMigrationsAndContinuityTests
             await store.InitializeAsync(CancellationToken.None);
 
             Assert.False(store.LastMigrationRestoredPreMigrationSnapshot);
-            Assert.NotNull(store.LastMigrationSnapshotPath);
-            Assert.True(File.Exists(store.LastMigrationSnapshotPath));
+            Assert.Null(store.LastMigrationSnapshotPath);
             Assert.False(string.IsNullOrWhiteSpace(store.LastMigrationSnapshotSha384));
 
             var snapshotDir = Path.Combine(dataDir, "migration-snapshots");
-            var manifestFiles = Directory.GetFiles(snapshotDir, "tapal.db.pre-v123.*.sha384.json");
-            Assert.Single(manifestFiles);
+            Assert.False(Directory.Exists(snapshotDir));
 
             var accounts = await store.ListAccountsAsync(CancellationToken.None);
             var account = Assert.Single(accounts);
