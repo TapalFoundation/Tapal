@@ -292,6 +292,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
     private readonly StartupDataCleaner startupDataCleaner;
     private readonly OnboardingStateStore onboardingStateStore;
     private readonly TapalOnboardingGateService tapalOnboardingGate;
+    private readonly TapalBackupMigrationService? injectedBackupMigrationService;
+    private TapalBackupMigrationService? ownedBackupMigrationService;
     private readonly IAgentAuditStore agentAuditStore;
     private readonly LocalModelRuntimeService localModelRuntimeService;
     private readonly object startupInitializationGate = new();
@@ -976,7 +978,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         ITapalCommunicationsAiService? communicationsAiService = null,
         ITapalDavCapabilityPolicy? davCapabilityPolicy = null,
         IGraphSelectedMessageWebRouteClient? graphWebRouteClient = null,
-        TapalOnboardingGateService? onboardingGateService = null)
+        TapalOnboardingGateService? onboardingGateService = null,
+        TapalBackupMigrationService? backupMigrationService = null)
     {
         if (statusPresentationActor is not null && !statusPresentationActor.IsCurrentActor)
             throw new StatusPresentationAffinityException();
@@ -1131,6 +1134,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         this.startupDataCleaner = startupDataCleaner;
         this.onboardingStateStore = onboardingStateStore;
         this.tapalOnboardingGate = onboardingGateService ?? new TapalOnboardingGateService(platformServices);
+        injectedBackupMigrationService = backupMigrationService;
         InitializeWave66VisualOnboardingState();
         this.agentAuditStore = agentAuditStore;
         this.localModelRuntimeService = localModelRuntimeService;
@@ -12710,6 +12714,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
             await YieldStartupDispatcherAsync(cancellationToken);
             await ReloadAccountsAsync(cancellationToken);
             await LoadCleaningChoicesForSettingsAsync(cancellationToken);
+            await RecoverInterruptedBackupMigrationOnStartupAsync(cancellationToken);
             AppStartupTrace.Write("MainWindowViewModel.InitializeAsync: account and mailbox state loaded.");
             await YieldStartupDispatcherAsync(cancellationToken);
             if (AllowsAppEffect(TapalAppEffect.NativeIntegration) && !startupNativeMailReconciliationAttempted)
@@ -20921,6 +20926,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
             // constructor owns and closes the instance it created directly.
             if (ownsMcpConfigInstaller)
                 await mcpConfigInstaller.DisposeAsync();
+        }
+        catch (Exception error) { disposalError ??= error; }
+        try
+        {
+            if (ownedBackupMigrationService is { } ownedMigration)
+            {
+                ownedBackupMigrationService = null;
+                ownedMigration.Dispose();
+            }
         }
         catch (Exception error) { disposalError ??= error; }
         if (nativeSurface is not null)

@@ -1477,6 +1477,9 @@
                             <Button Name="OnboardingBackButton"
                                     Content="{Binding ShellLocalization.Common[back].Value.Text}"
                                     Classes="InlineMailButton"
+                                    MinWidth="96"
+                                    MinHeight="40"
+                                    Padding="14,8"
                                     TabIndex="910"
                                     IsEnabled="{Binding CanGoBackOnboarding}"
                                     AutomationProperties.Name="{Binding ShellLocalization.Common[back].Value.Text}"
@@ -4090,9 +4093,12 @@
                                                         <TextBlock Text="{Binding ContactMergeReview.ProviderScope}" TextWrapping="Wrap"/>
                                                     </StackPanel>
                                                 </ScrollViewer>
-                                                <StackPanel Orientation="Horizontal" Spacing="{DynamicResource InnvtGapSmall}"
+                                                <StackPanel Orientation="Horizontal" Spacing="10"
                                                             IsVisible="{Binding ContactMergeReview.IsPreview}">
                                                     <Button Content="Back"
+                                                            MinWidth="96"
+                                                            MinHeight="40"
+                                                            Padding="14,8"
                                                             AutomationProperties.Name="Back to duplicate comparison"
                                                             AutomationProperties.HelpText="Close this preview without changing Contacts."
                                                             Command="{Binding CancelContactMergeReviewCommand}"/>
@@ -7544,19 +7550,23 @@
                                 Classes="InspectorCard"
                                 AutomationProperties.Name="Encrypted backup destination">
                             <StackPanel Spacing="10">
-                                <innvt:InnvtBackupPreferenceStep Name="SettingsBackupPreferenceStep"
-                                                               DetectedLocations="{Binding DetectedBackupLocations}"
-                                                               SelectedProvider="{Binding SelectedBackupProvider, Mode=TwoWay}"
-                                                               CustomFolderPath="{Binding BackupCustomPath, Mode=TwoWay}"
-                                                               SelectedCadence="{Binding SelectedBackupCadence, Mode=TwoWay}"
-                                                               ShowBackButton="False"
-                                                               ContinueButtonText="Save backup destination"
-                                                               SetupLaterButtonText="Use This Device Only"
-                                                               IsCompact="{Binding IsCompactMailboxLayout}"
-                                                               IsReducedMotion="{Binding IsReducedMotionEnabled}"
-                                                               BrowseFolderCommand="{Binding BrowseBackupFolderCommand}"
-                                                               ContinueCommand="{Binding SaveBackupPreferenceCommand}"
-                                                               SetupLaterCommand="{Binding UseLocalBackupOnlyCommand}"/>
+                                <innvt:InnvtBackupDestinationSettingsView Name="SettingsBackupDestinationView"
+                                                                          ActiveProvider="{Binding ActiveBackupProvider}"
+                                                                          ActiveDirectoryPath="{Binding ActiveBackupDirectoryPath}"
+                                                                          ActiveCadence="{Binding ActiveBackupCadence}"
+                                                                          LastBackupUtc="{Binding LastBackupUtc}"
+                                                                          LastBackupSizeBytes="{Binding LastBackupSizeBytes}"
+                                                                          DetectedLocations="{Binding DetectedBackupLocations}"
+                                                                          IsDestinationPickerOpen="{Binding IsBackupDestinationPickerOpen, Mode=TwoWay}"
+                                                                          PendingProvider="{Binding SelectedBackupProvider, Mode=TwoWay}"
+                                                                          PendingCustomFolderPath="{Binding BackupCustomPath, Mode=TwoWay}"
+                                                                          PendingCadence="{Binding SelectedBackupCadence, Mode=TwoWay}"
+                                                                          OldDisposition="{Binding PendingBackupOldDisposition, Mode=TwoWay}"
+                                                                          StatusResult="{Binding BackupMigrationStatusResult, Mode=TwoWay}"
+                                                                          IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
+                                                                          IsReducedMotion="{Binding IsReducedMotionEnabled}"
+                                                                          BackupNowCommand="{Binding BackupNowCommand}"
+                                                                          BrowseFolderCommand="{Binding BrowseBackupFolderCommand}"/>
                                 <TextBlock Text="{Binding BackupDestinationStatus}"
                                            Classes="InspectorRowDetail"
                                            TextWrapping="Wrap"/>
@@ -7774,10 +7784,10 @@
                                         <TextBlock Text="{Binding BackupPreferenceSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
                                         <WrapPanel ItemSpacing="8" LineSpacing="8">
                                             <Button Name="ShowWhatsNewButton"
-                                                    Content="What's New in Tapal v0.5.6"
+                                                    Content="What's New in Tapal v0.5.7"
                                                     Classes="InlineMailButton"
                                                     Command="{Binding ShowWhatsNewCommand}"
-                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.6"/>
+                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.7"/>
                                             <Button Name="ReplayWelcomeSetupButton"
                                                     Content="Replay Welcome &amp; Backup Setup"
                                                     Classes="InlineMailButton"

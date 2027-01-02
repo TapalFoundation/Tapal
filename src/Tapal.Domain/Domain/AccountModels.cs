@@ -121,7 +121,7 @@ public static class ProductionDefaults
 {
     // Keep these public defaults for source and binary compatibility. Runtime
     // diagnostics and protocol identity use the loaded build metadata below.
-    public const string ProductVersion = "0.5.6";
+    public const string ProductVersion = "0.5.7";
     public const string ProductInformationalVersion = ProductVersion + "-alpha";
 
     private static readonly Assembly ProductAssembly = typeof(ProductionDefaults).Assembly;

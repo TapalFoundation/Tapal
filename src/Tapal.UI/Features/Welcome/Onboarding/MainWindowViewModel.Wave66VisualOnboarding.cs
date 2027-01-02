@@ -6,6 +6,7 @@ using Innvt.Framework.Abstractions.Lifecycle;
 using Innvt.Framework.Abstractions.Onboarding;
 using Innvt.Framework.Avalonia.Controls;
 using Innvt.Framework.Avalonia.Controls.Onboarding;
+using Innvt.Framework.Core.Onboarding;
 using Tapal.App.Diagnostics;
 using Tapal.App.Services;
 using Tapal.Data.Store;
@@ -19,6 +20,16 @@ public sealed partial class MainWindowViewModel
     private InnvtBackupProvider selectedBackupProvider = InnvtBackupProvider.LocalOnly;
     private string? backupCustomPath;
     private InnvtBackupCadence selectedBackupCadence = InnvtBackupCadence.Daily;
+    private InnvtBackupProvider activeBackupProvider = InnvtBackupProvider.LocalOnly;
+    private string? activeBackupDirectoryPath;
+    private InnvtBackupCadence activeBackupCadence = InnvtBackupCadence.Daily;
+    private DateTimeOffset? lastBackupUtc;
+    private long? lastBackupSizeBytes;
+    private bool isBackupDestinationPickerOpen;
+    private InnvtBackupOldDestinationDisposition pendingBackupOldDisposition =
+        InnvtBackupOldDestinationDisposition.RemoveAfterVerifiedCommit;
+    private InnvtBackupMigrationResult? backupMigrationStatusResult;
+    private InnvtBackupMigrationResult? lastAppliedBackupMigrationResult;
     private bool isWhatsNewDialogOpen;
     private bool isLocalStoreRecoveryBusy;
     private string? startupRecoveryStatusMessage;
@@ -49,6 +60,85 @@ public sealed partial class MainWindowViewModel
         TapalOnboardingGateService.FullTermsUrl;
 
     public IReadOnlyList<InnvtDetectedBackupLocation> DetectedBackupLocations { get; private set; } = [];
+
+    public InnvtBackupProvider ActiveBackupProvider
+    {
+        get => activeBackupProvider;
+        private set => SetProperty(ref activeBackupProvider, value);
+    }
+
+    public string? ActiveBackupDirectoryPath
+    {
+        get => activeBackupDirectoryPath;
+        private set => SetProperty(ref activeBackupDirectoryPath, value);
+    }
+
+    public InnvtBackupCadence ActiveBackupCadence
+    {
+        get => activeBackupCadence;
+        private set => SetProperty(ref activeBackupCadence, value);
+    }
+
+    public DateTimeOffset? LastBackupUtc
+    {
+        get => lastBackupUtc;
+        private set => SetProperty(ref lastBackupUtc, value);
+    }
+
+    public long? LastBackupSizeBytes
+    {
+        get => lastBackupSizeBytes;
+        private set => SetProperty(ref lastBackupSizeBytes, value);
+    }
+
+    public bool IsBackupDestinationPickerOpen
+    {
+        get => isBackupDestinationPickerOpen;
+        set => SetProperty(ref isBackupDestinationPickerOpen, value);
+    }
+
+    public InnvtBackupOldDestinationDisposition PendingBackupOldDisposition
+    {
+        get => pendingBackupOldDisposition;
+        set => SetProperty(ref pendingBackupOldDisposition, value);
+    }
+
+    public InnvtBackupMigrationResult? BackupMigrationStatusResult
+    {
+        get => backupMigrationStatusResult;
+        set => SetProperty(ref backupMigrationStatusResult, value);
+    }
+
+    internal InnvtBackupMigrationResult? LastAppliedBackupMigrationResult => lastAppliedBackupMigrationResult;
+
+    internal TapalBackupMigrationService? TryGetBackupMigrationService()
+    {
+        if (injectedBackupMigrationService is not null)
+        {
+            return injectedBackupMigrationService;
+        }
+
+        if (ownedBackupMigrationService is not null)
+        {
+            return ownedBackupMigrationService;
+        }
+
+        if (localStore is not SqliteLocalMailStore sqliteStore)
+        {
+            return null;
+        }
+
+        ownedBackupMigrationService = new TapalBackupMigrationService(
+            platformServices,
+            sqliteStore,
+            tapalOnboardingGate,
+            accountSettingsBackupService);
+        return ownedBackupMigrationService;
+    }
+
+    public InnvtBackupDestinationMigrationCoordinator BackupMigrationCoordinator =>
+        TryGetBackupMigrationService()?.Coordinator
+        ?? throw new InvalidOperationException("Live backup switching requires SqliteLocalMailStore.");
 
     public InnvtBackupProvider SelectedBackupProvider
     {
@@ -234,6 +324,8 @@ public sealed partial class MainWindowViewModel
             : persisted.BackupProvider;
         backupCustomPath = persisted.BackupCustomPath;
         selectedBackupCadence = persisted.BackupCadence;
+        activeBackupProvider = selectedBackupProvider;
+        activeBackupCadence = selectedBackupCadence;
 
         switch (route)
         {
@@ -256,9 +348,216 @@ public sealed partial class MainWindowViewModel
                 break;
         }
 
-        if (tapalOnboardingGate.TryResolveActiveBackupDirectory(out _, out var summary))
+        if (tapalOnboardingGate.TryResolveActiveBackupDirectory(out var resolvedPath, out var summary))
         {
+            activeBackupDirectoryPath = resolvedPath;
             backupDestinationStatus = summary;
+        }
+
+        if (TryGetBackupMigrationService() is { } migrationSvc &&
+            migrationSvc.TryReadActiveBackupSnapshotInfo(out var snapshotUtc, out var snapshotBytes))
+        {
+            lastBackupUtc = snapshotUtc;
+            lastBackupSizeBytes = snapshotBytes;
+        }
+    }
+
+    private void SyncBackupDestinationStateFromGate()
+    {
+        DetectedBackupLocations = tapalOnboardingGate.DetectBackupLocations();
+        OnPropertyChanged(nameof(DetectedBackupLocations));
+
+        var persisted = tapalOnboardingGate.CurrentState;
+        SelectedBackupProvider = persisted.BackupProvider == InnvtBackupProvider.InnvtOneFuture
+            ? InnvtBackupProvider.LocalOnly
+            : persisted.BackupProvider;
+        BackupCustomPath = persisted.BackupCustomPath;
+        SelectedBackupCadence = persisted.BackupCadence;
+
+        ActiveBackupProvider = SelectedBackupProvider;
+        ActiveBackupCadence = SelectedBackupCadence;
+
+        if (tapalOnboardingGate.TryResolveActiveBackupDirectory(out var resolvedPath, out var detail))
+        {
+            ActiveBackupDirectoryPath = resolvedPath;
+            BackupDestinationStatus = $"Saved: {detail} ({resolvedPath})";
+        }
+        else
+        {
+            ActiveBackupDirectoryPath = null;
+            BackupDestinationStatus = $"Saved preference ({BackupPreferenceSummary}) — destination folder will be created on export.";
+        }
+
+        if (TryGetBackupMigrationService() is { } migrationSvc &&
+            migrationSvc.TryReadActiveBackupSnapshotInfo(out var snapshotUtc, out var snapshotBytes))
+        {
+            LastBackupUtc = snapshotUtc;
+            LastBackupSizeBytes = snapshotBytes;
+        }
+    }
+
+    public bool TryValidateBackupDestinationChange(
+        InnvtBackupDestinationChangeRequestedArgs args,
+        out InnvtBackupMigrationResult? failureResult)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (args.TargetProvider == InnvtBackupProvider.CustomFolder &&
+            string.IsNullOrWhiteSpace(args.CustomFolderPath))
+        {
+            failureResult = new InnvtBackupMigrationResult
+            {
+                Status = InnvtBackupMigrationStatus.DestinationUnavailable,
+                Message = "Please choose or enter a backup folder path before switching.",
+                ActiveEndpoint = TryGetBackupMigrationService()?.ResolveCurrentActiveEndpoint()
+            };
+            return false;
+        }
+
+        try
+        {
+            _ = tapalOnboardingGate.ResolveBackupDirectoryFor(args.TargetProvider, args.CustomFolderPath);
+            failureResult = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            failureResult = new InnvtBackupMigrationResult
+            {
+                Status = InnvtBackupMigrationStatus.DestinationUnavailable,
+                Message = ex.Message,
+                ActiveEndpoint = TryGetBackupMigrationService()?.ResolveCurrentActiveEndpoint()
+            };
+            return false;
+        }
+    }
+
+    public Task<InnvtBackupMigrationRequest> BuildBackupMigrationRequestAsync(
+        InnvtBackupDestinationChangeRequestedArgs args,
+        CancellationToken cancellationToken = default)
+    {
+        var migrationSvc = TryGetBackupMigrationService()
+            ?? throw new InvalidOperationException("Live backup switching requires SqliteLocalMailStore.");
+        return migrationSvc.BuildMigrationRequestAsync(
+            args,
+            InnvtBackupTargetConflictResolution.Prompt,
+            cancellationToken);
+    }
+
+    public async Task ApplyBackupMigrationResultAsync(
+        InnvtBackupMigrationResult result,
+        bool wasRestoreFromTarget = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        lastAppliedBackupMigrationResult = result;
+        BackupMigrationStatusResult = result;
+
+        if (result.IsSuccess)
+        {
+            SyncBackupDestinationStateFromGate();
+            if (result.CommittedManifest is { } committedManifest)
+            {
+                LastBackupUtc = committedManifest.CreatedUtc;
+                LastBackupSizeBytes = committedManifest.Files.Sum(static f => f.SizeBytes);
+            }
+
+            IsBackupDestinationPickerOpen = false;
+            var statusDetail = string.IsNullOrWhiteSpace(result.AsyncCloudSyncNote)
+                ? result.Message
+                : $"{result.Message} {result.AsyncCloudSyncNote}";
+            BackupDestinationStatus = statusDetail;
+            StatusText = wasRestoreFromTarget
+                ? "Mailbox restored from backup"
+                : "Backup destination updated";
+            AddAudit(
+                "User",
+                wasRestoreFromTarget ? "Backup restored" : "Backup destination switched",
+                result.ActiveEndpoint?.DirectoryPath ?? BackupPreferenceSummary);
+
+            if (wasRestoreFromTarget && initialized)
+            {
+                await ReloadAccountsAsync(cancellationToken).ConfigureAwait(true);
+            }
+        }
+        else if (result.Status != InnvtBackupMigrationStatus.TargetBackupConflict)
+        {
+            BackupDestinationStatus = result.Message;
+            StatusText = result.Status == InnvtBackupMigrationStatus.Cancelled
+                ? "Backup switch cancelled"
+                : "Backup switch paused";
+            AddAudit(
+                "TAPAL",
+                "Backup destination switch incomplete",
+                result.Message);
+        }
+    }
+
+    private async Task RecoverInterruptedBackupMigrationOnStartupAsync(CancellationToken cancellationToken)
+    {
+        var migrationSvc = TryGetBackupMigrationService();
+        if (migrationSvc is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var report = await migrationSvc.RecoverInterruptedMigrationAsync(cancellationToken).ConfigureAwait(true);
+            if (report.FoundInterruptedMigration || report.CleanedStagingDirectoriesCount > 0)
+            {
+                AppStartupTrace.Write($"MainWindowViewModel: backup migration recovery -> {report.Message}");
+                SyncBackupDestinationStateFromGate();
+                BackupDestinationStatus = report.Message;
+                AddAudit("TAPAL", "Backup migration recovery", report.Message);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppStartupTrace.WriteException("MainWindowViewModel: startup backup migration recovery failed", ex);
+        }
+    }
+
+    [RelayCommand]
+    private async Task BackupNowAsync(CancellationToken cancellationToken)
+    {
+        var migrationSvc = TryGetBackupMigrationService();
+        if (migrationSvc is null)
+        {
+            BackupDestinationStatus = "Live backup export is unavailable for this store.";
+            return;
+        }
+
+        var outcome = await migrationSvc.BackupNowAsync(cancellationToken).ConfigureAwait(true);
+        lastAppliedBackupMigrationResult = outcome.MigrationResult;
+        BackupMigrationStatusResult = outcome.MigrationResult;
+        if (outcome.Succeeded)
+        {
+            SyncBackupDestinationStateFromGate();
+            if (outcome.CompletedUtc is { } ts)
+            {
+                LastBackupUtc = ts;
+            }
+
+            if (outcome.TotalBytes is { } size)
+            {
+                LastBackupSizeBytes = size;
+            }
+
+            BackupDestinationStatus = string.IsNullOrWhiteSpace(outcome.MigrationResult.AsyncCloudSyncNote)
+                ? outcome.Message
+                : $"{outcome.Message} {outcome.MigrationResult.AsyncCloudSyncNote}";
+            StatusText = "Encrypted backup saved";
+            AddAudit("User", "Encrypted backup exported", outcome.DirectoryPath ?? BackupPreferenceSummary);
+        }
+        else
+        {
+            BackupDestinationStatus = outcome.Message;
+            StatusText = "Encrypted backup failed";
+            AddAudit("TAPAL", "Encrypted backup failed", outcome.Message);
         }
     }
 
@@ -345,11 +644,7 @@ public sealed partial class MainWindowViewModel
             SelectedBackupProvider == InnvtBackupProvider.CustomFolder ? BackupCustomPath?.Trim() : null,
             SelectedBackupCadence);
 
-        DetectedBackupLocations = tapalOnboardingGate.DetectBackupLocations();
-        OnPropertyChanged(nameof(DetectedBackupLocations));
-        BackupDestinationStatus = tapalOnboardingGate.TryResolveActiveBackupDirectory(out var resolvedPath, out var detail)
-            ? $"Saved: {detail} ({resolvedPath})"
-            : $"Saved preference ({BackupPreferenceSummary}) — destination folder will be created on export.";
+        SyncBackupDestinationStateFromGate();
         StatusText = "Backup destination saved";
         AddAudit("User", "Backup destination updated", BackupPreferenceSummary);
     }
@@ -394,6 +689,7 @@ public sealed partial class MainWindowViewModel
             SelectedBackupProvider,
             SelectedBackupProvider == InnvtBackupProvider.CustomFolder ? BackupCustomPath?.Trim() : null,
             SelectedBackupCadence);
+        SyncBackupDestinationStateFromGate();
     }
 
     [RelayCommand]
@@ -521,9 +817,7 @@ public sealed partial class MainWindowViewModel
             SelectedBackupProvider == InnvtBackupProvider.CustomFolder ? BackupCustomPath?.Trim() : null,
             SelectedBackupCadence);
         IsWhatsNewDialogOpen = false;
-        if (tapalOnboardingGate.TryResolveActiveBackupDirectory(out _, out var detail))
-        {
-            BackupDestinationStatus = detail;
-        }
+        SyncBackupDestinationStateFromGate();
     }
 }
+
