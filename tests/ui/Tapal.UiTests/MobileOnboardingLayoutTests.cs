@@ -19,7 +19,8 @@ public sealed class MobileOnboardingLayoutTests
         Assert.Contains("workspace.Classes.Add(\"CompactViewport\")", codeBehind, StringComparison.Ordinal);
         Assert.Contains("new ColumnDefinitions(\"*\")", codeBehind, StringComparison.Ordinal);
         Assert.Contains("ApplyOnboardingServerGridLayout(", codeBehind, StringComparison.Ordinal);
-        Assert.Contains("MaxWidth=\"780\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Name=\"OnboardingQuickStartPickerPanel\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Name=\"OnboardingQuickStartConnectPanel\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Grid.OnboardingWorkspace.CompactViewport Border.OnboardingIllustrationPane", theme, StringComparison.Ordinal);
         Assert.Contains("Grid.OnboardingWorkspace.CompactViewport StackPanel.OnboardingWelcomeActions", theme, StringComparison.Ordinal);
         Assert.Contains("<Style Selector=\"TextBlock.SetupHeroTitle\">", theme, StringComparison.Ordinal);

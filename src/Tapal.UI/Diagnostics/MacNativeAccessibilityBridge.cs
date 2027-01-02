@@ -1414,6 +1414,10 @@ internal static partial class MacNativeAccessibilityBridge
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsOnboardingSetupStep), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsAccountOnboardingStep), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsFinishOnboardingStep), StringComparison.Ordinal) ||
+            string.Equals(args.PropertyName, nameof(MainWindowViewModel.SelectedQuickStartProviderId), StringComparison.Ordinal) ||
+            string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsOnboardingQuickStartPickerVisible), StringComparison.Ordinal) ||
+            string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsOnboardingQuickStartFormVisible), StringComparison.Ordinal) ||
+            string.Equals(args.PropertyName, nameof(MainWindowViewModel.OnboardingFlowStep), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.OnboardingPrimaryActionLabel), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsAccountSetupRecoveryVisible), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.HasAccountSetupClosePostponedNotice), StringComparison.Ordinal) ||
@@ -2132,11 +2136,14 @@ internal static partial class MacNativeAccessibilityBridge
         try
         {
             var onboardingReviewMode = PublishOnboardingReviewState(viewModel);
+            var quickStartForm = viewModel.IsOnboardingWizardOpen && viewModel.IsOnboardingQuickStartFormVisible;
             var getStartedVisible = viewModel.IsOnboardingWizardOpen &&
-                                    !viewModel.IsOnboardingLocalReviewRequested && viewModel.IsOnboardingWelcomeStep;
-            var setupVisible = viewModel.IsOnboardingWizardOpen && viewModel.IsOnboardingSetupStep;
-            var accountSetupVisible = setupVisible && viewModel.IsAccountOnboardingStep;
-            var finishSetupVisible = setupVisible && viewModel.IsFinishOnboardingStep;
+                                    !viewModel.IsOnboardingLocalReviewRequested &&
+                                    !quickStartForm &&
+                                    viewModel.IsOnboardingWelcomeStep;
+            var setupVisible = viewModel.IsOnboardingWizardOpen && (viewModel.IsOnboardingSetupStep || quickStartForm);
+            var accountSetupVisible = quickStartForm || (viewModel.IsOnboardingWizardOpen && viewModel.IsOnboardingSetupStep && viewModel.IsAccountOnboardingStep);
+            var finishSetupVisible = viewModel.IsOnboardingWizardOpen && viewModel.IsOnboardingSetupStep && viewModel.IsFinishOnboardingStep;
             var homeVisible = viewModel.IsExecutiveHomeVisible && !viewModel.IsFirstRunOnboardingActive;
             var dailyMailVisible = viewModel.IsConnectedDailyBriefVisible && !viewModel.IsFirstRunOnboardingActive;
             var cleanVisible = viewModel.IsCleanSection && !viewModel.IsFirstRunOnboardingActive;

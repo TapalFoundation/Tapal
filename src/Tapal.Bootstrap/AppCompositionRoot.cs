@@ -303,6 +303,8 @@ public static partial class AppCompositionRoot
         }));
         services.AddSingleton<IOAuthInteractiveCapability>(HostOAuthInteractiveCapability.Instance);
         services.AddSingleton<IOAuthProviderRegistrationSource, EnvironmentOAuthProviderRegistrationSource>();
+        services.AddSingleton<IOAuthProviderAvailability>(serviceProvider =>
+            serviceProvider.GetRequiredService<IOAuthProviderRegistrationSource>());
         services.AddSingleton<IOAuthBrowserLauncher, SystemOAuthBrowserLauncher>();
         services.AddSingleton<IOAuthLoopbackReceiver, TcpOAuthLoopbackReceiver>();
         services.AddSingleton<OAuthAccessTokenProvider>(serviceProvider =>

@@ -185,9 +185,12 @@ public sealed class MainWindowViewModelTests
                 Assert.DoesNotContain("safe summaries become a local map", xaml, StringComparison.Ordinal);
                 Assert.Contains("GET STARTED", viewModel.SetupAssistant.Title, StringComparison.Ordinal);
                 Assert.Contains("Start with one mailbox", viewModel.OnboardingStepFooter, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains("IsOnboardingWelcomeStep", xaml, StringComparison.Ordinal);
-                Assert.Contains("IsOnboardingSetupStep", xaml, StringComparison.Ordinal);
-                Assert.Contains("IsAccountOnboardingStep", xaml, StringComparison.Ordinal);
+                Assert.Contains("IsOnboardingWizardOpen", xaml, StringComparison.Ordinal);
+                Assert.Contains("IsOnboardingQuickStartPickerVisible", xaml, StringComparison.Ordinal);
+                Assert.Contains("IsOnboardingQuickStartFormVisible", xaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("Name=\"OnboardingActionPane\"", xaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("OnboardingSkipAllButton", xaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("OnboardingSkipStepButton", xaml, StringComparison.Ordinal);
                 Assert.Contains("BlockRemoteContent", xaml, StringComparison.Ordinal);
                 Assert.Contains("RequireAttachmentConfirmation", xaml, StringComparison.Ordinal);
                 Assert.Contains("Cloud AI is unavailable in this release", xaml, StringComparison.Ordinal);
@@ -206,11 +209,14 @@ public sealed class MainWindowViewModelTests
                 Assert.DoesNotContain("Create Agent Token", onboardingXaml, StringComparison.Ordinal);
                 Assert.DoesNotContain("MCP Server", onboardingXaml, StringComparison.Ordinal);
                 Assert.DoesNotContain("Agent Access", onboardingXaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("AccountSetupDraftActions", onboardingXaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("SetupRecommendationCard", onboardingXaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("Change mail service", onboardingXaml, StringComparison.Ordinal);
                 Assert.Contains("ToggleAccountAdvancedServerSettingsCommand", xaml, StringComparison.Ordinal);
                 Assert.Contains("ShowProviderDiagnosticsCommand", xaml, StringComparison.Ordinal);
                 Assert.Contains("Change mail service", xaml, StringComparison.Ordinal);
                 Assert.Contains("Onboarding.ManualServerCardTitle", xaml, StringComparison.Ordinal);
-                Assert.Contains("Tapal can check this mail service before you connect.", xaml, StringComparison.Ordinal);
+                Assert.Contains("Setup checks stay hidden until you request them or setup needs attention.", xaml, StringComparison.Ordinal);
                 Assert.Contains("Content=\"Check setup\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("Run setup checks for the current account details.", xaml, StringComparison.Ordinal);
                 Assert.Contains("Show mail service choices, sign-in method, and mail-host details.", xaml, StringComparison.Ordinal);
@@ -227,15 +233,16 @@ public sealed class MainWindowViewModelTests
                 Assert.Contains("IsAuthenticationSummaryVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsAuthenticationOptionsVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsRecommendedOAuthActionVisible", xaml, StringComparison.Ordinal);
-                Assert.Contains("IsManualCredentialEntryVisible", xaml, StringComparison.Ordinal);
+                Assert.Contains("IsSecretEntryVisible", xaml, StringComparison.Ordinal);
+                Assert.Contains("IsQuickStartSecretFieldVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsManualConnectActionVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsProviderSelectionVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsProviderDiagnosticsPromptVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsProviderChoiceCardsVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("ProviderChoiceCards", xaml, StringComparison.Ordinal);
                 Assert.Contains("ProviderSetupChoiceViewModel", xaml, StringComparison.Ordinal);
-                Assert.Contains("ProviderSupportSummary", xaml, StringComparison.Ordinal);
-                Assert.Contains("ProviderSelectionStatus", xaml, StringComparison.Ordinal);
+                Assert.Contains("HasExternalAppPasswordGuide", xaml, StringComparison.Ordinal);
+                Assert.Contains("QuickStartDetectedBadgeText", xaml, StringComparison.Ordinal);
                 Assert.Contains("Choose mail service", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsManualServerSettingsVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsProviderDiagnosticsPanelVisible", xaml, StringComparison.Ordinal);
@@ -244,22 +251,24 @@ public sealed class MainWindowViewModelTests
                 Assert.DoesNotContain("Create Client", xaml, StringComparison.Ordinal);
                 Assert.DoesNotContain("Create Token", xaml, StringComparison.Ordinal);
                 Assert.DoesNotContain("Clear Token", xaml, StringComparison.Ordinal);
-                Assert.Contains("Skip setup for now", xaml, StringComparison.Ordinal);
-                Assert.Contains("Skip this step", xaml, StringComparison.Ordinal);
+                Assert.Contains("FinishButtonText=\"Skip for now\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("Name=\"QuickStartGmailButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Name=\"GetStartedButton\"", xaml, StringComparison.Ordinal);
+                Assert.Contains("Name=\"OnboardingBackToProvidersButton\"", xaml, StringComparison.Ordinal);
+                Assert.Contains("Name=\"OpenExternalAppPasswordButton\"", xaml, StringComparison.Ordinal);
+                Assert.Contains("Name=\"OnboardingServerSettingsExpander\"", xaml, StringComparison.Ordinal);
                 Assert.DoesNotContain("Name=\"ExploreSampleMailButton\"", xaml, StringComparison.Ordinal);
                 Assert.DoesNotContain("Try Sample Mail", xaml, StringComparison.Ordinal);
                 Assert.Contains("Name=\"ReviewOnboardingImportsButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Name=\"ReviewOnboardingPrivacyButton\"", xaml, StringComparison.Ordinal);
                 Assert.DoesNotContain("OpenSampleMailbox", xaml, StringComparison.Ordinal);
                 var flowHostStart = xaml.IndexOf("<innvt:InnvtOnboardingFlowHost Name=\"TapalOnboardingFlowHost\"", StringComparison.Ordinal);
                 Assert.True(flowHostStart >= 0, "The 3-step visual onboarding flow host should exist in OnboardingWorkspace.");
                 var flowHostEnd = xaml.IndexOf("</innvt:InnvtOnboardingFlowHost>", flowHostStart, StringComparison.Ordinal);
-                Assert.True(flowHostEnd > flowHostStart, "The 3-step visual onboarding flow host should close before setup pane.");
+                Assert.True(flowHostEnd > flowHostStart, "The 3-step visual onboarding flow host should close cleanly inside OnboardingWorkspace.");
                 var welcomeBlock = xaml[flowHostStart..flowHostEnd];
                 Assert.Contains("Name=\"QuickStartGmailButton\"", welcomeBlock, StringComparison.Ordinal);
-                Assert.Contains("Name=\"GetStartedButton\"", welcomeBlock, StringComparison.Ordinal);
+                Assert.Contains("Name=\"OnboardingBackToProvidersButton\"", welcomeBlock, StringComparison.Ordinal);
+                Assert.Contains("Name=\"OnboardingEmailTextBox\"", welcomeBlock, StringComparison.Ordinal);
+                Assert.Contains("Name=\"OnboardingConnectAccountButton\"", welcomeBlock, StringComparison.Ordinal);
                 Assert.DoesNotContain("Name=\"ExploreSampleMailButton\"", welcomeBlock, StringComparison.Ordinal);
                 Assert.DoesNotContain("Try Sample Mail", welcomeBlock, StringComparison.Ordinal);
                 Assert.Contains("StartQuickProviderSetupCommand", welcomeBlock, StringComparison.Ordinal);
@@ -267,40 +276,11 @@ public sealed class MainWindowViewModelTests
                 Assert.DoesNotContain("OnboardingCapabilityChips", welcomeBlock, StringComparison.Ordinal);
                 Assert.DoesNotContain("OnboardingCapabilityDetail", welcomeBlock, StringComparison.Ordinal);
                 Assert.Contains("Name=\"OnboardingEmailTextBox\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Name=\"OnboardingSkipAllButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("IsVisible=\"{Binding IsSkipAllOnboardingVisible}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Name=\"OnboardingCheckSetupButton\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("Name=\"OnboardingRecommendedOAuthButton\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("Name=\"OnboardingConnectAccountButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("IsVisible=\"{Binding Onboarding.IsManualCredentialEntryVisible}\"", xaml, StringComparison.Ordinal);
+                Assert.Contains("IsVisible=\"{Binding Onboarding.IsSecretEntryVisible}\"", xaml, StringComparison.Ordinal);
+                Assert.Contains("IsVisible=\"{Binding IsQuickStartSecretFieldVisible}\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("IsVisible=\"{Binding Onboarding.IsManualConnectActionVisible}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("OnboardingSetupProgressItems", xaml, StringComparison.Ordinal);
-                Assert.Contains("AutomationProperties.Name=\"Setup progress\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("OnboardingSetupProgressItemViewModel", xaml, StringComparison.Ordinal);
-                Assert.Contains("Classes.Current=\"{Binding IsCurrent}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Classes.Completed=\"{Binding IsCompleted}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Classes.Skipped=\"{Binding IsSkipped}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Opacity=\"{Binding Opacity}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Duration=\"{Binding TransitionDuration}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("SetupStepPillState", xaml, StringComparison.Ordinal);
-                Assert.Contains("Name=\"OnboardingBackButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Name=\"OnboardingSkipStepButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("IsVisible=\"{Binding IsSkipCurrentOnboardingVisible}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Text=\"{Binding OnboardingStepFooter}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("OnboardingFinishPanelTitle", xaml, StringComparison.Ordinal);
-                Assert.Contains("OnboardingFinishPanelBody", xaml, StringComparison.Ordinal);
-                Assert.Contains("OnboardingFinishPanelDetail", xaml, StringComparison.Ordinal);
-                Assert.DoesNotContain("If you skipped account setup, TAPAL opens to a clean mailbox", xaml, StringComparison.Ordinal);
-                Assert.Contains("Name=\"OnboardingNextButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("TryExecuteCommand(viewModel.ConfirmOnboardingShortcutCommand)", mainWindowSource, StringComparison.Ordinal);
-                Assert.Contains("Gesture=\"Alt+Right\" Command=\"{Binding ConfirmOnboardingShortcutCommand}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Gesture=\"Alt+Left\" Command=\"{Binding PreviousOnboardingShortcutCommand}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Gesture=\"Alt+S\" Command=\"{Binding SkipCurrentOnboardingShortcutCommand}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Gesture=\"Shift+Escape\" Command=\"{Binding SkipAllOnboardingShortcutCommand}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Option Left also goes back", xaml, StringComparison.Ordinal);
-                Assert.Contains("Option S also skips", xaml, StringComparison.Ordinal);
-                Assert.Contains("AutomationProperties.HelpText=\"{Binding OnboardingPrimaryActionHelpText}\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Shift Escape also skips setup", xaml, StringComparison.Ordinal);
                 Assert.Contains("AutomationProperties.Name=\"Email address\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("AutomationProperties.Name=\"Change mail service\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("AutomationProperties.Name=\"Mail service choices\"", xaml, StringComparison.Ordinal);
@@ -367,30 +347,28 @@ public sealed class MainWindowViewModelTests
 
                 Assert.True(viewModel.Onboarding.HasUsableEmailAddress);
                 Assert.True(viewModel.Onboarding.IsCredentialEntryVisible);
-                Assert.True(viewModel.Onboarding.IsRecommendedOAuthActionVisible);
-                Assert.False(viewModel.Onboarding.IsManualCredentialEntryVisible);
-                Assert.False(viewModel.Onboarding.IsManualConnectActionVisible);
+                Assert.False(viewModel.Onboarding.IsRecommendedOAuthActionVisible);
+                Assert.True(viewModel.Onboarding.IsManualCredentialEntryVisible);
+                Assert.True(viewModel.Onboarding.IsManualConnectActionVisible);
                 Assert.True(viewModel.Onboarding.IsProviderSelectionVisible);
-                Assert.False(viewModel.Onboarding.IsProviderDiagnosticsPromptVisible);
+                Assert.True(viewModel.Onboarding.IsProviderDiagnosticsPromptVisible);
                 Assert.True(viewModel.Onboarding.IsSetupGuideTimelineVisible);
                 Assert.False(viewModel.Onboarding.IsProviderChoiceCardsVisible);
                 Assert.True(viewModel.Onboarding.IsSetupRecommendationVisible);
                 Assert.True(viewModel.Onboarding.IsAuthenticationSummaryVisible);
                 Assert.False(viewModel.Onboarding.IsAuthenticationOptionsVisible);
+                Assert.Equal("gmail-imap", viewModel.Onboarding.SelectedProvider.Id);
                 Assert.Equal("gmail", viewModel.Onboarding.SelectedProviderChoice?.ProviderId);
-                Assert.False(viewModel.Onboarding.IsSecretEntryVisible);
+                Assert.True(viewModel.Onboarding.IsSecretEntryVisible);
+                Assert.True(viewModel.Onboarding.HasExternalAppPasswordGuide);
                 Assert.False(viewModel.Onboarding.IsProviderDiagnosticsPanelVisible);
 
-                Assert.False(viewModel.TryRunNativeAccessibilityAction("setup-username:maya.login@gmail.com"));
-                Assert.Equal("maya@gmail.com", viewModel.Onboarding.CredentialUserName);
-                Assert.False(viewModel.TryRunNativeAccessibilityAction("setup-secret:gmail-app-password"));
-                Assert.Empty(viewModel.Onboarding.Secret);
                 Assert.False(viewModel.TryRunNativeAccessibilityAction("setup-incoming-host:imap.before-open.example"));
 
                 var handledDiagnosticsAction = viewModel.TryRunNativeAccessibilityAction("setup-show-diagnostics");
 
-                Assert.False(handledDiagnosticsAction);
-                Assert.False(viewModel.Onboarding.IsProviderDiagnosticsPanelVisible);
+                Assert.True(handledDiagnosticsAction);
+                Assert.True(viewModel.Onboarding.IsProviderDiagnosticsPanelVisible);
 
                 Assert.True(viewModel.TryRunNativeAccessibilityAction("setup-open-service-options"));
 
@@ -407,6 +385,9 @@ public sealed class MainWindowViewModelTests
                 Assert.True(viewModel.TryRunNativeAccessibilityAction("setup-username:maya.login@gmail.com"));
                 Assert.Equal("maya.login@gmail.com", viewModel.Onboarding.CredentialUserName);
                 Assert.Equal("Sign-in username updated", viewModel.StatusText);
+
+                Assert.True(viewModel.TryRunNativeAccessibilityAction("setup-secret:gmail-app-password"));
+                Assert.Equal("gmail-app-password", viewModel.Onboarding.Secret);
 
                 Assert.True(viewModel.TryRunNativeAccessibilityAction("setup-provider:fastmail"));
                 Assert.Equal("fastmail", viewModel.Onboarding.SelectedProvider.Id);
@@ -681,31 +662,23 @@ public sealed class MainWindowViewModelTests
         var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
         var mainWindowCodeBehind = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml.cs"));
 
+        Assert.Contains("Name=\"TapalOnboardingFlowHost\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Name=\"QuickStartGmailButton\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Name=\"GetStartedButton\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Name=\"QuickStartImapButton\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Name=\"OnboardingActionPane\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Name=\"ExploreSampleMailButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("TabIndex=\"20\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("TabIndex=\"24\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("TabIndex=\"23\"", xaml, StringComparison.Ordinal);
 
+        Assert.Contains("Name=\"OnboardingBackToProvidersButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Name=\"OnboardingEmailTextBox\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("views:MainWindow.FocusWhenTrue=\"{Binding IsAccountOnboardingStep}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("views:MainWindow.FocusWhenTrue=\"{Binding IsQuickStartCredentialFormVisible}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Name=\"OnboardingRecommendedOAuthButton\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Name=\"OnboardingBlockRemoteContentCheckBox\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("views:MainWindow.FocusWhenTrue=\"{Binding IsPrivacyOnboardingStep}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Name=\"OnboardingConnectAccountButton\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Name=\"OnboardingServerSettingsExpander\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Name=\"OnboardingHelperNameTextBox\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Name=\"OnboardingPreviewAppsButton\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("views:MainWindow.FocusWhenTrue=\"{Binding IsFinishOnboardingStep}\"", xaml, StringComparison.Ordinal);
 
-        Assert.Contains("Continue through the mail service's secure sign-in page", xaml, StringComparison.Ordinal);
-
-        Assert.Contains("Name=\"OnboardingSkipAllButton\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("TabIndex=\"900\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Name=\"OnboardingBackButton\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("TabIndex=\"910\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Name=\"OnboardingSkipStepButton\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("TabIndex=\"920\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Name=\"OnboardingNextButton\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("TabIndex=\"930\"", xaml, StringComparison.Ordinal);
         Assert.Contains("OnFirstRunOnboardingShortcutKeyDown", mainWindowCodeBehind, StringComparison.Ordinal);
         Assert.Contains("RoutingStrategies.Tunnel", mainWindowCodeBehind, StringComparison.Ordinal);
         Assert.Contains("Key.Right when e.KeyModifiers == KeyModifiers.Alt", mainWindowCodeBehind, StringComparison.Ordinal);
@@ -754,9 +727,9 @@ public sealed class MainWindowViewModelTests
 
                         Assert.True(connectViewModel.IsExecutiveHomeVisible);
                         Assert.True(connectViewModel.TryRunNativeAccessibilityAction("home-connect-mail"));
-                        Assert.True(connectViewModel.IsFirstRunOnboardingActive);
-                        Assert.True(connectViewModel.IsOnboardingSetupStep);
-                        Assert.Equal("2 of 4", connectViewModel.OnboardingProgressLabel);
+                        Assert.False(connectViewModel.IsFirstRunOnboardingActive);
+                        Assert.True(connectViewModel.IsSettingsSection);
+                        Assert.True(connectViewModel.IsSettingsAccountsSection);
                         Assert.Equal("Connect mail", connectViewModel.StatusText);
                     });
             });
@@ -813,9 +786,9 @@ public sealed class MainWindowViewModelTests
                 Assert.True(viewModel.TryRunNativeAccessibilityAction("rail-open-cleaning"));
                 Assert.True(viewModel.IsCleanSection);
                 Assert.True(viewModel.TryRunNativeAccessibilityAction("clean-connect-mail"));
-                Assert.True(viewModel.IsFirstRunOnboardingActive);
-                Assert.True(viewModel.IsOnboardingSetupStep);
-                Assert.Equal("2 of 4", viewModel.OnboardingProgressLabel);
+                Assert.False(viewModel.IsFirstRunOnboardingActive);
+                Assert.True(viewModel.IsSettingsSection);
+                Assert.True(viewModel.IsSettingsAccountsSection);
                 Assert.Equal("Connect mail", viewModel.StatusText);
             });
     }
@@ -7247,10 +7220,9 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("TapalBrushDarkRaised", StyleBlock(theme, "Grid.AppRoot.DarkTheme Border.TopLevelCard"), StringComparison.Ordinal);
         Assert.Contains("TapalBrushHighContrastSurface", StyleBlock(theme, "Grid.AppRoot.HighContrast Border.TopLevelCard"), StringComparison.Ordinal);
         Assert.Contains("TapalBrushHighContrastBorder", StyleBlock(theme, "Grid.AppRoot.HighContrast Border.TopLevelCard"), StringComparison.Ordinal);
-        Assert.Equal(27, Regex.Matches(xaml, "\\bTopLevelCard\\b").Count);
+        Assert.Equal(25, Regex.Matches(xaml, "\\bTopLevelCard\\b").Count);
         foreach (var cardOwner in new[]
                  {
-                     "OnboardingSetupCard",
                      "StatusBarCard",
                      "HomeStoryCard",
                      "HomeOutcomeCard",
@@ -7277,14 +7249,13 @@ public sealed class MainWindowViewModelTests
         Assert.DoesNotContain("Border.RailSeparator", theme, StringComparison.Ordinal);
         Assert.Contains("TapalBrushSurfaceCanvas", StyleBlock(theme, "Grid.MailWindow"), StringComparison.Ordinal);
         Assert.Contains("Name=\"TapalOnboardingFlowHost\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Classes=\"OnboardingActionPane TopLevelCard OnboardingSetupCard\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Name=\"OnboardingActionPane\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("OnboardingPaneSeamShadow", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Border.OnboardingPaneSeamShadow", theme, StringComparison.Ordinal);
         Assert.Contains("TapalBrushSurfaceCanvas", StyleBlock(theme, "Grid.OnboardingWorkspace"), StringComparison.Ordinal);
         Assert.Contains("CornerRadius\" Value=\"8", StyleBlock(theme, "Border.OnboardingIllustrationPane"), StringComparison.Ordinal);
         Assert.Contains("Margin\" Value=\"8,8,0,8", StyleBlock(theme, "Border.OnboardingIllustrationPane"), StringComparison.Ordinal);
-        Assert.Contains("CornerRadius\" Value=\"8", StyleBlock(theme, "Border.OnboardingActionPane"), StringComparison.Ordinal);
-        Assert.Contains("Margin\" Value=\"0,8,8,8", StyleBlock(theme, "Border.OnboardingActionPane"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Border.OnboardingActionPane", theme, StringComparison.Ordinal);
         Assert.Contains("CornerRadius\" Value=\"8", StyleBlock(theme, "Border.AppleSourceList"), StringComparison.Ordinal);
         Assert.Contains("Margin\" Value=\"8,8,0,8", StyleBlock(theme, "Border.AppleSourceList"), StringComparison.Ordinal);
         Assert.Contains("CornerRadius\" Value=\"8", StyleBlock(theme, "Border.AppleMessageListPane"), StringComparison.Ordinal);
@@ -7345,10 +7316,8 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("TapalBrushSurfaceRaised", StyleBlock(theme, "Grid.OnboardingWorkspace Border.SetupPanel"), StringComparison.Ordinal);
         Assert.Contains("TapalBrushTextPrimary", StyleBlock(theme, "Grid.OnboardingWorkspace Border.SetupPanel TextBlock.PanelTitle"), StringComparison.Ordinal);
         Assert.Contains("TapalBrushTextSecondary", StyleBlock(theme, "Grid.OnboardingWorkspace Border.SetupPanel TextBlock.InspectorRowDetail"), StringComparison.Ordinal);
-        Assert.Contains("TapalBrushSurfaceRaised", StyleBlock(theme, "Border.OnboardingActionPane"), StringComparison.Ordinal);
         Assert.Contains("TapalBrushHighContrastCanvas", StyleBlock(theme, "Grid.AppRoot.HighContrast Grid.OnboardingWorkspace"), StringComparison.Ordinal);
         Assert.Contains("BorderThickness\" Value=\"2", StyleBlock(theme, "Grid.AppRoot.HighContrast Border.OnboardingIllustrationPane"), StringComparison.Ordinal);
-        Assert.Contains("BorderThickness\" Value=\"2", StyleBlock(theme, "Grid.AppRoot.HighContrast Border.OnboardingActionPane"), StringComparison.Ordinal);
         Assert.Contains("TapalBrushTextPrimary", StyleBlock(theme, "TextBlock.OnboardingArchitectureTitle"), StringComparison.Ordinal);
         Assert.Contains("TapalBrushTextSecondary", StyleBlock(theme, "TextBlock.OnboardingArchitectureBody"), StringComparison.Ordinal);
         Assert.Contains("TapalBrushSurfaceSubtle", StyleBlock(theme, "Border.OnboardingStoryBoard"), StringComparison.Ordinal);
@@ -22672,7 +22641,7 @@ public sealed class MainWindowViewModelTests
                 Assert.Equal("custom-imap-smtp", viewModel.Onboarding.SelectedProvider.Id);
                 Assert.True(viewModel.Onboarding.IsManualServerEntry);
                 Assert.DoesNotContain("Android and iOS are coming soon", xaml, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains("Classes=\"SetupFooterText\"", xaml, StringComparison.Ordinal);
+                Assert.Contains("TextBlock.SetupFooterText", theme, StringComparison.Ordinal);
                 Assert.Contains("MaxLines=\"2\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("RowDefinitions=\"Auto,Auto\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("ProviderChoiceCards", xaml, StringComparison.Ordinal);
@@ -22688,7 +22657,7 @@ public sealed class MainWindowViewModelTests
                 Assert.Contains("Onboarding.IsSetupGuideTimelineVisible", xaml, StringComparison.Ordinal);
                 Assert.Contains("OnboardingSetupGuideStepViewModel", xaml, StringComparison.Ordinal);
                 Assert.Contains("Account setup stages", xaml, StringComparison.Ordinal);
-                Assert.True(Regex.Matches(xaml, "SetupAdvancedHostCard").Count >= 2);
+                Assert.Single(Regex.Matches(xaml, "SetupAdvancedHostCard"));
                 Assert.Contains("Onboarding.ManualServerCardTitle", xaml, StringComparison.Ordinal);
                 Assert.Contains("Onboarding.ManualServerCardDetail", xaml, StringComparison.Ordinal);
                 Assert.Contains("Onboarding.ManualServerIncomingSummary", xaml, StringComparison.Ordinal);
@@ -22743,31 +22712,52 @@ public sealed class MainWindowViewModelTests
 
                 viewModel.Onboarding.EmailAddress = "reader@gmail.com";
 
-                Assert.Equal("gmail", viewModel.Onboarding.SelectedProvider.Id);
-                Assert.True(viewModel.Onboarding.IsSetupGuideTimelineVisible);
-                Assert.Contains("Gmail, Outlook, Microsoft 365", viewModel.Onboarding.ProviderSupportSummary, StringComparison.Ordinal);
-                Assert.Contains("provider handles the password", viewModel.Onboarding.SetupGuideSafetyNote, StringComparison.OrdinalIgnoreCase);
-                Assert.False(viewModel.Onboarding.IsProviderDiagnosticsPromptVisible);
-                Assert.Equal("gmail", viewModel.Onboarding.SelectedProviderChoice?.ProviderId);
-                Assert.Empty(viewModel.Onboarding.IncomingHost);
-                Assert.Empty(viewModel.Onboarding.OutgoingHost);
-                Assert.Equal(MailAuthenticationKind.OAuth2Bearer, viewModel.Onboarding.SelectedAuthenticationKind);
-                Assert.Contains("secure provider sign-in is ready", viewModel.Onboarding.ProviderRecommendation, StringComparison.OrdinalIgnoreCase);
-                Assert.DoesNotContain("server settings", viewModel.Onboarding.ProviderRecommendation, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains("Gmail selected", viewModel.Onboarding.ProviderSelectionStatus, StringComparison.OrdinalIgnoreCase);
-                Assert.Equal("Sign in", viewModel.Onboarding.SetupGuideStageLabel);
-                Assert.Equal("Use the recommended sign-in path", viewModel.Onboarding.SetupGuideTitle);
-                Assert.Contains("recognized", viewModel.Onboarding.SetupGuideDetail, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains("advanced details hidden", viewModel.Onboarding.SetupGuideDetail, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains("browser", viewModel.Onboarding.SetupGuideNextStep, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains(viewModel.Onboarding.SetupGuideSteps, step => step.Label == "Recommendation" && step.State == "Ready");
-                Assert.Contains(viewModel.Onboarding.SetupGuideSteps, step => step.Label == "Sign in" && step.State == "Now");
+                if (viewModel.Onboarding.IsGmailOAuthConfigured)
+                {
+                    Assert.Equal("gmail", viewModel.Onboarding.SelectedProvider.Id);
+                    Assert.True(viewModel.Onboarding.IsSetupGuideTimelineVisible);
+                    Assert.Contains("Gmail, Outlook, Microsoft 365", viewModel.Onboarding.ProviderSupportSummary, StringComparison.Ordinal);
+                    Assert.Contains("provider handles the password", viewModel.Onboarding.SetupGuideSafetyNote, StringComparison.OrdinalIgnoreCase);
+                    Assert.False(viewModel.Onboarding.IsProviderDiagnosticsPromptVisible);
+                    Assert.Equal("gmail", viewModel.Onboarding.SelectedProviderChoice?.ProviderId);
+                    Assert.Empty(viewModel.Onboarding.IncomingHost);
+                    Assert.Empty(viewModel.Onboarding.OutgoingHost);
+                    Assert.Equal(MailAuthenticationKind.OAuth2Bearer, viewModel.Onboarding.SelectedAuthenticationKind);
+                    Assert.Contains("secure provider sign-in is ready", viewModel.Onboarding.ProviderRecommendation, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("server settings", viewModel.Onboarding.ProviderRecommendation, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("Gmail selected", viewModel.Onboarding.ProviderSelectionStatus, StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal("Sign in", viewModel.Onboarding.SetupGuideStageLabel);
+                    Assert.Equal("Use the recommended sign-in path", viewModel.Onboarding.SetupGuideTitle);
+                    Assert.Contains("recognized", viewModel.Onboarding.SetupGuideDetail, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("advanced details hidden", viewModel.Onboarding.SetupGuideDetail, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("browser", viewModel.Onboarding.SetupGuideNextStep, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains(viewModel.Onboarding.SetupGuideSteps, step => step.Label == "Recommendation" && step.State == "Ready");
+                    Assert.Contains(viewModel.Onboarding.SetupGuideSteps, step => step.Label == "Sign in" && step.State == "Now");
 
-                viewModel.ShowProviderDiagnosticsCommand.Execute(null);
+                    viewModel.ShowProviderDiagnosticsCommand.Execute(null);
 
-                Assert.Equal("Sign in", viewModel.Onboarding.SetupGuideStageLabel);
-                Assert.Contains("secure provider sign-in checks access", viewModel.AccountSetupStatus, StringComparison.OrdinalIgnoreCase);
-                viewModel.Onboarding.IsProviderDiagnosticsVisible = false;
+                    Assert.Equal("Sign in", viewModel.Onboarding.SetupGuideStageLabel);
+                    Assert.Contains("secure provider sign-in checks access", viewModel.AccountSetupStatus, StringComparison.OrdinalIgnoreCase);
+                    viewModel.Onboarding.IsProviderDiagnosticsVisible = false;
+                }
+                else
+                {
+                    Assert.Equal("gmail-imap", viewModel.Onboarding.SelectedProvider.Id);
+                    Assert.True(viewModel.Onboarding.IsSetupGuideTimelineVisible);
+                    Assert.Contains("Gmail, Outlook, Microsoft 365", viewModel.Onboarding.ProviderSupportSummary, StringComparison.Ordinal);
+                    Assert.True(viewModel.Onboarding.IsProviderDiagnosticsPromptVisible);
+                    Assert.Equal("gmail", viewModel.Onboarding.SelectedProviderChoice?.ProviderId);
+                    Assert.Equal("imap.gmail.com", viewModel.Onboarding.IncomingHost);
+                    Assert.Equal("smtp.gmail.com", viewModel.Onboarding.OutgoingHost);
+                    Assert.Equal(MailAuthenticationKind.AppPassword, viewModel.Onboarding.SelectedAuthenticationKind);
+                    Assert.True(viewModel.Onboarding.HasExternalAppPasswordGuide);
+                    Assert.Equal("https://myaccount.google.com/apppasswords", viewModel.Onboarding.ExternalAppPasswordUrl);
+                    Assert.Contains("Gmail", viewModel.Onboarding.ProviderRecommendation, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("Gmail", viewModel.Onboarding.ProviderSelectionStatus, StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal("Sign in", viewModel.Onboarding.SetupGuideStageLabel);
+                    Assert.Contains(viewModel.Onboarding.SetupGuideSteps, step => step.Label == "Recommendation" && step.State == "Ready");
+                    Assert.Contains(viewModel.Onboarding.SetupGuideSteps, step => step.Label == "Sign in" && step.State == "Now");
+                }
 
                 viewModel.Onboarding.SelectedProviderChoice =
                     viewModel.Onboarding.ProviderChoiceCards.Single(choice => choice.ProviderId == "fastmail");
@@ -22869,13 +22859,13 @@ public sealed class MainWindowViewModelTests
 
                 viewModel.Onboarding.EmailAddress = "reader@gmail.com";
 
-                Assert.True(viewModel.Onboarding.IsRecommendedOAuthActionVisible);
-                Assert.False(viewModel.Onboarding.IsManualCredentialEntryVisible);
-                Assert.False(viewModel.Onboarding.IsProviderRecoveryGuidanceVisible);
-                Assert.Equal("Continue securely with Google", viewModel.Onboarding.ProviderRecoveryTitle);
-                Assert.Contains("opens Google in your browser", viewModel.Onboarding.ProviderRecoveryPrimaryText, StringComparison.Ordinal);
-                Assert.Contains("cancel before approval", viewModel.Onboarding.ProviderRecoverySecondaryText, StringComparison.OrdinalIgnoreCase);
-                Assert.DoesNotContain("OAuth bearer", viewModel.Onboarding.ProviderRecoveryPrimaryText, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal("gmail-imap", viewModel.Onboarding.SelectedProvider.Id);
+                Assert.False(viewModel.Onboarding.IsRecommendedOAuthActionVisible);
+                Assert.True(viewModel.Onboarding.IsManualCredentialEntryVisible);
+                Assert.True(viewModel.Onboarding.IsProviderRecoveryGuidanceVisible);
+                Assert.True(viewModel.Onboarding.HasExternalAppPasswordGuide);
+                Assert.Equal("https://myaccount.google.com/apppasswords", viewModel.Onboarding.ExternalAppPasswordUrl);
+                Assert.Equal("Use Google sign-in first", viewModel.Onboarding.ProviderRecoveryTitle);
                 viewModel.Onboarding.IsAdvancedServerSettingsOpen = true;
                 Assert.False(viewModel.Onboarding.IsRecommendedOAuthActionVisible);
                 Assert.True(viewModel.Onboarding.IsManualCredentialEntryVisible);
@@ -22884,14 +22874,16 @@ public sealed class MainWindowViewModelTests
                 viewModel.Onboarding.IsAdvancedServerSettingsOpen = false;
                 viewModel.Onboarding.EmailAddress = "reader@outlook.com";
 
-                Assert.True(viewModel.Onboarding.IsRecommendedOAuthActionVisible);
+                Assert.Equal("microsoft-graph", viewModel.Onboarding.SelectedProvider.Id);
+                Assert.False(viewModel.Onboarding.IsRecommendedOAuthActionVisible);
+                Assert.True(viewModel.Onboarding.IsSelectedProviderUnconfiguredOAuthNoticeVisible);
                 Assert.False(viewModel.Onboarding.IsProviderRecoveryGuidanceVisible);
                 Assert.Equal("Continue securely with Microsoft", viewModel.Onboarding.ProviderRecoveryTitle);
                 Assert.Contains("opens Microsoft in your browser", viewModel.Onboarding.ProviderRecoveryPrimaryText, StringComparison.Ordinal);
                 Assert.Contains("admin", viewModel.Onboarding.ProviderRecoveryPrimaryText, StringComparison.OrdinalIgnoreCase);
                 Assert.Contains("cancel before approval", viewModel.Onboarding.ProviderRecoverySecondaryText, StringComparison.OrdinalIgnoreCase);
                 viewModel.Onboarding.IsAdvancedServerSettingsOpen = true;
-                Assert.True(viewModel.Onboarding.IsProviderRecoveryGuidanceVisible);
+                Assert.False(viewModel.Onboarding.IsProviderRecoveryGuidanceVisible);
 
                 viewModel.Onboarding.IsAdvancedServerSettingsOpen = false;
                 viewModel.Onboarding.EmailAddress = "reader@icloud.com";

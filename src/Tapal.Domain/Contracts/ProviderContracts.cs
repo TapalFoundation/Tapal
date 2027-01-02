@@ -58,7 +58,8 @@ public sealed record OAuthAuthorizationResult(
     DateTimeOffset? ExpiresAt,
     string? ErrorMessage,
     IReadOnlyList<string>? GrantedScopes = null,
-    MicrosoftOAuthPrincipal? MicrosoftPrincipal = null);
+    MicrosoftOAuthPrincipal? MicrosoftPrincipal = null,
+    bool NoLocalCredentialWritten = false);
 
 /// <summary>A tenant-qualified identity returned with a fresh Microsoft authorization code exchange.</summary>
 public sealed record MicrosoftOAuthPrincipal(
@@ -83,6 +84,11 @@ public sealed record GoogleOAuthPrincipal(string Issuer, string Subject)
     public bool IsValid => Issuer == CanonicalIssuer &&
         !string.IsNullOrEmpty(Subject) && Subject.Length <= 255 &&
         Subject.All(character => character is >= '!' and <= '~');
+}
+
+public interface IOAuthProviderAvailability
+{
+    bool IsProviderConfigured(string providerId);
 }
 
 public interface IOAuthAuthorizationService

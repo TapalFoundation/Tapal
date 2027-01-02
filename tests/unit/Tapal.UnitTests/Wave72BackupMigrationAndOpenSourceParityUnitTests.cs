@@ -88,8 +88,8 @@ public sealed class Wave72BackupMigrationAndOpenSourceParityUnitTests
     [Fact]
     public void VersionBump057_PublicSourceManifest_And_OpenSourceContractParity_Hold()
     {
-        Assert.Equal("0.5.8", ProductionDefaults.ProductVersion);
-        Assert.Equal("0.5.8", TapalReleasePlan.ProductVersion);
+        Assert.Equal("0.5.9", ProductionDefaults.ProductVersion);
+        Assert.Equal("0.5.9", TapalReleasePlan.ProductVersion);
         Assert.Equal("backup-manifest.v1.json", InnvtBackupArchiveManifest.FileName);
         Assert.Equal(1, InnvtBackupArchiveManifest.CurrentSchemaVersion);
         Assert.Equal(1.25d, InnvtBackupMigrationRequest.DefaultFreeSpaceSafetyMultiplier);

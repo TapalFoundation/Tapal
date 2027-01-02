@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -91,7 +92,8 @@ public sealed class Wave73OnboardingGmailBackAndTilingInteractionTests
                 Settle(window);
 
                 var flowHost = FindByName<InnvtOnboardingFlowHost>(view, "TapalOnboardingFlowHost");
-                Assert.Equal("Link an account now or open Tapal directly.", flowHost.QuickStartSubtitle);
+                Assert.Equal("Connect your email", flowHost.QuickStartTitle);
+                Assert.Equal("Add your first account now, or open Tapal and set it up anytime.", flowHost.QuickStartSubtitle);
                 Assert.DoesNotContain(
                     view.GetVisualDescendants().OfType<Button>(),
                     static b => b.Name == "ExploreSampleMailButton" ||
@@ -104,51 +106,55 @@ public sealed class Wave73OnboardingGmailBackAndTilingInteractionTests
 
                 var isDesktopViewport = scenario.Width >= 720d && scenario.Height >= 820d;
 
-                // Exercise Gmail via real MouseDown/MouseUp (with Command fallback only on compact 480x480) -> Connect one mailbox -> Back.
+                // Exercise Gmail via real MouseDown/MouseUp (with Command fallback only on compact 480x480) -> Inline Step 3B (inside TapalOnboardingFlowHost) -> Back to 3A.
                 var gmailButton = FindByName<Button>(view, "QuickStartGmailButton");
                 var gmailPointerClicked = ClickWithPointer(window, gmailButton);
                 if (isDesktopViewport)
                 {
                     Assert.True(gmailPointerClicked, $"Expected real pointer hit on QuickStartGmailButton at {scenario.Width}x{scenario.Height}.");
                 }
-                else if (!vm.IsOnboardingSetupStep)
+                else if (!vm.IsOnboardingQuickStartFormVisible)
                 {
                     InvokeButtonCommand(window, gmailButton);
                 }
 
-                Assert.True(vm.IsOnboardingSetupStep, $"Expected Connect one mailbox step after Gmail click at {scenario.Width}x{scenario.Height}.");
-                Assert.True(vm.IsAccountOnboardingStep);
-                Assert.Equal("gmail", vm.Onboarding.SelectedProvider?.Id);
-                Assert.Equal("2 of 4", vm.OnboardingProgressLabel);
+                Assert.True(vm.IsOnboardingQuickStartFormVisible, $"Expected inline Step 3B connect form after Gmail click at {scenario.Width}x{scenario.Height}.");
+                Assert.False(vm.IsOnboardingQuickStartPickerVisible);
+                Assert.False(vm.IsOnboardingSetupStep);
+                Assert.Equal("gmail-imap", vm.Onboarding.SelectedProvider?.Id);
+                Assert.Equal("https://myaccount.google.com/apppasswords", vm.Onboarding.ExternalAppPasswordUrl);
+                Assert.Equal("Connect Gmail", vm.OnboardingQuickStartTitle);
+                Assert.Contains("App Password", vm.OnboardingQuickStartSubtitle, StringComparison.Ordinal);
 
-                var backButton = FindByName<Button>(view, "OnboardingBackButton");
+                // Ensure legacy GET STARTED · 2 of 4 / OnboardingActionPane is completely retired.
+                Assert.Null(view.FindControl<Border>("OnboardingActionPane"));
+
+                var backButton = FindByName<Button>(view, "OnboardingBackToProvidersButton");
                 Assert.True(backButton.IsEnabled);
 
                 var backTimer = Stopwatch.StartNew();
                 var backPointerClicked = ClickWithPointer(window, backButton);
                 if (isDesktopViewport)
                 {
-                    Assert.True(backPointerClicked, $"Expected real pointer hit on OnboardingBackButton at {scenario.Width}x{scenario.Height}.");
+                    Assert.True(backPointerClicked, $"Expected real pointer hit on OnboardingBackToProvidersButton at {scenario.Width}x{scenario.Height}.");
                 }
-                else if (vm.IsOnboardingSetupStep)
+                else if (vm.IsOnboardingQuickStartFormVisible)
                 {
                     InvokeButtonCommand(window, backButton);
                 }
                 backTimer.Stop();
 
-                Assert.True(backTimer.Elapsed < TimeSpan.FromSeconds(5), $"OnboardingBackButton took too long: {backTimer.Elapsed}");
-                Assert.True(vm.IsOnboardingWelcomeStep);
-                Assert.False(vm.IsOnboardingSetupStep);
-                Assert.Equal(0, vm.OnboardingStepIndex);
+                Assert.True(backTimer.Elapsed < TimeSpan.FromSeconds(5), $"OnboardingBackToProvidersButton took too long: {backTimer.Elapsed}");
+                Assert.True(vm.IsOnboardingQuickStartPickerVisible);
+                Assert.False(vm.IsOnboardingQuickStartFormVisible);
                 Assert.Equal(InnvtOnboardingStep.ProductQuickStart, vm.OnboardingFlowStep);
 
-                // Also repeat pointer + click Back across iCloud, Outlook, IMAP, and Connect another host.
+                // Also repeat pointer + click <- All providers across iCloud, Outlook, and Other Email.
                 foreach (var (buttonName, expectedProviderId) in new[]
                          {
                              ("QuickStartIcloudButton", "icloud"),
                              ("QuickStartOutlookButton", "microsoft-graph"),
                              ("QuickStartImapButton", "custom-imap-smtp"),
-                             ("GetStartedButton", (string?)null),
                          })
                 {
                     var trigger = FindByName<Button>(view, buttonName);
@@ -157,32 +163,29 @@ public sealed class Wave73OnboardingGmailBackAndTilingInteractionTests
                     {
                         Assert.True(triggerClicked, $"Expected real pointer hit on {buttonName} at {scenario.Width}x{scenario.Height}.");
                     }
-                    else if (!vm.IsOnboardingSetupStep)
+                    else if (!vm.IsOnboardingQuickStartFormVisible)
                     {
                         InvokeButtonCommand(window, trigger);
                     }
 
-                    Assert.True(vm.IsOnboardingSetupStep);
-                    Assert.True(vm.IsAccountOnboardingStep);
-                    if (expectedProviderId is not null)
-                    {
-                        Assert.Equal(expectedProviderId, vm.Onboarding.SelectedProvider?.Id);
-                    }
+                    Assert.True(vm.IsOnboardingQuickStartFormVisible);
+                    Assert.Equal(expectedProviderId, vm.Onboarding.SelectedProvider?.Id);
+                    Assert.Equal(InnvtOnboardingStep.ProductQuickStart, vm.OnboardingFlowStep);
 
                     backTimer.Restart();
                     var loopBackClicked = ClickWithPointer(window, backButton);
                     if (isDesktopViewport)
                     {
-                        Assert.True(loopBackClicked, $"Expected real pointer hit on OnboardingBackButton after {buttonName} at {scenario.Width}x{scenario.Height}.");
+                        Assert.True(loopBackClicked, $"Expected real pointer hit on OnboardingBackToProvidersButton after {buttonName} at {scenario.Width}x{scenario.Height}.");
                     }
-                    else if (vm.IsOnboardingSetupStep)
+                    else if (vm.IsOnboardingQuickStartFormVisible)
                     {
                         InvokeButtonCommand(window, backButton);
                     }
                     backTimer.Stop();
 
                     Assert.True(backTimer.Elapsed < TimeSpan.FromSeconds(5));
-                    Assert.True(vm.IsOnboardingWelcomeStep);
+                    Assert.True(vm.IsOnboardingQuickStartPickerVisible);
                     Assert.Equal(InnvtOnboardingStep.ProductQuickStart, vm.OnboardingFlowStep);
                 }
 
@@ -267,7 +270,7 @@ public sealed class Wave73OnboardingGmailBackAndTilingInteractionTests
 
             // Enter Gmail -> type partial email -> ordinary desktop close preflight stays unblocked (returns true).
             Assert.True(ClickWithPointer(window, FindByName<Button>(view, "QuickStartGmailButton")));
-            Assert.True(vm.IsAccountOnboardingStep);
+            Assert.True(vm.IsOnboardingQuickStartFormVisible);
             Assert.True(await vm.PrepareAccountSetupOrdinaryDesktopCloseAsync());
 
             var emailBox = FindByName<TextBox>(view, "OnboardingEmailTextBox");
@@ -275,21 +278,17 @@ public sealed class Wave73OnboardingGmailBackAndTilingInteractionTests
             Settle(window);
             Assert.True(await vm.PrepareAccountSetupOrdinaryDesktopCloseAsync());
 
-            // "Continue without mail" advances cleanly from Account (step 1) -> Privacy (step 2).
-            var nextButton = FindByName<Button>(view, "OnboardingNextButton");
-            Assert.Equal("Continue without mail", vm.OnboardingPrimaryActionLabel);
-            Assert.True(ClickWithPointer(window, nextButton));
-            await WaitUntilAsync(window, () => vm.OnboardingStepIndex == 2, TimeSpan.FromSeconds(5));
-            Assert.True(vm.IsPrivacyOnboardingStep);
+            // "<- All providers" returns cleanly from Step 3B -> Step 3A Picker.
+            Assert.True(ClickWithPointer(window, FindByName<Button>(view, "OnboardingBackToProvidersButton")));
+            Assert.True(vm.IsOnboardingQuickStartPickerVisible);
+            Assert.False(vm.IsOnboardingQuickStartFormVisible);
+            Assert.Equal(InnvtOnboardingStep.ProductQuickStart, vm.OnboardingFlowStep);
 
-            // Back from Privacy returns cleanly to Account.
-            Assert.True(ClickWithPointer(window, FindByName<Button>(view, "OnboardingBackButton")));
-            Assert.Equal(1, vm.OnboardingStepIndex);
-            Assert.True(vm.IsAccountOnboardingStep);
-
-            // "Skip setup for now" enters Workspace cleanly.
-            var skipButton = FindByName<Button>(view, "OnboardingSkipAllButton");
-            Assert.True(ClickWithPointer(window, skipButton));
+            // "Skip for now" inside TapalOnboardingFlowHost enters Workspace cleanly.
+            var finishButton = flowHost.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Name == "PART_QuickStartFinishButton" ||
+                             string.Equals(AutomationProperties.GetName(b), "Skip for now", StringComparison.Ordinal));
+            Assert.True(ClickWithPointer(window, finishButton));
             await WaitUntilAsync(window, () => vm.IsMailWorkspaceVisible && !vm.IsFirstRunOnboardingActive, TimeSpan.FromSeconds(5));
             Assert.False(vm.IsOnboardingWizardOpen);
             Assert.True(vm.IsMailWorkspaceVisible);

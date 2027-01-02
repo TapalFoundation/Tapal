@@ -872,7 +872,7 @@
                     IsHitTestVisible="False"/>
 
             <innvt:InnvtOnboardingFlowHost Name="TapalOnboardingFlowHost"
-                                           IsVisible="{Binding IsOnboardingWelcomeStep}"
+                                           IsVisible="{Binding IsOnboardingWizardOpen}"
                                            AppDisplayName="Tapal"
                                            CurrentStep="{Binding OnboardingFlowStep, Mode=TwoWay}"
                                            Headline="Calm communication, guided by Ava."
@@ -888,9 +888,9 @@
                                            BackupCustomPath="{Binding BackupCustomPath, Mode=TwoWay}"
                                            SelectedBackupCadence="{Binding SelectedBackupCadence, Mode=TwoWay}"
                                            BrowseFolderCommand="{Binding BrowseBackupFolderCommand}"
-                                           QuickStartTitle="Connect your workspace"
-                                           QuickStartSubtitle="Link an account now or open Tapal directly."
-                                           FinishButtonText="Start Empty"
+                                           QuickStartTitle="{Binding OnboardingQuickStartTitle}"
+                                           QuickStartSubtitle="{Binding OnboardingQuickStartSubtitle}"
+                                           FinishButtonText="Skip for now"
                                            CompleteCommand="{Binding CompleteVisualOnboardingCommand}"
                                            IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
                                            IsReducedMotion="{Binding IsReducedMotionEnabled}"
@@ -917,578 +917,273 @@
                     <StackPanel Name="OnboardingQuickStartPanel"
                                 Spacing="12"
                                 HorizontalAlignment="Stretch">
-                        <Grid ColumnDefinitions="*,*"
-                              RowDefinitions="Auto,Auto"
-                              ColumnSpacing="10"
-                              RowSpacing="10"
-                              IsVisible="{Binding IsOnboardingMainNavigationVisible}">
-                            <Button Name="QuickStartGmailButton"
-                                    Content="Gmail"
-                                    Classes="LiquidProviderPill"
-                                    TabIndex="20"
-                                    Command="{Binding StartQuickProviderSetupCommand}"
-                                    CommandParameter="gmail"
-                                    AutomationProperties.Name="Connect Gmail account"/>
-                            <Button Name="QuickStartIcloudButton"
-                                    Grid.Column="1"
-                                    Content="iCloud Mail"
-                                    Classes="LiquidProviderPill"
-                                    TabIndex="21"
-                                    Command="{Binding StartQuickProviderSetupCommand}"
-                                    CommandParameter="icloud"
-                                    AutomationProperties.Name="Connect iCloud Mail account"/>
-                            <Button Name="QuickStartOutlookButton"
-                                    Grid.Row="1"
-                                    Content="Outlook"
-                                    Classes="LiquidProviderPill"
-                                    TabIndex="22"
-                                    Command="{Binding StartQuickProviderSetupCommand}"
-                                    CommandParameter="microsoft-graph"
-                                    AutomationProperties.Name="Connect Outlook account"/>
-                            <Button Name="QuickStartImapButton"
-                                    Grid.Row="1"
-                                    Grid.Column="1"
-                                    Content="IMAP / Fastmail"
-                                    Classes="LiquidProviderPill"
-                                    TabIndex="23"
-                                    Command="{Binding StartQuickProviderSetupCommand}"
-                                    CommandParameter="custom-imap-smtp"
-                                    AutomationProperties.Name="Connect IMAP account"/>
-                        </Grid>
-                        <Button Name="GetStartedButton"
-                                Content="Connect another host"
-                                Classes="OnboardingSecondaryButton"
-                                MinWidth="0"
-                                HorizontalAlignment="Stretch"
-                                IsVisible="{Binding IsOnboardingMainNavigationVisible}"
-                                TabIndex="24"
-                                AutomationProperties.Name="Connect mail"
-                                AutomationProperties.HelpText="Open guided account setup for any mail host."
-                                Command="{Binding GetStartedCommand}"/>
-                        <WrapPanel HorizontalAlignment="Center"
-                                   ItemSpacing="14"
-                                   LineSpacing="4">
-                            <Button Name="ReviewOnboardingImportsButton"
-                                    Content="Import local mail"
-                                    Classes="LiquidSubtleTextLink"
-                                    IsVisible="{Binding IsOnboardingMainNavigationVisible}"
-                                    TabIndex="26"
-                                    Command="{Binding OpenOnboardingImportReviewCommand}"
-                                    AutomationProperties.HelpText="Open existing local import review without finishing setup or starting an import."/>
-                            <Button Name="ReviewOnboardingPrivacyButton"
-                                    Content="Privacy choices"
-                                    Classes="LiquidSubtleTextLink"
-                                    IsVisible="{Binding IsOnboardingMainNavigationVisible}"
-                                    TabIndex="27"
-                                    Command="{Binding OpenOnboardingPrivacyReviewCommand}"
-                                    AutomationProperties.HelpText="Review current privacy choices without finishing setup. Explicit changes keep their normal save behavior."/>
-                            <Button Content="Back to Welcome"
-                                    Classes="LiquidSubtleTextLink"
-                                    IsVisible="{Binding IsOnboardingLocalReviewRequested}"
-                                    TabIndex="28"
-                                    Command="{Binding ReturnToOnboardingWelcomeCommand}"
-                                    AutomationProperties.HelpText="Return after an incomplete page entry. Current input and entered local work remain retained."/>
-                        </WrapPanel>
+                        <StackPanel Name="OnboardingQuickStartPickerPanel"
+                                    Spacing="12"
+                                    IsVisible="{Binding IsOnboardingQuickStartPickerVisible}">
+                            <Grid ColumnDefinitions="*,*"
+                                  RowDefinitions="Auto,Auto"
+                                  ColumnSpacing="10"
+                                  RowSpacing="10"
+                                  IsVisible="{Binding IsOnboardingMainNavigationVisible}">
+                                <Button Name="QuickStartGmailButton"
+                                        Content="Gmail"
+                                        Classes="LiquidProviderPill"
+                                        MinHeight="46"
+                                        TabIndex="20"
+                                        Command="{Binding StartQuickProviderSetupCommand}"
+                                        CommandParameter="gmail"
+                                        AutomationProperties.Name="Connect Gmail account"/>
+                                <Button Name="QuickStartIcloudButton"
+                                        Grid.Column="1"
+                                        Content="iCloud Mail"
+                                        Classes="LiquidProviderPill"
+                                        MinHeight="46"
+                                        TabIndex="21"
+                                        Command="{Binding StartQuickProviderSetupCommand}"
+                                        CommandParameter="icloud"
+                                        AutomationProperties.Name="Connect iCloud Mail account"/>
+                                <Button Name="QuickStartOutlookButton"
+                                        Grid.Row="1"
+                                        Content="Outlook"
+                                        Classes="LiquidProviderPill"
+                                        MinHeight="46"
+                                        TabIndex="22"
+                                        Command="{Binding StartQuickProviderSetupCommand}"
+                                        CommandParameter="microsoft-graph"
+                                        AutomationProperties.Name="Connect Outlook account"/>
+                                <Button Name="QuickStartImapButton"
+                                        Grid.Row="1"
+                                        Grid.Column="1"
+                                        Content="Other Email"
+                                        Classes="LiquidProviderPill"
+                                        MinHeight="46"
+                                        TabIndex="23"
+                                        Command="{Binding StartQuickProviderSetupCommand}"
+                                        CommandParameter="custom-imap-smtp"
+                                        AutomationProperties.Name="Connect IMAP account"/>
+                            </Grid>
+                            <WrapPanel HorizontalAlignment="Center"
+                                       ItemSpacing="14"
+                                       LineSpacing="4">
+                                <Button Name="ReviewOnboardingImportsButton"
+                                        Content="Import local mail"
+                                        Classes="LiquidSubtleTextLink"
+                                        IsVisible="{Binding IsOnboardingMainNavigationVisible}"
+                                        TabIndex="26"
+                                        Command="{Binding OpenOnboardingImportReviewCommand}"
+                                        AutomationProperties.HelpText="Open existing local import review without finishing setup or starting an import."/>
+                                <Button Content="Back to Welcome"
+                                        Classes="LiquidSubtleTextLink"
+                                        IsVisible="{Binding IsOnboardingLocalReviewRequested}"
+                                        TabIndex="28"
+                                        Command="{Binding ReturnToOnboardingWelcomeCommand}"
+                                        AutomationProperties.HelpText="Return after an incomplete page entry. Current input and entered local work remain retained."/>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <StackPanel Name="OnboardingQuickStartConnectPanel"
+                                    Spacing="10"
+                                    IsVisible="{Binding IsOnboardingQuickStartFormVisible}">
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  ColumnSpacing="8">
+                                <Button Name="OnboardingBackToProvidersButton"
+                                        Content="← All providers"
+                                        Classes="OnboardingSecondaryButton"
+                                        MinHeight="34"
+                                        Padding="12,6"
+                                        TabIndex="30"
+                                        AutomationProperties.Name="All providers"
+                                        AutomationProperties.HelpText="Return to the mail service list."
+                                        Command="{Binding BackToQuickStartProvidersCommand}"/>
+                                <Border Grid.Column="2"
+                                        Classes="SetupReadonlyPill"
+                                        VerticalAlignment="Center"
+                                        IsVisible="{Binding HasQuickStartDetectedBadge}">
+                                    <TextBlock Text="{Binding QuickStartDetectedBadgeText}"
+                                               Classes="SetupReadonlyPillText"/>
+                                </Border>
+                            </Grid>
+
+                            <Border Classes="SetupPanel"
+                                    Padding="14,12"
+                                    IsVisible="{Binding Onboarding.IsSelectedProviderUnconfiguredOAuthNoticeVisible}">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="{Binding Onboarding.UnconfiguredOAuthNoticeText}"
+                                               Classes="InspectorRowDetail"
+                                               TextWrapping="Wrap"/>
+                                    <Button Content="← Choose another provider"
+                                            Classes="OnboardingSecondaryButton"
+                                            HorizontalAlignment="Left"
+                                            TabIndex="32"
+                                            Command="{Binding BackToQuickStartProvidersCommand}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Spacing="10"
+                                        IsVisible="{Binding IsQuickStartCredentialFormVisible}">
+                                <TextBox Name="OnboardingEmailTextBox"
+                                         Classes="SettingsFormField"
+                                         Text="{Binding Onboarding.EmailAddress}"
+                                         PlaceholderText="name@example.com"
+                                         TabIndex="35"
+                                         views:MainWindow.FocusWhenTrue="{Binding IsQuickStartCredentialFormVisible}"
+                                         AutomationProperties.Name="Email address"
+                                         AutomationProperties.HelpText="Enter the email address for this mailbox."/>
+
+                                <Grid ColumnDefinitions="*,Auto"
+                                      ColumnSpacing="8"
+                                      IsVisible="{Binding IsQuickStartSecretFieldVisible}">
+                                    <TextBox Name="OnboardingSecretTextBox"
+                                             Classes="SettingsFormField"
+                                             Text="{Binding Onboarding.Secret}"
+                                             PlaceholderText="{Binding Onboarding.QuickStartPasswordPlaceholder}"
+                                             PasswordChar="{Binding OnboardingSecretPasswordChar}"
+                                             TabIndex="40"
+                                             AutomationProperties.Name="Sign-in secret"
+                                             AutomationProperties.HelpText="Enter your app password or mail password."/>
+                                    <Button Grid.Column="1"
+                                            Name="ToggleQuickStartPasswordButton"
+                                            Content="{Binding OnboardingPasswordToggleLabel}"
+                                            Classes="OnboardingSecondaryButton"
+                                            MinHeight="36"
+                                            Padding="12,6"
+                                            TabIndex="41"
+                                            AutomationProperties.Name="{Binding OnboardingPasswordToggleLabel}"
+                                            Command="{Binding ToggleQuickStartPasswordVisibilityCommand}"/>
+                                </Grid>
+
+                                <Button Name="OpenExternalAppPasswordButton"
+                                        Content="{Binding Onboarding.ExternalAppPasswordButtonText}"
+                                        Classes="LiquidSubtleTextLink"
+                                        HorizontalAlignment="Left"
+                                        TabIndex="42"
+                                        IsVisible="{Binding Onboarding.HasExternalAppPasswordGuide}"
+                                        AutomationProperties.Name="{Binding Onboarding.ExternalAppPasswordButtonLabel}"
+                                        Command="{Binding OpenAppPasswordGuideCommand}"/>
+
+                                <Expander Name="OnboardingServerSettingsExpander"
+                                          Header="Server settings"
+                                          IsVisible="{Binding IsQuickStartOtherEmailSelected}"
+                                          IsExpanded="{Binding IsQuickStartServerSettingsExpanded, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch">
+                                    <StackPanel Spacing="8"
+                                                Margin="0,8,0,0">
+                                        <TextBox Text="{Binding Onboarding.CredentialUserName}"
+                                                 Classes="SettingsFormField"
+                                                 PlaceholderText="Sign-in username (optional)"
+                                                 TabIndex="50"
+                                                 AutomationProperties.Name="Sign-in email"/>
+                                        <Grid ColumnDefinitions="*,74,122"
+                                              ColumnSpacing="8">
+                                            <TextBox Text="{Binding Onboarding.IncomingHost}"
+                                                     Classes="SettingsFormField"
+                                                     PlaceholderText="Incoming IMAP server"
+                                                     TabIndex="52"
+                                                     AutomationProperties.Name="Incoming mail server"/>
+                                            <TextBox Grid.Column="1"
+                                                     Text="{Binding Onboarding.IncomingPort}"
+                                                     Classes="SettingsFormField"
+                                                     PlaceholderText="Port"
+                                                     TabIndex="53"
+                                                     AutomationProperties.Name="Incoming port"/>
+                                            <ComboBox Grid.Column="2"
+                                                      Classes="SettingsFormField"
+                                                      ItemsSource="{Binding Onboarding.SecurityOptions}"
+                                                      SelectedItem="{Binding Onboarding.IncomingSecurity}"
+                                                      TabIndex="54"
+                                                      AutomationProperties.Name="Incoming security"/>
+                                        </Grid>
+                                        <Grid ColumnDefinitions="*,74,122"
+                                              ColumnSpacing="8">
+                                            <TextBox Text="{Binding Onboarding.OutgoingHost}"
+                                                     Classes="SettingsFormField"
+                                                     PlaceholderText="Outgoing SMTP server"
+                                                     TabIndex="55"
+                                                     AutomationProperties.Name="Outgoing mail server"/>
+                                            <TextBox Grid.Column="1"
+                                                     Text="{Binding Onboarding.OutgoingPort}"
+                                                     Classes="SettingsFormField"
+                                                     PlaceholderText="Port"
+                                                     TabIndex="56"
+                                                     AutomationProperties.Name="Outgoing port"/>
+                                            <ComboBox Grid.Column="2"
+                                                      Classes="SettingsFormField"
+                                                      ItemsSource="{Binding Onboarding.SecurityOptions}"
+                                                      SelectedItem="{Binding Onboarding.OutgoingSecurity}"
+                                                      TabIndex="57"
+                                                      AutomationProperties.Name="Outgoing security"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </Expander>
+
+                                <StackPanel Spacing="6"
+                                            IsVisible="{Binding IsQuickStartOAuthPrimaryVisible}">
+                                    <Button Name="OnboardingRecommendedOAuthButton"
+                                            Content="{Binding Onboarding.ConnectAccountLabel}"
+                                            Classes="OnboardingPrimaryButton"
+                                            HorizontalAlignment="Stretch"
+                                            MinHeight="42"
+                                            TabIndex="60"
+                                            IsEnabled="{Binding !IsAccountSetupBusy}"
+                                            AutomationProperties.Name="{Binding Onboarding.ConnectAccountLabel}"
+                                            Command="{Binding CreateAccountCommand}"/>
+                                    <Button Content="Use a Google App Password instead"
+                                            Classes="LiquidSubtleTextLink"
+                                            HorizontalAlignment="Center"
+                                            TabIndex="61"
+                                            IsVisible="{Binding Onboarding.CanSwitchGmailToAppPassword}"
+                                            Command="{Binding SwitchGmailToAppPasswordCommand}"/>
+                                </StackPanel>
+
+                                <Button Name="OnboardingConnectAccountButton"
+                                        Content="{Binding Onboarding.ConnectAccountLabel}"
+                                        Classes="OnboardingPrimaryButton"
+                                        HorizontalAlignment="Stretch"
+                                        MinHeight="42"
+                                        TabIndex="60"
+                                        IsVisible="{Binding IsQuickStartSecretFieldVisible}"
+                                        IsEnabled="{Binding !IsAccountSetupBusy}"
+                                        AutomationProperties.Name="{Binding Onboarding.ConnectAccountLabel}"
+                                        Command="{Binding CreateAccountCommand}"/>
+
+                                <TextBlock Text="{Binding AccountSetupStatus}"
+                                           Classes="InspectorRowDetail"
+                                           TextWrapping="Wrap"
+                                           IsVisible="{Binding HasAccountSetupStatusMessage}"/>
+                            </StackPanel>
+
+                            <Border Classes="AccountSetupRecoveryCard"
+                                    IsVisible="{Binding IsAccountSetupRecoveryVisible}"
+                                    AutomationProperties.Name="{Binding AccountSetupRecoveryTitle}"
+                                    AutomationProperties.HelpText="{Binding AccountSetupRecoveryDetail}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="{Binding AccountSetupRecoveryTitle}"
+                                               Classes="AccountSetupRecoveryTitle"
+                                               TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding AccountSetupRecoveryDetail}"
+                                               Classes="InspectorRowDetail"
+                                               TextWrapping="Wrap"/>
+                                    <WrapPanel>
+                                        <Button Content="{Binding AccountSetupRecoveryRetryLabel}"
+                                                Classes="InlineMailButton AccentInlineButton"
+                                                Margin="0,0,8,0"
+                                                TabIndex="70"
+                                                IsVisible="{Binding CanRetryAccountSetup}"
+                                                AutomationProperties.Name="{Binding AccountSetupRecoveryRetryLabel}"
+                                                Command="{Binding RetryAccountSetupRecoveryCommand}"/>
+                                        <Button Content="Review setup"
+                                                Classes="InlineMailButton"
+                                                TabIndex="71"
+                                                IsVisible="{Binding CanReviewAccountSetup}"
+                                                AutomationProperties.Name="Review account setup"
+                                                Command="{Binding ReviewAccountSetupCommand}"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </StackPanel>
                 </innvt:InnvtOnboardingFlowHost.ProductQuickStartContent>
             </innvt:InnvtOnboardingFlowHost>
-
-            <Border Name="OnboardingActionPane"
-                    IsVisible="{Binding IsOnboardingSetupStep}"
-                    Classes="OnboardingActionPane TopLevelCard OnboardingSetupCard"
-                    MaxWidth="780"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Stretch"
-                    Margin="16"
-                    Tag="WindowDragBackground"
-                    PointerPressed="OnWindowDragRegionPointerPressed">
-                <Grid RowDefinitions="Auto,*,Auto"
-                      Tag="WindowDragBackground">
-                    <Grid ColumnDefinitions="*,Auto"
-                          IsVisible="{Binding IsOnboardingSetupStep}">
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="{Binding SetupAssistant.Title}" Classes="SetupTitle"/>
-                            <TextBlock Text="{Binding OnboardingProgressLabel}" Classes="SetupProgressText"/>
-                        </StackPanel>
-                        <Button Grid.Column="1"
-                                Name="OnboardingSkipAllButton"
-                                Content="Skip setup for now"
-                                IsVisible="{Binding IsSkipAllOnboardingVisible}"
-                                Classes="InlineMailButton"
-                                TabIndex="900"
-                                AutomationProperties.Name="Skip setup for now"
-                                AutomationProperties.HelpText="Finish onboarding and add accounts later. Shift Escape also skips setup while this setup screen is open."
-                                Command="{Binding SkipOnboardingCommand}"/>
-                    </Grid>
-
-                    <Grid Grid.Row="1" Margin="0,2,0,8"
-                          Tag="WindowDragBackground">
-                        <Grid IsVisible="{Binding IsOnboardingSetupStep}"
-                              RowDefinitions="Auto,Auto,*"
-                              RowSpacing="14">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="{Binding OnboardingStepTitle}" Classes="SetupHeroTitle"/>
-                                    <TextBlock Text="{Binding OnboardingStepBody}" Classes="SetupHeroBody" TextWrapping="Wrap"/>
-                                </StackPanel>
-
-                                <ItemsControl Grid.Row="1"
-                                              ItemsSource="{Binding OnboardingSetupProgressItems}"
-                                              AutomationProperties.Name="Setup progress">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <UniformGrid Columns="3" Rows="1"/>
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate DataType="vm:OnboardingSetupProgressItemViewModel">
-                                            <Border Classes="SetupStepPill"
-                                                    Classes.Current="{Binding IsCurrent}"
-                                                    Classes.Completed="{Binding IsCompleted}"
-                                                    Classes.Skipped="{Binding IsSkipped}"
-                                                    Classes.Pending="{Binding IsPending}"
-                                                    Opacity="{Binding Opacity}"
-                                                    AutomationProperties.Name="{Binding AccessibilityLabel}">
-                                                <Border.Transitions>
-                                                    <Transitions>
-                                                        <DoubleTransition Property="Opacity" Duration="{Binding TransitionDuration}"/>
-                                                    </Transitions>
-                                                </Border.Transitions>
-                                                <Grid ColumnDefinitions="Auto,*"
-                                                      ColumnSpacing="6">
-                                                    <TextBlock Text="{Binding Number}" Classes="SetupStepPillNumber"/>
-                                                    <StackPanel Grid.Column="1" Spacing="1">
-                                                        <TextBlock Text="{Binding Title}" Classes="SetupStepPillTitle" TextWrapping="NoWrap"/>
-                                                        <TextBlock Text="{Binding State}" Classes="SetupStepPillState" TextWrapping="NoWrap"/>
-                                                    </StackPanel>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <ScrollViewer Grid.Row="2"
-                                              Classes="OnboardingStepScroller"
-                                              VerticalScrollBarVisibility="Auto">
-                                    <StackPanel Spacing="18">
-                                <Border Classes="SetupPanel"
-                                        IsVisible="{Binding IsAccountOnboardingStep}">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="Connect one mailbox" Classes="PanelTitle"/>
-                                        <TextBlock Text="Type the email address first. Tapal will suggest the calmest setup path and keep mail-service details hidden unless they are actually needed."
-                                                   Classes="InspectorRowDetail"
-                                                   TextWrapping="Wrap"/>
-                                        <TextBox Name="OnboardingEmailTextBox"
-                                                 Text="{Binding Onboarding.EmailAddress}"
-                                                 PlaceholderText="Email address"
-                                                 TabIndex="20"
-                                                 views:MainWindow.FocusWhenTrue="{Binding IsAccountOnboardingStep}"
-                                                 AutomationProperties.Name="Email address"
-                                                 AutomationProperties.HelpText="Enter the email address for the account you want to connect."/>
-                                        <TextBlock Text="{Binding Onboarding.ProviderSupportSummary}"
-                                                   Classes="InspectorRowDetail"
-                                                   TextWrapping="Wrap"/>
-                                        <Border Classes="SetupRecommendationCard"
-                                                IsVisible="{Binding Onboarding.IsSetupRecommendationVisible}">
-                                            <StackPanel Spacing="4">
-                                                <TextBlock Text="{Binding Onboarding.ProviderSummaryTitle}" Classes="InspectorRowTitle"/>
-                                                <TextBlock Text="{Binding Onboarding.ProviderRecommendation}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
-                                            </StackPanel>
-                                        </Border>
-                                        <StackPanel IsVisible="{Binding Onboarding.IsRecommendedOAuthActionVisible}"
-                                                    Spacing="6">
-                                            <Button Name="OnboardingRecommendedOAuthButton"
-                                                    Content="{Binding Onboarding.ConnectAccountLabel}"
-                                                    Classes="InlineMailButton AccentInlineButton"
-                                                    HorizontalAlignment="Left"
-                                                    TabIndex="25"
-                                                    AutomationProperties.Name="{Binding Onboarding.ConnectAccountLabel}"
-                                                    AutomationProperties.HelpText="Continue through the mail service's secure sign-in page. Tapal never asks for or stores the account password."
-                                                    Command="{Binding CreateAccountCommand}"/>
-                                            <TextBlock Text="{Binding AccountSetupStatus}"
-                                                       Classes="InspectorRowDetail"
-                                                       TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                        <Grid ColumnDefinitions="*,Auto"
-                                              ColumnSpacing="8"
-                                              IsVisible="{Binding Onboarding.IsProviderSelectionVisible}">
-                                            <TextBlock Text="{Binding Onboarding.ProviderSelectionStatus}"
-                                                       Classes="InspectorRowDetail"
-                                                       TextWrapping="Wrap"
-                                                       VerticalAlignment="Center"/>
-                                            <Button Grid.Column="1"
-                                                    Content="Change mail service"
-                                                    Classes="InlineMailButton"
-                                                    TabIndex="30"
-                                                    AutomationProperties.Name="Change mail service"
-                                                    AutomationProperties.HelpText="Show mail service choices, sign-in method, and mail-host details."
-                                                    Command="{Binding ToggleAccountAdvancedServerSettingsCommand}"/>
-                                        </Grid>
-                                        <StackPanel IsVisible="{Binding Onboarding.IsProviderChoiceCardsVisible}" Spacing="8">
-                                            <TextBlock Text="Choose mail service" Classes="InspectorRowTitle"/>
-                                            <ListBox ItemsSource="{Binding Onboarding.ProviderChoiceCards}"
-                                                     SelectedItem="{Binding Onboarding.SelectedProviderChoice}"
-                                                     Classes="PlainList"
-                                                     TabIndex="40"
-                                                     AutomationProperties.Name="Mail service choices"
-                                                     AutomationProperties.HelpText="Choose a recognized provider or Other mail host when Tapal cannot detect the service."
-                                                     MaxHeight="220">
-                                                <ListBox.ItemTemplate>
-                                                    <DataTemplate DataType="vm:ProviderSetupChoiceViewModel">
-                                                        <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="2" ColumnSpacing="8"
-                                                              AutomationProperties.Name="{Binding Title}"
-                                                              AutomationProperties.HelpText="{Binding Detail}">
-                                                            <TextBlock Text="{Binding Title}" Classes="InspectorRowTitle"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding Badge}" Classes="MessageMailbox"/>
-                                                            <TextBlock Grid.Row="1"
-                                                                       Grid.ColumnSpan="2"
-                                                                       Text="{Binding Detail}"
-                                                                       Classes="InspectorRowDetail"
-                                                                       TextWrapping="Wrap"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ListBox.ItemTemplate>
-                                            </ListBox>
-                                        </StackPanel>
-                                        <StackPanel IsVisible="{Binding Onboarding.IsManualCredentialEntryVisible}" Spacing="6">
-                                            <TextBlock Text="Sign-in details" Classes="InspectorRowTitle"/>
-                                            <TextBlock Text="{Binding Onboarding.CredentialHelpText}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
-                                            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
-                                                <TextBox Text="{Binding Onboarding.DisplayName}" PlaceholderText="Account name (optional)"
-                                                         TabIndex="50"
-                                                         AutomationProperties.Name="Account name"
-                                                         AutomationProperties.HelpText="Optional name shown for this mailbox in Tapal."/>
-                                                <TextBox Grid.Column="1" Text="{Binding Onboarding.CredentialUserName}" PlaceholderText="Sign-in email"
-                                                         TabIndex="60"
-                                                         AutomationProperties.Name="Sign-in email"
-                                                         AutomationProperties.HelpText="Email or username Tapal will use when connecting to this mail service."/>
-                                                <Border Grid.Row="1"
-                                                        Classes="SetupReadonlyPill"
-                                                        IsVisible="{Binding Onboarding.IsAuthenticationSummaryVisible}">
-                                                    <TextBlock Text="{Binding Onboarding.AuthenticationChoiceLabel}" Classes="SetupReadonlyPillText"/>
-                                                </Border>
-                                                <ComboBox Grid.Row="1"
-                                                          ItemsSource="{Binding Onboarding.AuthenticationOptions}"
-                                                          SelectedItem="{Binding Onboarding.SelectedAuthenticationKind}"
-                                                          TabIndex="70"
-                                                          AutomationProperties.Name="Authentication method"
-                                                          AutomationProperties.HelpText="Choose secure sign-in, app password, or provider password when service options are open."
-                                                          IsVisible="{Binding Onboarding.IsAuthenticationOptionsVisible}"/>
-                                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Onboarding.Secret}" PlaceholderText="{Binding Onboarding.SecretWatermark}" PasswordChar="*"
-                                                         TabIndex="80"
-                                                         IsVisible="{Binding Onboarding.IsSecretEntryVisible}"
-                                                         AutomationProperties.Name="Sign-in secret"
-                                                         AutomationProperties.HelpText="Password, app password, or secure sign-in token for this account."/>
-                                            </Grid>
-                                        </StackPanel>
-                                        <Border Classes="SetupRecoveryCard"
-                                                IsVisible="{Binding Onboarding.IsProviderRecoveryGuidanceVisible}"
-                                                AutomationProperties.Name="{Binding Onboarding.ProviderRecoveryTitle}"
-                                                AutomationProperties.HelpText="{Binding Onboarding.ProviderRecoveryPrimaryText}">
-                                            <StackPanel Spacing="4">
-                                                <TextBlock Text="{Binding Onboarding.ProviderRecoveryTitle}" Classes="InspectorRowTitle"/>
-                                                <TextBlock Text="{Binding Onboarding.ProviderRecoveryPrimaryText}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
-                                                <TextBlock Text="{Binding Onboarding.ProviderRecoverySecondaryText}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
-                                            </StackPanel>
-                                        </Border>
-                                        <StackPanel IsVisible="{Binding Onboarding.IsAdvancedServerSettingsOpen}" Spacing="8">
-                                            <TextBlock Text="Mail service" Classes="InspectorRowTitle"/>
-                                            <ComboBox ItemsSource="{Binding Onboarding.ProviderOptions}" SelectedItem="{Binding Onboarding.SelectedProvider}"
-                                                      TabIndex="90"
-                                                      AutomationProperties.Name="Mail service"
-                                                      AutomationProperties.HelpText="Advanced mail-service profile selected for this account.">
-                                                <ComboBox.ItemTemplate>
-                                                    <DataTemplate DataType="imap:ProviderProfile">
-                                                        <TextBlock Text="{Binding DisplayName}"/>
-                                                    </DataTemplate>
-                                                </ComboBox.ItemTemplate>
-                                            </ComboBox>
-                                        </StackPanel>
-                                        <Border Classes="SetupAdvancedHostCard"
-                                                IsVisible="{Binding Onboarding.IsManualServerSettingsVisible}"
-                                                AutomationProperties.Name="{Binding Onboarding.ManualServerAccessibilityLabel}"
-                                                AutomationProperties.HelpText="{Binding Onboarding.ManualServerCardDetail}"
-                                                ToolTip.Tip="{Binding Onboarding.ManualServerAccessibilityLabel}">
-                                            <StackPanel Spacing="8">
-                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                    <TextBlock Text="{Binding Onboarding.ManualServerCardTitle}"
-                                                               Classes="SetupAdvancedHostTitle"
-                                                               TextWrapping="Wrap"/>
-                                                    <Border Grid.Column="1" Classes="SetupAdvancedHostStatusBadge">
-                                                        <TextBlock Text="{Binding Onboarding.ManualServerReadinessLabel}"
-                                                                   Classes="SetupAdvancedHostStatusText"/>
-                                                    </Border>
-                                                </Grid>
-                                                <TextBlock Text="{Binding Onboarding.ManualServerCardDetail}"
-                                                           Classes="SetupAdvancedHostDetail"
-                                                           TextWrapping="Wrap"/>
-                                                <WrapPanel>
-                                                    <Border Classes="SetupAdvancedHostChip">
-                                                        <TextBlock Text="{Binding Onboarding.ManualServerIncomingSummary}" Classes="SetupAdvancedHostChipText"/>
-                                                    </Border>
-                                                    <Border Classes="SetupAdvancedHostChip">
-                                                        <TextBlock Text="{Binding Onboarding.ManualServerOutgoingSummary}" Classes="SetupAdvancedHostChipText"/>
-                                                    </Border>
-                                                    <Border Classes="SetupAdvancedHostChip">
-                                                        <TextBlock Text="{Binding Onboarding.ManualServerSecuritySummary}" Classes="SetupAdvancedHostChipText"/>
-                                                    </Border>
-                                                </WrapPanel>
-                                                <ScrollViewer Classes="SetupAdvancedHostScroller"
-                                                              HorizontalScrollBarVisibility="Disabled"
-                                                              VerticalScrollBarVisibility="Auto">
-                                                    <StackPanel Spacing="8">
-                                                        <TextBlock Text="Incoming mail" Classes="SetupAdvancedHostSectionLabel"/>
-                                                        <Grid Name="IncomingServerGrid"
-                                                              ColumnDefinitions="*,74,128"
-                                                              ColumnSpacing="8">
-                                                            <TextBox Name="IncomingServerHostField"
-                                                                     Text="{Binding Onboarding.IncomingHost}" PlaceholderText="Incoming mail server"
-                                                                     TabIndex="100"
-                                                                     AutomationProperties.Name="Incoming mail server"
-                                                                     AutomationProperties.HelpText="IMAP host from your mail provider."/>
-                                                            <TextBox Name="IncomingServerPortField"
-                                                                     Grid.Column="1" Text="{Binding Onboarding.IncomingPort}" PlaceholderText="Port"
-                                                                     TabIndex="110"
-                                                                     AutomationProperties.Name="Incoming port"
-                                                                     AutomationProperties.HelpText="Incoming mail port from your provider."/>
-                                                            <ComboBox Name="IncomingServerSecurityField"
-                                                                      Grid.Column="2" ItemsSource="{Binding Onboarding.SecurityOptions}" SelectedItem="{Binding Onboarding.IncomingSecurity}"
-                                                                      TabIndex="120"
-                                                                      AutomationProperties.Name="Incoming security"
-                                                                      AutomationProperties.HelpText="Security method for incoming mail."/>
-                                                        </Grid>
-                                                        <TextBlock Text="Outgoing mail" Classes="SetupAdvancedHostSectionLabel"/>
-                                                        <Grid Name="OutgoingServerGrid"
-                                                              ColumnDefinitions="*,74,128"
-                                                              ColumnSpacing="8">
-                                                            <TextBox Name="OutgoingServerHostField"
-                                                                     Text="{Binding Onboarding.OutgoingHost}" PlaceholderText="Outgoing mail server"
-                                                                     TabIndex="130"
-                                                                     AutomationProperties.Name="Outgoing mail server"
-                                                                     AutomationProperties.HelpText="SMTP host from your mail provider."/>
-                                                            <TextBox Name="OutgoingServerPortField"
-                                                                     Grid.Column="1" Text="{Binding Onboarding.OutgoingPort}" PlaceholderText="Port"
-                                                                     TabIndex="140"
-                                                                     AutomationProperties.Name="Outgoing port"
-                                                                     AutomationProperties.HelpText="Outgoing mail port from your provider."/>
-                                                            <ComboBox Name="OutgoingServerSecurityField"
-                                                                      Grid.Column="2" ItemsSource="{Binding Onboarding.SecurityOptions}" SelectedItem="{Binding Onboarding.OutgoingSecurity}"
-                                                                      TabIndex="150"
-                                                                      AutomationProperties.Name="Outgoing security"
-                                                                      AutomationProperties.HelpText="Security method for outgoing mail."/>
-                                                        </Grid>
-                                                    </StackPanel>
-                                                </ScrollViewer>
-                                            </StackPanel>
-                                        </Border>
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
-                                              IsVisible="{Binding Onboarding.IsProviderDiagnosticsPromptVisible}">
-                                            <TextBlock Text="Tapal can check this mail service before you connect." Classes="InspectorRowDetail" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                            <Button Grid.Column="1"
-                                                    Name="OnboardingCheckSetupButton"
-                                                    Content="Check setup"
-                                                    Classes="InlineMailButton"
-                                                    TabIndex="160"
-                                                    AutomationProperties.Name="Check setup"
-                                                    AutomationProperties.HelpText="Run setup checks for the current account details."
-                                                    Command="{Binding ShowProviderDiagnosticsCommand}"/>
-                                        </Grid>
-                                        <StackPanel Spacing="8" IsVisible="{Binding Onboarding.IsProviderDiagnosticsPanelVisible}">
-                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                                <TextBlock Text="{Binding Onboarding.ProviderDiagnosticsSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                                <Button Grid.Column="1" Content="Test connection" Classes="InlineMailButton"
-                                                        TabIndex="170"
-                                                        AutomationProperties.Name="Test connection"
-                                                        AutomationProperties.HelpText="Run live setup checks for the current account details."
-                                                        Command="{Binding RunProviderDiagnosticsCommand}"/>
-                                                <Button Grid.Column="2" Content="Stop check" Classes="InlineMailButton"
-                                                        TabIndex="171"
-                                                        IsVisible="{Binding IsProviderDiagnosticsBusy}"
-                                                        AutomationProperties.Name="Stop setup check"
-                                                        AutomationProperties.HelpText="Stop the live mail service checks. No complete result will be reported."
-                                                        Command="{Binding CancelProviderDiagnosticsCommand}"/>
-                                            </Grid>
-                                            <ItemsControl ItemsSource="{Binding Onboarding.ProviderDiagnostics}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate DataType="vm:ProviderDiagnosticItemViewModel">
-                                                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="2" Margin="0,0,0,6">
-                                                            <TextBlock Text="{Binding Area}" Classes="InspectorRowTitle"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding Severity}" Classes="MessageMailbox"/>
-                                                            <TextBlock Grid.Row="1"
-                                                                       Grid.ColumnSpan="2"
-                                                                       Text="{Binding Detail}"
-                                                                       Classes="InspectorRowDetail"
-                                                                       TextWrapping="Wrap"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </StackPanel>
-                                        <StackPanel IsVisible="{Binding Onboarding.IsManualConnectActionVisible}"
-                                                    Spacing="6">
-                                            <TextBlock Text="{Binding AccountSetupStatus}"
-                                                       Classes="InspectorRowDetail"
-                                                       TextWrapping="Wrap"/>
-                                            <Button Name="OnboardingConnectAccountButton"
-                                                    Content="{Binding Onboarding.ConnectAccountLabel}"
-                                                    Classes="InlineMailButton AccentInlineButton"
-                                                    HorizontalAlignment="Left"
-                                                    TabIndex="180"
-                                                    AutomationProperties.Name="{Binding Onboarding.ConnectAccountLabel}"
-                                                    AutomationProperties.HelpText="Connect this mail account when the details are ready."
-                                                    Command="{Binding CreateAccountCommand}"/>
-                                        </StackPanel>
-                                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource AccountSetupClosePostponedNotice}"
-                                                        IsVisible="{Binding HasAccountSetupClosePostponedNotice}"/>
-                                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource AccountSetupKeepActivity}"
-                                                        IsVisible="{Binding HasAccountSetupKeepActivity}"/>
-                                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource AccountSetupDraftActions}"
-                                                        IsVisible="{Binding HasAccountSetupRecoveryWork}" TabIndex="181"/>
-                                        <Border Classes="AccountSetupRecoveryCard"
-                                                IsVisible="{Binding IsAccountSetupRecoveryVisible}"
-                                                AutomationProperties.Name="{Binding AccountSetupRecoveryTitle}"
-                                                AutomationProperties.HelpText="{Binding AccountSetupRecoveryDetail}">
-                                            <StackPanel Spacing="6">
-                                                <TextBlock Text="{Binding AccountSetupRecoveryTitle}"
-                                                           Classes="AccountSetupRecoveryTitle"
-                                                           TextWrapping="Wrap"/>
-                                                <TextBlock Text="{Binding AccountSetupRecoveryDetail}"
-                                                           Classes="InspectorRowDetail"
-                                                           TextWrapping="Wrap"/>
-                                                <WrapPanel>
-                                                    <Button Content="{Binding AccountSetupRecoveryRetryLabel}"
-                                                            Classes="InlineMailButton AccentInlineButton"
-                                                            Margin="0,0,8,0"
-                                                            TabIndex="185"
-                                                            IsVisible="{Binding CanRetryAccountSetup}"
-                                                            views:MainWindow.FocusWhenTrue="{Binding IsAccountSetupRecoveryVisible}"
-                                                            AutomationProperties.Name="{Binding AccountSetupRecoveryRetryLabel}"
-                                                            AutomationProperties.HelpText="Retry account setup with the current provider and details."
-                                                            Command="{Binding RetryAccountSetupRecoveryCommand}"/>
-                                                    <Button Content="Review setup"
-                                                            Classes="InlineMailButton"
-                                                            TabIndex="186"
-                                                            IsVisible="{Binding CanReviewAccountSetup}"
-                                                            views:MainWindow.FocusWhenTrue="{Binding IsAccountSetupRecoveryVisible}"
-                                                            AutomationProperties.Name="Review account setup"
-                                                            AutomationProperties.HelpText="Review the mail service, sign-in method, and advanced server details before trying again."
-                                                            Command="{Binding ReviewAccountSetupCommand}"/>
-                                                </WrapPanel>
-                                            </StackPanel>
-                                        </Border>
-                                    </StackPanel>
-                                </Border>
-
-                                <Border Classes="SetupPanel"
-                                        IsVisible="{Binding IsPrivacyOnboardingStep}">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="Privacy &amp; Security" Classes="PanelTitle"/>
-                                        <CheckBox Content="Block automatic sender-hosted message images"
-                                                  Name="OnboardingBlockRemoteContentCheckBox"
-                                                  TabIndex="20"
-                                                  views:MainWindow.FocusWhenTrue="{Binding IsPrivacyOnboardingStep}"
-                                                  AutomationProperties.Name="Block automatic sender-hosted message images"
-                                                  AutomationProperties.HelpText="Blocks automatic sender-hosted image requests unless you trust that sender. Reviewed links and requested contact photos use separate actions."
-                                                  IsChecked="{Binding BlockRemoteContent}"/>
-                                        <CheckBox Content="Confirm before opening attachments"
-                                                  TabIndex="30"
-                                                  AutomationProperties.Name="Confirm before opening attachments"
-                                                  AutomationProperties.HelpText="Requires approval before Tapal opens or previews attachments."
-                                                  IsChecked="{Binding RequireAttachmentConfirmation}"/>
-                                        <CheckBox Content="Enable local-only Assistant suggestions"
-                                                  TabIndex="40"
-                                                  AutomationProperties.Name="Enable local-only Assistant suggestions"
-                                                  AutomationProperties.HelpText="Lets Tapal summarize and suggest locally through Assistant without cloud assistance."
-                                                  IsChecked="{Binding IsAiEnabled}"/>
-                                        <CheckBox Content="Allow private meaning search on this device"
-                                                  TabIndex="50"
-                                                  AutomationProperties.Name="Allow private meaning search on this device"
-                                                  AutomationProperties.HelpText="Lets Tapal build a private meaning-search index locally. Mail content stays on this device."
-                                                  IsChecked="{Binding IsLocalEmbeddingsEnabled}"/>
-                                        <Border Classes="SettingsFormList"
-                                                Padding="12,10"
-                                                AutomationProperties.Name="Cloud AI unavailable in this release"
-                                                AutomationProperties.HelpText="Cloud AI is unavailable in this release; optional Assistant suggestions run locally.">
-                                            <StackPanel Spacing="4">
-                                                <TextBlock Text="Cloud AI is unavailable in this release" Classes="InspectorRowTitle"/>
-                                                <TextBlock Text="Assistant suggestions run on this device. Mail connects directly to your chosen provider." Classes="InspectorRowDetail" TextWrapping="Wrap"/>
-                                            </StackPanel>
-                                        </Border>
-                                        <TextBlock Text="{Binding PrivacyChoicesSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                </Border>
-
-                                <Border Classes="SetupPanel"
-                                        IsVisible="{Binding IsFinishOnboardingStep}">
-                                    <StackPanel Spacing="10">
-                                        <TextBlock Text="{Binding OnboardingFinishPanelTitle}" Classes="PanelTitle"/>
-                                        <TextBlock Text="{Binding OnboardingFinishPanelBody}"
-                                                   Classes="SetupCheckText"
-                                                   TextWrapping="Wrap"/>
-                                        <TextBlock Text="{Binding OnboardingFinishPanelDetail}"
-                                                   Classes="InspectorRowDetail"
-                                                   TextWrapping="Wrap"/>
-                                        <Border Classes="SetupRecoveryCard"
-                                                IsVisible="{Binding HasOnboardingSaveFeedback}">
-                                            <TextBlock Text="{Binding OnboardingSaveFeedback}"
-                                                       Classes="InspectorRowDetail"
-                                                       TextWrapping="Wrap"
-                                                       AutomationProperties.Name="{Binding OnboardingSaveFeedback}"/>
-                                        </Border>
-                                    </StackPanel>
-                                </Border>
-                                    </StackPanel>
-                                </ScrollViewer>
-                        </Grid>
-                    </Grid>
-
-                    <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto">
-                        <TextBlock Text="{Binding OnboardingStepFooter}"
-                                   Classes="SetupFooterText"
-                                   TextWrapping="Wrap"
-                                   MaxLines="2"
-                                   IsVisible="{Binding IsOnboardingSetupStep}"
-                                   Margin="0,0,0,8"/>
-                        <Button Grid.Row="1" Content="{Binding DiscardSetupPasswordLabel}"
-                                Command="{Binding DiscardSetupPasswordCommand}" Classes="InlineMailButton"
-                                IsVisible="{Binding HasRetainedSetupPassword}" TabIndex="905"
-                                AutomationProperties.Name="{Binding DiscardSetupPasswordLabel}"
-                                AutomationProperties.HelpText="Discards only the entered setup password, even when its field is hidden. Saved credentials and connected accounts stay unchanged."/>
-                        <Grid Grid.Row="2" IsVisible="{Binding IsOnboardingSetupStep}"
-                              ColumnDefinitions="Auto,Auto,*,Auto"
-                              ColumnSpacing="10">
-                            <Button Name="OnboardingBackButton"
-                                    Content="{Binding ShellLocalization.Common[back].Value.Text}"
-                                    Classes="InlineMailButton"
-                                    MinWidth="96"
-                                    MinHeight="40"
-                                    Padding="14,8"
-                                    TabIndex="910"
-                                    IsEnabled="{Binding CanGoBackOnboarding}"
-                                    AutomationProperties.Name="{Binding ShellLocalization.Common[back].Value.Text}"
-                                    AutomationProperties.HelpText="Return to the previous setup step. Option Left also goes back."
-                                    Command="{Binding PreviousOnboardingCommand}"/>
-                            <Button Grid.Column="1"
-                                    Name="OnboardingSkipStepButton"
-                                    Content="Skip this step"
-                                    Classes="InlineMailButton"
-                                    TabIndex="920"
-                                    IsVisible="{Binding IsSkipCurrentOnboardingVisible}"
-                                    AutomationProperties.Name="Skip this step"
-                                    AutomationProperties.HelpText="Skip only the current setup step. Option S also skips the current step."
-                                    Command="{Binding SkipOnboardingStepCommand}"/>
-                            <Button Grid.Column="3"
-                                    Name="OnboardingNextButton"
-                                    Content="{Binding OnboardingPrimaryActionLabel}"
-                                    Classes="InlineMailButton AccentInlineButton"
-                                    TabIndex="930"
-                                    views:MainWindow.FocusWhenTrue="{Binding IsFinishOnboardingStep}"
-                                    AutomationProperties.Name="{Binding OnboardingPrimaryActionLabel}"
-                                    AutomationProperties.HelpText="{Binding OnboardingPrimaryActionHelpText}"
-                                    Command="{Binding NextOnboardingCommand}"/>
-                        </Grid>
-                    </Grid>
-                </Grid>
-            </Border>
 
         </Grid>
             </innvtOnb:InnvtStartupGateOverlayHost.OnboardingContent>
@@ -6859,15 +6554,30 @@
                                                  Grid.ColumnSpan="2"
                                                  Text="{Binding Onboarding.Secret}"
                                                  Classes="SettingsFormField"
-                                                 PlaceholderText="{Binding Onboarding.SecretWatermark}"
+                                                 PlaceholderText="{Binding Onboarding.QuickStartPasswordPlaceholder}"
                                                  PasswordChar="*"
                                                  TabIndex="80"
                                                  IsVisible="{Binding Onboarding.IsSecretEntryVisible}"
                                                  AutomationProperties.Name="Sign-in secret"
                                                  AutomationProperties.HelpText="Password, app password, or secure sign-in token for this account."/>
                                     </Grid>
+                                    <Button Content="{Binding Onboarding.ExternalAppPasswordButtonText}"
+                                            Classes="LiquidSubtleTextLink"
+                                            HorizontalAlignment="Left"
+                                            TabIndex="80"
+                                            IsVisible="{Binding Onboarding.HasExternalAppPasswordGuide}"
+                                            AutomationProperties.Name="{Binding Onboarding.ExternalAppPasswordButtonLabel}"
+                                            Command="{Binding OpenAppPasswordGuideCommand}"/>
                                 </StackPanel>
-                                <StackPanel Spacing="6">
+                                <Border Classes="SetupPanel"
+                                        Padding="12,10"
+                                        IsVisible="{Binding Onboarding.IsSelectedProviderUnconfiguredOAuthNoticeVisible}">
+                                    <TextBlock Text="{Binding Onboarding.UnconfiguredOAuthNoticeText}"
+                                               Classes="InspectorRowDetail"
+                                               TextWrapping="Wrap"/>
+                                </Border>
+                                <StackPanel Spacing="6"
+                                            IsVisible="{Binding HasRetainedSetupPassword}">
                                     <TextBlock Text="{Binding CredentialInputResolutionHelp}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
                                     <Button Content="{Binding DiscardSetupPasswordLabel}"
                                             Command="{Binding DiscardSetupPasswordCommand}" Classes="InlineMailButton"
@@ -7032,7 +6742,19 @@
                                         AutomationProperties.Name="{Binding Onboarding.ConnectAccountLabel}"
                                         AutomationProperties.HelpText="Connect this mail account when the details are ready."
                                         Command="{Binding CreateAccountCommand}"
-                                        IsVisible="{Binding Onboarding.IsCredentialEntryVisible}"/>
+                                        IsVisible="{Binding Onboarding.IsManualConnectActionVisible}"/>
+                                <Button Content="{Binding Onboarding.ConnectAccountLabel}" Classes="InlineMailButton AccentInlineButton"
+                                        TabIndex="180"
+                                        AutomationProperties.Name="{Binding Onboarding.ConnectAccountLabel}"
+                                        AutomationProperties.HelpText="Continue through secure sign-in."
+                                        Command="{Binding CreateAccountCommand}"
+                                        IsVisible="{Binding Onboarding.IsRecommendedOAuthActionVisible}"/>
+                                <Button Content="Use a Google App Password instead"
+                                        Classes="LiquidSubtleTextLink"
+                                        HorizontalAlignment="Left"
+                                        TabIndex="180"
+                                        IsVisible="{Binding Onboarding.CanSwitchGmailToAppPassword}"
+                                        Command="{Binding SwitchGmailToAppPasswordCommand}"/>
                                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource AccountSetupClosePostponedNotice}"
                                                 IsVisible="{Binding HasAccountSetupClosePostponedNotice}"/>
                                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource AccountSetupKeepActivity}"
@@ -7749,10 +7471,10 @@
                                         <TextBlock Text="{Binding BackupPreferenceSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
                                         <WrapPanel ItemSpacing="8" LineSpacing="8">
                                             <Button Name="ShowWhatsNewButton"
-                                                    Content="What's New in Tapal v0.5.8"
+                                                    Content="What's New in Tapal v0.5.9"
                                                     Classes="InlineMailButton"
                                                     Command="{Binding ShowWhatsNewCommand}"
-                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.8"/>
+                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.9"/>
                                             <Button Name="ReplayWelcomeSetupButton"
                                                     Content="Replay Welcome &amp; Backup Setup"
                                                     Classes="InlineMailButton"

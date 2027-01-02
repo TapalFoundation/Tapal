@@ -110,9 +110,10 @@ public sealed partial class OnboardingViewModel : ViewModelBase
     }
 
     internal bool TrySelectProviderOwned(ProviderProfile provider, ProviderSetupChoiceViewModel? choice,
-        Func<bool> continuation, Action<long, long> recordOwnWrite)
+        Func<bool> continuation, Action<long, long> recordOwnWrite, bool preserveProvider = false)
     {
         var edit = CaptureSetupInputEdit(continuation, recordOwnWrite);
+        preserveExplicitProviderSelection = preserveProvider;
         if (choice is not null && !SetSetupInput(ref selectedProviderChoice, choice,
                 nameof(SelectedProviderChoice), OnSelectedProviderChoiceChanged, edit)) return false;
         return OwnsSetupInputEdit(edit) && (ReferenceEquals(selectedProvider, provider) ||
@@ -133,13 +134,23 @@ public sealed partial class OnboardingViewModel : ViewModelBase
         return cleared && OwnsSetupInputEdit(edit) && string.IsNullOrEmpty(secret);
     }
 
+    private readonly IOAuthProviderAvailability? oauthAvailability;
     private bool credentialUserNameWasEdited;
+    private bool preserveExplicitProviderSelection;
 
     public OnboardingViewModel()
+        : this(null)
     {
+    }
+
+    public OnboardingViewModel(IOAuthProviderAvailability? oauthAvailability)
+    {
+        this.oauthAvailability = oauthAvailability;
         SyncSelectedProviderChoice(SelectedProvider.Id);
         RefreshProviderDiagnostics();
     }
+
+    internal void SetQuickStartProviderLock(bool locked) => preserveExplicitProviderSelection = locked;
 
     public IReadOnlyList<ProviderProfile> ProviderOptions { get; } = ProviderChoices;
 
@@ -481,14 +492,84 @@ public sealed partial class OnboardingViewModel : ViewModelBase
 
     public bool IsCredentialEntryVisible => HasUsableEmailAddress || IsAdvancedServerSettingsOpen;
 
+    public bool IsGmailOAuthConfigured =>
+        oauthAvailability?.IsProviderConfigured("gmail") ?? false;
+
+    public bool IsMicrosoftOAuthConfigured =>
+        oauthAvailability?.IsProviderConfigured("microsoft-graph") ?? false;
+
     public bool IsNativeOAuthProvider =>
         SelectedProvider.Id is "gmail" or "microsoft-graph";
 
+    public bool IsSelectedProviderNativeOAuthConfigured => SelectedProvider.Id switch
+    {
+        "gmail" => IsGmailOAuthConfigured,
+        "microsoft-graph" => IsMicrosoftOAuthConfigured,
+        _ => false
+    };
+
+    public bool IsSelectedProviderUnconfiguredOAuthNoticeVisible =>
+        IsNativeOAuthProvider && !IsSelectedProviderNativeOAuthConfigured;
+
+    public bool IsGmailProviderSelected => SelectedProvider.Id is "gmail" or "gmail-imap";
+
+    public bool IsIcloudProviderSelected =>
+        string.Equals(SelectedProvider.Id, "icloud", StringComparison.OrdinalIgnoreCase);
+
+    public bool CanSwitchGmailToAppPassword =>
+        IsGmailOAuthConfigured && string.Equals(SelectedProvider.Id, "gmail", StringComparison.OrdinalIgnoreCase);
+
+    public bool HasExternalAppPasswordGuide =>
+        (string.Equals(SelectedProvider.Id, "gmail-imap", StringComparison.OrdinalIgnoreCase) &&
+         SelectedAuthenticationKind == MailAuthenticationKind.AppPassword) ||
+        IsIcloudProviderSelected;
+
+    public string ExternalAppPasswordButtonLabel =>
+        string.Equals(SelectedProvider.Id, "gmail-imap", StringComparison.OrdinalIgnoreCase)
+            ? "Create Google App Password"
+            : IsIcloudProviderSelected
+                ? "Create App-Specific Password"
+                : string.Empty;
+
+    public string ExternalAppPasswordButtonText =>
+        string.IsNullOrEmpty(ExternalAppPasswordButtonLabel)
+            ? string.Empty
+            : $"{ExternalAppPasswordButtonLabel} ↗";
+
+    public string? ExternalAppPasswordUrl =>
+        string.Equals(SelectedProvider.Id, "gmail-imap", StringComparison.OrdinalIgnoreCase)
+            ? "https://myaccount.google.com/apppasswords"
+            : IsIcloudProviderSelected
+                ? "https://account.apple.com"
+                : null;
+
+    public string UnconfiguredOAuthNoticeText => SelectedProvider.Id switch
+    {
+        "microsoft-graph" =>
+            "Microsoft sign-in will be enabled once Microsoft app credentials are configured for this build.",
+        "gmail" =>
+            "Google browser sign-in isn't enabled in this build. Use a Google App Password instead.",
+        _ => "Secure browser sign-in isn't enabled for this service in this build."
+    };
+
+    public string QuickStartPasswordPlaceholder => SelectedProvider.Id switch
+    {
+        "gmail-imap" => "16-character Google App Password",
+        "icloud" => "App-Specific Password",
+        _ => SecretWatermark
+    };
+
+    public string DetectedMailServiceBadge => !HasUsableEmailAddress
+        ? string.Empty
+        : IsManualServerEntry
+            ? "Custom IMAP / SMTP"
+            : SelectedProvider.DisplayName;
+
     public bool IsRecommendedOAuthActionVisible =>
-        HasUsableEmailAddress && IsNativeOAuthProvider && !IsAdvancedServerSettingsOpen;
+        HasUsableEmailAddress && IsNativeOAuthProvider && IsSelectedProviderNativeOAuthConfigured && !IsAdvancedServerSettingsOpen;
 
     public bool IsManualCredentialEntryVisible =>
-        IsCredentialEntryVisible && !IsRecommendedOAuthActionVisible;
+        IsCredentialEntryVisible && !IsRecommendedOAuthActionVisible && !IsSelectedProviderUnconfiguredOAuthNoticeVisible;
 
     public bool IsManualConnectActionVisible => IsManualCredentialEntryVisible;
 
@@ -497,7 +578,9 @@ public sealed partial class OnboardingViewModel : ViewModelBase
     public string ConnectAccountLabel => SelectedProvider.Id switch
     {
         "gmail" => "Continue with Google",
+        "gmail-imap" => "Connect Gmail",
         "microsoft-graph" => "Continue with Microsoft",
+        "icloud" => "Connect iCloud",
         _ => "Connect Account"
     };
 
@@ -741,6 +824,18 @@ public sealed partial class OnboardingViewModel : ViewModelBase
         nameof(ManualServerOutgoingSummary), nameof(ManualServerSecuritySummary),
         nameof(ManualServerReadinessLabel), nameof(ManualServerAccessibilityLabel));
 
+    private bool NotifySetupDerivedPresentationChanged(SetupInputEdit edit) => NotifySetupProperties(edit,
+        nameof(ProviderNotes), nameof(IsManualServerEntry), nameof(IsManualServerSettingsVisible),
+        nameof(ProviderSelectionStatus), nameof(ProviderSummaryTitle), nameof(ProviderPathSummary),
+        nameof(IsNativeOAuthProvider), nameof(IsSelectedProviderNativeOAuthConfigured),
+        nameof(IsSelectedProviderUnconfiguredOAuthNoticeVisible), nameof(IsGmailProviderSelected),
+        nameof(IsIcloudProviderSelected), nameof(CanSwitchGmailToAppPassword),
+        nameof(HasExternalAppPasswordGuide), nameof(ExternalAppPasswordButtonLabel), nameof(ExternalAppPasswordButtonText),
+        nameof(ExternalAppPasswordUrl), nameof(UnconfiguredOAuthNoticeText),
+        nameof(QuickStartPasswordPlaceholder), nameof(DetectedMailServiceBadge),
+        nameof(IsRecommendedOAuthActionVisible), nameof(IsManualCredentialEntryVisible),
+        nameof(IsManualConnectActionVisible), nameof(IsSecretEntryVisible), nameof(ConnectAccountLabel));
+
     private bool OnSelectedProviderChanged(ProviderProfile value, SetupInputEdit edit)
     {
         if (!SetSetupInput(ref incomingHost, value.Imap.Host, nameof(IncomingHost), OnIncomingHostChanged, edit) ||
@@ -751,11 +846,7 @@ public sealed partial class OnboardingViewModel : ViewModelBase
             !SetSetupInput(ref outgoingSecurity, value.Smtp.Security, nameof(OutgoingSecurity), OnOutgoingSecurityChanged, edit) ||
             !SetSetupInput(ref selectedAuthenticationKind, value.SupportedAuthentication[0],
                 nameof(SelectedAuthenticationKind), OnSelectedAuthenticationKindChanged, edit)) return false;
-        return NotifySetupProperties(edit, nameof(ProviderNotes), nameof(IsManualServerEntry),
-                nameof(IsManualServerSettingsVisible), nameof(ProviderSelectionStatus), nameof(ProviderSummaryTitle),
-                nameof(ProviderPathSummary), nameof(IsNativeOAuthProvider), nameof(IsRecommendedOAuthActionVisible),
-                nameof(IsManualCredentialEntryVisible), nameof(IsManualConnectActionVisible),
-                nameof(IsSecretEntryVisible), nameof(ConnectAccountLabel)) &&
+        return NotifySetupDerivedPresentationChanged(edit) &&
             NotifyManualServerCardChanged(edit) && NotifyProviderRecoveryGuidanceChanged(edit) &&
             NotifySetupGuideChanged(edit) && SyncSelectedProviderChoice(value.Id, edit) && RefreshProviderDiagnostics(edit);
     }
@@ -763,8 +854,11 @@ public sealed partial class OnboardingViewModel : ViewModelBase
     private bool OnSelectedProviderChoiceChanged(ProviderSetupChoiceViewModel? value, SetupInputEdit edit)
     {
         if (value is null) return OwnsSetupInputEdit(edit);
+        var targetId = string.Equals(value.ProviderId, "gmail", StringComparison.OrdinalIgnoreCase) && !IsGmailOAuthConfigured
+            ? "gmail-imap"
+            : value.ProviderId;
         var provider = ProviderOptions.FirstOrDefault(
-            item => string.Equals(item.Id, value.ProviderId, StringComparison.OrdinalIgnoreCase));
+            item => string.Equals(item.Id, targetId, StringComparison.OrdinalIgnoreCase));
         if (provider is null) return OwnsSetupInputEdit(edit);
         if (!SetSetupInput(ref selectedProvider, provider, nameof(SelectedProvider), OnSelectedProviderChanged, edit)) return false;
         return !value.IsManualSetup || SetSetupInput(ref isAdvancedServerSettingsOpen, true,
@@ -772,8 +866,10 @@ public sealed partial class OnboardingViewModel : ViewModelBase
     }
 
     private bool OnSelectedAuthenticationKindChanged(MailAuthenticationKind value, SetupInputEdit edit) =>
-        NotifySetupProperties(edit, nameof(SecretWatermark), nameof(AuthenticationChoiceLabel),
-            nameof(CredentialHelpText), nameof(ProviderPathSummary)) &&
+        NotifySetupProperties(edit, nameof(SecretWatermark), nameof(QuickStartPasswordPlaceholder),
+            nameof(AuthenticationChoiceLabel), nameof(CredentialHelpText), nameof(ProviderPathSummary),
+            nameof(HasExternalAppPasswordGuide), nameof(ExternalAppPasswordButtonLabel), nameof(ExternalAppPasswordButtonText),
+            nameof(ExternalAppPasswordUrl), nameof(DetectedMailServiceBadge)) &&
         NotifyProviderRecoveryGuidanceChanged(edit) && NotifySetupGuideChanged(edit) && RefreshProviderDiagnostics(edit);
 
     private bool OnEmailAddressChanged(string value, SetupInputEdit edit)
@@ -781,11 +877,12 @@ public sealed partial class OnboardingViewModel : ViewModelBase
         if (!SyncCredentialUserName(value, edit) ||
             !NotifySetupProperties(edit, nameof(HasUsableEmailAddress), nameof(IsProviderSelectionVisible),
                 nameof(IsProviderChoiceCardsVisible), nameof(IsCredentialEntryVisible),
-                nameof(IsRecommendedOAuthActionVisible), nameof(IsManualCredentialEntryVisible),
-                nameof(IsManualConnectActionVisible), nameof(IsSecretEntryVisible),
-                nameof(IsSetupRecommendationVisible), nameof(IsAuthenticationSummaryVisible),
-                nameof(IsAuthenticationOptionsVisible), nameof(ProviderSupportSummary),
-                nameof(ProviderSelectionStatus), nameof(ProviderSummaryTitle), nameof(ProviderPathSummary)) ||
+                nameof(IsRecommendedOAuthActionVisible), nameof(IsSelectedProviderUnconfiguredOAuthNoticeVisible),
+                nameof(IsManualCredentialEntryVisible), nameof(IsManualConnectActionVisible),
+                nameof(IsSecretEntryVisible), nameof(IsSetupRecommendationVisible),
+                nameof(IsAuthenticationSummaryVisible), nameof(IsAuthenticationOptionsVisible),
+                nameof(ProviderSupportSummary), nameof(ProviderSelectionStatus),
+                nameof(ProviderSummaryTitle), nameof(ProviderPathSummary), nameof(DetectedMailServiceBadge)) ||
             !NotifyProviderRecoveryGuidanceChanged(edit) || !NotifySetupGuideChanged(edit)) return false;
         if (string.IsNullOrWhiteSpace(value) || !value.Contains('@', StringComparison.Ordinal))
         {
@@ -794,24 +891,27 @@ public sealed partial class OnboardingViewModel : ViewModelBase
                     edit: edit, changesInput: false) &&
                 SetSetupInput(ref isProviderDiagnosticsVisible, false, nameof(IsProviderDiagnosticsVisible),
                     OnIsProviderDiagnosticsVisibleChanged, edit, changesInput: false) &&
-                NotifySetupProperties(edit, nameof(IsProviderDiagnosticsPromptVisible), nameof(IsProviderDiagnosticsPanelVisible)) &&
+                NotifySetupProperties(edit, nameof(IsProviderDiagnosticsPromptVisible), nameof(IsProviderDiagnosticsPanelVisible),
+                    nameof(DetectedMailServiceBadge)) &&
                 NotifySetupGuideChanged(edit) && RefreshProviderDiagnostics(edit);
         }
-        var discovery = ProviderProfileResolver.Discover(value);
+        var discovery = ProviderProfileResolver.Discover(value, oauthAvailability);
         var setup = ProviderProfileResolver.Resolve(value);
         var provider = ResolveSetupProvider(discovery, setup);
         if (!SetSetupInput(ref providerRecommendation, BuildProviderRecommendation(discovery, setup, provider),
                 nameof(ProviderRecommendation), edit: edit, changesInput: false)) return false;
-        if (provider is not null && provider != selectedProvider &&
+        if (!preserveExplicitProviderSelection && provider is not null && provider != selectedProvider &&
             !SetSetupInput(ref selectedProvider, provider, nameof(SelectedProvider), OnSelectedProviderChanged, edit)) return false;
         return NotifySetupProperties(edit, nameof(ProviderSelectionStatus), nameof(IsProviderDiagnosticsPromptVisible),
-                nameof(IsProviderDiagnosticsPanelVisible)) && NotifySetupGuideChanged(edit) && RefreshProviderDiagnostics(edit);
+                nameof(IsProviderDiagnosticsPanelVisible), nameof(DetectedMailServiceBadge)) &&
+            NotifySetupGuideChanged(edit) && RefreshProviderDiagnostics(edit);
     }
 
     private bool OnIsAdvancedServerSettingsOpenChanged(bool value, SetupInputEdit edit) =>
         NotifySetupProperties(edit, nameof(IsProviderSelectionVisible), nameof(IsProviderChoiceCardsVisible),
             nameof(IsCredentialEntryVisible), nameof(IsRecommendedOAuthActionVisible),
-            nameof(IsManualCredentialEntryVisible), nameof(IsManualConnectActionVisible), nameof(IsSecretEntryVisible),
+            nameof(IsSelectedProviderUnconfiguredOAuthNoticeVisible), nameof(IsManualCredentialEntryVisible),
+            nameof(IsManualConnectActionVisible), nameof(IsSecretEntryVisible),
             nameof(IsSetupRecommendationVisible), nameof(IsAuthenticationSummaryVisible),
             nameof(IsAuthenticationOptionsVisible), nameof(IsManualServerSettingsVisible), nameof(ProviderPathSummary)) &&
         NotifyManualServerCardChanged(edit) && NotifyProviderRecoveryGuidanceChanged(edit) && NotifySetupGuideChanged(edit);
@@ -921,8 +1021,11 @@ public sealed partial class OnboardingViewModel : ViewModelBase
     private bool SyncSelectedProviderChoice(string providerId, SetupInputEdit? edit = null)
     {
         edit ??= CaptureSetupInputEdit();
+        var mappedId = string.Equals(providerId, "gmail-imap", StringComparison.OrdinalIgnoreCase) && !IsGmailOAuthConfigured
+            ? "gmail"
+            : providerId;
         var choice = ProviderChoiceCards.FirstOrDefault(
-            item => string.Equals(item.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
+            item => string.Equals(item.ProviderId, mappedId, StringComparison.OrdinalIgnoreCase));
         if (choice == selectedProviderChoice) return OwnsSetupInputEdit(edit);
         // The original automatic card synchronization does not select the
         // provider again. Public card edits still run their normal hook.

@@ -213,8 +213,12 @@ public static class ProviderSetupDiagnostics
         {
             return new ProviderDiagnosticItem(
                 "App-password guidance",
-                ProviderDiagnosticSeverity.Warning,
-                "Gmail over IMAP should be treated as fallback only; native Gmail OAuth is the production path.");
+                request.AuthenticationKind == MailAuthenticationKind.AppPassword
+                    ? ProviderDiagnosticSeverity.Pass
+                    : ProviderDiagnosticSeverity.Warning,
+                request.AuthenticationKind == MailAuthenticationKind.AppPassword
+                    ? "Gmail App Password connects directly over encrypted IMAP (SSL/TLS) and SMTP (STARTTLS)."
+                    : "Choose App password when connecting Gmail over IMAP/SMTP.");
         }
 
         if (providerId is "outlook-imap" or "godaddy-microsoft-365")

@@ -118,12 +118,20 @@ public static class ProviderProfileResolver
             Notes: "Enter custom IMAP, SMTP, and optional POP3 settings. Tapal will still sync through the same local store and queued operation path.");
     }
 
-    public static ProviderDiscoveryResult Discover(string emailAddressOrDomain)
+    public static ProviderDiscoveryResult Discover(string emailAddressOrDomain) =>
+        Discover(emailAddressOrDomain, oauthAvailability: null);
+
+    public static ProviderDiscoveryResult Discover(
+        string emailAddressOrDomain,
+        IOAuthProviderAvailability? oauthAvailability)
     {
         var domain = ExtractDomain(emailAddressOrDomain);
         if (domain is "gmail.com" or "googlemail.com")
         {
-            return SupportedProviders.Single(provider => provider.Id == "gmail");
+            var gmailProfileId = oauthAvailability is not null && !oauthAvailability.IsProviderConfigured("gmail")
+                ? "gmail-imap"
+                : "gmail";
+            return SupportedProviders.Single(provider => provider.Id == gmailProfileId);
         }
 
         if (domain is "outlook.com" or "hotmail.com" or "live.com" or "msn.com")

@@ -1043,8 +1043,14 @@ public sealed partial class MainWindowViewModel
 
     private bool StartOnboardingCore(OnboardingOperation original)
     {
+        if (HasActiveOnboardingLocalReviewRequest)
+        {
+            return false;
+        }
+
+        ResetQuickStartUiState();
         OnboardingFlowStep = Innvt.Framework.Avalonia.Controls.InnvtOnboardingStep.Welcome;
-        return !HasActiveOnboardingLocalReviewRequest && SetOnboardingStepOwned(original, 0) && SetOnboardingStateOwned(original, OnboardingState.Active) &&
+        return SetOnboardingStepOwned(original, 0) && SetOnboardingStateOwned(original, OnboardingState.Active) &&
             SetOnboardingNavigationOwned(original, ref isOnboardingOpen, true, nameof(IsOnboardingOpen)) && RestoreWelcomeOpacityOwned(original);
     }
 
@@ -1070,17 +1076,30 @@ public sealed partial class MainWindowViewModel
             (targetStep != 0 || RestoreWelcomeOpacityOwned(original));
     }
 
-    private bool AddMailAccountCore(OnboardingOperation original) =>
-        !HasActiveOnboardingLocalReviewRequest && SetOnboardingStepOwned(original, Math.Min(1, OnboardingSteps.Length - 1)) &&
-        SetOnboardingStateOwned(original, OnboardingState.Active) &&
-        SetOnboardingNavigationOwned(original, ref isOnboardingOpen, true, nameof(IsOnboardingOpen)) &&
-        PublishOnboardingHeadline(original, "Add account");
+    private bool AddMailAccountCore(OnboardingOperation original)
+    {
+        if (HasActiveOnboardingLocalReviewRequest)
+        {
+            return false;
+        }
+
+        if (!IsFirstRunOnboardingActive)
+        {
+            ShowSettingsSection(SettingsSectionAccounts);
+            original.HeadlineRevision = Interlocked.Read(ref forwardStatusAssignmentVersion);
+            return PublishOnboardingHeadline(original, "Connect mail");
+        }
+
+        ResetQuickStartUiState();
+        OnboardingFlowStep = Innvt.Framework.Avalonia.Controls.InnvtOnboardingStep.ProductQuickStart;
+        return PublishOnboardingHeadline(original, "Add account");
+    }
 
     private bool AddMailAccountWithFeedback(string? feedback = null) =>
         RunSynchronousOnboardingAction(AddMailAccountCore, feedback);
 
     private bool SelectOnboardingProviderOwned(OnboardingOperation original,
-        ProviderProfile provider, ProviderSetupChoiceViewModel? choice, string statusName)
+        ProviderProfile provider, ProviderSetupChoiceViewModel? choice, string statusName, bool preserveProvider = false)
     {
         if (!OwnsOnboardingSource(original)) return false;
         original.RequiresSetupPresentation = true;
@@ -1094,7 +1113,7 @@ public sealed partial class MainWindowViewModel
                         // setter, recorded BEFORE its callback boundary.
                         original.InputRevision = input;
                         original.SetupPresentationRevision = presentation;
-                    })) return false;
+                    }, preserveProvider)) return false;
         }
         finally { original.SelectingProvider = false; }
         return OwnsOnboardingSource(original) && ReferenceEquals(Onboarding.SelectedProvider, provider) &&
@@ -1304,6 +1323,7 @@ public sealed partial class MainWindowViewModel
             }
             ConfirmFullPrivacySave(originalPrivacy);
             CompleteWave33OnboardingGate();
+            ResetQuickStartUiState();
             if (!OwnsOnboardingSource(original) ||
                 !PublishFullPrivacySave(originalPrivacy, () => OwnsOnboardingSource(original))) return false;
             if (!SetOnboardingStateOwned(original, OnboardingState.Completed) ||

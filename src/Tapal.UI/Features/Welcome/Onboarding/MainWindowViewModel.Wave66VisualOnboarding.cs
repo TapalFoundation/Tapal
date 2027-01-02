@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Tapal Foundation contributors.
 
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Innvt.Framework.Abstractions.Lifecycle;
 using Innvt.Framework.Abstractions.Onboarding;
@@ -11,12 +12,16 @@ using Tapal.App.Diagnostics;
 using Tapal.App.Services;
 using Tapal.Data.Store;
 using Tapal.Data.Store.Sqlite;
+using Tapal.Providers.ImapSmtp.Configuration;
 
 namespace Tapal.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
     private InnvtOnboardingStep onboardingFlowStep = InnvtOnboardingStep.Welcome;
+    private string? selectedQuickStartProviderId;
+    private bool isQuickStartPasswordRevealed;
+    private bool isQuickStartServerSettingsExpanded;
     private InnvtBackupProvider selectedBackupProvider = InnvtBackupProvider.LocalOnly;
     private string? backupCustomPath;
     private InnvtBackupCadence selectedBackupCadence = InnvtBackupCadence.Daily;
@@ -41,7 +46,185 @@ public sealed partial class MainWindowViewModel
     public InnvtOnboardingStep OnboardingFlowStep
     {
         get => onboardingFlowStep;
-        set => SetProperty(ref onboardingFlowStep, value);
+        set
+        {
+            if (SetProperty(ref onboardingFlowStep, value))
+            {
+                if (value != InnvtOnboardingStep.ProductQuickStart && selectedQuickStartProviderId is not null)
+                {
+                    ResetQuickStartUiState();
+                }
+                else
+                {
+                    NotifyQuickStartPresentationChanged();
+                }
+            }
+        }
+    }
+
+    public string? SelectedQuickStartProviderId
+    {
+        get => selectedQuickStartProviderId;
+        private set
+        {
+            if (SetProperty(ref selectedQuickStartProviderId, value))
+            {
+                NotifyQuickStartPresentationChanged();
+            }
+        }
+    }
+
+    public bool IsOnboardingQuickStartPickerVisible => selectedQuickStartProviderId is null;
+
+    public bool IsOnboardingQuickStartFormVisible => selectedQuickStartProviderId is not null;
+
+    public bool IsQuickStartOtherEmailSelected =>
+        string.Equals(selectedQuickStartProviderId, "custom-imap-smtp", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsQuickStartPasswordRevealed
+    {
+        get => isQuickStartPasswordRevealed;
+        set
+        {
+            if (SetProperty(ref isQuickStartPasswordRevealed, value))
+            {
+                OnPropertyChanged(nameof(OnboardingSecretPasswordChar));
+                OnPropertyChanged(nameof(OnboardingPasswordToggleLabel));
+            }
+        }
+    }
+
+    public char OnboardingSecretPasswordChar => isQuickStartPasswordRevealed ? '\0' : '*';
+
+    public string OnboardingPasswordToggleLabel => isQuickStartPasswordRevealed ? "Hide" : "Show";
+
+    public bool IsQuickStartServerSettingsExpanded
+    {
+        get => isQuickStartServerSettingsExpanded;
+        set => SetProperty(ref isQuickStartServerSettingsExpanded, value);
+    }
+
+    public bool HasQuickStartDetectedBadge =>
+        IsOnboardingQuickStartFormVisible &&
+        ((IsQuickStartOtherEmailSelected && Onboarding.HasUsableEmailAddress) ||
+         (string.Equals(selectedQuickStartProviderId, "gmail", StringComparison.OrdinalIgnoreCase) &&
+          string.Equals(Onboarding.SelectedProvider.Id, "gmail-imap", StringComparison.OrdinalIgnoreCase)));
+
+    public string QuickStartDetectedBadgeText =>
+        string.Equals(selectedQuickStartProviderId, "gmail", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(Onboarding.SelectedProvider.Id, "gmail-imap", StringComparison.OrdinalIgnoreCase)
+            ? "App Password"
+            : Onboarding.DetectedMailServiceBadge;
+
+    public bool IsQuickStartOAuthPrimaryVisible =>
+        IsOnboardingQuickStartFormVisible &&
+        Onboarding.IsNativeOAuthProvider &&
+        Onboarding.IsSelectedProviderNativeOAuthConfigured;
+
+    public bool IsQuickStartCredentialFormVisible =>
+        IsOnboardingQuickStartFormVisible &&
+        !Onboarding.IsSelectedProviderUnconfiguredOAuthNoticeVisible;
+
+    public bool IsQuickStartSecretFieldVisible =>
+        IsOnboardingQuickStartFormVisible &&
+        !Onboarding.IsNativeOAuthProvider;
+
+    public bool HasAccountSetupStatusMessage =>
+        !string.IsNullOrWhiteSpace(AccountSetupStatus) &&
+        !IsAccountSetupRecoveryVisible;
+
+    public string OnboardingQuickStartTitle => selectedQuickStartProviderId switch
+    {
+        "gmail" => "Connect Gmail",
+        "icloud" => "Connect iCloud Mail",
+        "microsoft-graph" => "Connect Outlook / Microsoft 365",
+        "custom-imap-smtp" => "Connect another account",
+        _ => "Connect your email"
+    };
+
+    public string OnboardingQuickStartSubtitle => selectedQuickStartProviderId switch
+    {
+        "gmail" when string.Equals(Onboarding.SelectedProvider.Id, "gmail-imap", StringComparison.OrdinalIgnoreCase) =>
+            "Enter your Gmail address and a 16-character Google App Password (requires Google 2-Step Verification).",
+        "gmail" =>
+            "Sign in with Google in your browser — your Google password stays with Google.",
+        "icloud" =>
+            "Enter your Apple Account email and an App-Specific Password from account.apple.com.",
+        "microsoft-graph" when Onboarding.IsMicrosoftOAuthConfigured =>
+            "Sign in securely with Microsoft in your browser.",
+        "microsoft-graph" =>
+            "Microsoft sign-in will be enabled once Microsoft app credentials are configured for this build.",
+        "custom-imap-smtp" =>
+            "Enter your email and password. Known hosts are detected automatically.",
+        _ => "Add your first account now, or open Tapal and set it up anytime."
+    };
+
+    private void InitializeQuickStartOnboardingSubscriptions()
+    {
+        Onboarding.PropertyChanged += OnOnboardingQuickStartInputPropertyChanged;
+        PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(AccountSetupStatus) or nameof(IsAccountSetupRecoveryVisible))
+            {
+                OnPropertyChanged(nameof(HasAccountSetupStatusMessage));
+            }
+        };
+    }
+
+    private void OnOnboardingQuickStartInputPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is nameof(OnboardingViewModel.SelectedProvider) or
+            nameof(OnboardingViewModel.HasUsableEmailAddress) or
+            nameof(OnboardingViewModel.IsManualServerEntry) or
+            nameof(OnboardingViewModel.IsNativeOAuthProvider) or
+            nameof(OnboardingViewModel.IsSelectedProviderNativeOAuthConfigured) or
+            nameof(OnboardingViewModel.IsSelectedProviderUnconfiguredOAuthNoticeVisible) or
+            nameof(OnboardingViewModel.DetectedMailServiceBadge) or
+            nameof(OnboardingViewModel.SelectedAuthenticationKind))
+        {
+            if (IsQuickStartOtherEmailSelected &&
+                Onboarding.HasUsableEmailAddress &&
+                Onboarding.IsManualServerEntry &&
+                !isQuickStartServerSettingsExpanded)
+            {
+                IsQuickStartServerSettingsExpanded = true;
+            }
+            else if (IsQuickStartOtherEmailSelected &&
+                     Onboarding.HasUsableEmailAddress &&
+                     !Onboarding.IsManualServerEntry &&
+                     args.PropertyName == nameof(OnboardingViewModel.SelectedProvider))
+            {
+                IsQuickStartServerSettingsExpanded = false;
+            }
+
+            NotifyQuickStartPresentationChanged();
+        }
+    }
+
+    private void NotifyQuickStartPresentationChanged()
+    {
+        OnPropertyChanged(nameof(IsOnboardingQuickStartPickerVisible));
+        OnPropertyChanged(nameof(IsOnboardingQuickStartFormVisible));
+        OnPropertyChanged(nameof(IsQuickStartOtherEmailSelected));
+        OnPropertyChanged(nameof(HasQuickStartDetectedBadge));
+        OnPropertyChanged(nameof(QuickStartDetectedBadgeText));
+        OnPropertyChanged(nameof(IsQuickStartOAuthPrimaryVisible));
+        OnPropertyChanged(nameof(IsQuickStartCredentialFormVisible));
+        OnPropertyChanged(nameof(IsQuickStartSecretFieldVisible));
+        OnPropertyChanged(nameof(OnboardingQuickStartTitle));
+        OnPropertyChanged(nameof(OnboardingQuickStartSubtitle));
+        OnPropertyChanged(nameof(HasAccountSetupStatusMessage));
+    }
+
+    private void ResetQuickStartUiState()
+    {
+        SelectedQuickStartProviderId = null;
+        IsQuickStartPasswordRevealed = false;
+        IsQuickStartServerSettingsExpanded = false;
+        Onboarding.SetQuickStartProviderLock(false);
+        Onboarding.IsAdvancedServerSettingsOpen = false;
+        ClearAccountSetupRecovery();
+        AccountSetupStatus = string.Empty;
     }
 
     public IReadOnlyList<InnvtOnboardingStoryItem> OnboardingStoryItems =>
@@ -586,32 +769,87 @@ public sealed partial class MainWindowViewModel
     {
         TryPersistStep2BackupPreference();
 
-        var targetId = string.IsNullOrWhiteSpace(providerId) ? null : providerId.Trim();
-        var profile = targetId is null
-            ? null
-            : Onboarding.ProviderOptions.FirstOrDefault(p =>
-                string.Equals(p.Id, targetId, StringComparison.OrdinalIgnoreCase));
-        var card = targetId is null
-            ? null
-            : Onboarding.ProviderChoiceCards.FirstOrDefault(c =>
-                string.Equals(c.ProviderId, targetId, StringComparison.OrdinalIgnoreCase));
+        var requestedId = string.IsNullOrWhiteSpace(providerId)
+            ? "custom-imap-smtp"
+            : providerId.Trim().ToLowerInvariant();
+        var effectiveProfileId = requestedId switch
+        {
+            "gmail" => Onboarding.IsGmailOAuthConfigured ? "gmail" : "gmail-imap",
+            _ => requestedId
+        };
+        var profile = ResolveQuickStartProfile(effectiveProfileId);
+        var card = Onboarding.ProviderChoiceCards.FirstOrDefault(c =>
+            string.Equals(c.ProviderId, requestedId, StringComparison.OrdinalIgnoreCase));
+
+        OnboardingFlowStep = InnvtOnboardingStep.ProductQuickStart;
+        ClearAccountSetupRecovery();
+        AccountSetupStatus = string.Empty;
+        IsQuickStartPasswordRevealed = false;
+        Onboarding.IsAdvancedServerSettingsOpen = false;
 
         _ = RunSynchronousOnboardingAction(original =>
         {
-            if (!GetStartedCore(original))
-            {
-                return false;
-            }
-
             if (profile is null)
             {
                 return true;
             }
 
+            var lockProvider = requestedId is "gmail" or "icloud" or "microsoft-graph";
             var display = card?.Title ?? profile.DisplayName;
-            return SelectOnboardingProviderOwned(original, profile, card, display);
+            return SelectOnboardingProviderOwned(original, profile, card, display, preserveProvider: lockProvider);
         }, "Guided setup started");
+
+        SelectedQuickStartProviderId = requestedId;
+        IsQuickStartServerSettingsExpanded = IsQuickStartOtherEmailSelected &&
+            Onboarding.HasUsableEmailAddress && Onboarding.IsManualServerEntry;
     }
+
+    [RelayCommand]
+    private void BackToQuickStartProviders()
+    {
+        ResetQuickStartUiState();
+        OnboardingFlowStep = InnvtOnboardingStep.ProductQuickStart;
+        StatusText = "Choose a mail service";
+    }
+
+    [RelayCommand]
+    private void ToggleQuickStartPasswordVisibility() =>
+        IsQuickStartPasswordRevealed = !IsQuickStartPasswordRevealed;
+
+    [RelayCommand]
+    private void SwitchGmailToAppPassword()
+    {
+        var profile = ResolveQuickStartProfile("gmail-imap");
+        if (profile is null)
+        {
+            return;
+        }
+
+        ClearAccountSetupRecovery();
+        AccountSetupStatus = string.Empty;
+        var card = Onboarding.ProviderChoiceCards.FirstOrDefault(c =>
+            string.Equals(c.ProviderId, "gmail", StringComparison.OrdinalIgnoreCase));
+        _ = RunSynchronousOnboardingAction(
+            original => SelectOnboardingProviderOwned(original, profile, card, "Gmail", preserveProvider: true),
+            "Gmail App Password setup");
+        NotifyQuickStartPresentationChanged();
+    }
+
+    [RelayCommand]
+    private async Task OpenAppPasswordGuideAsync()
+    {
+        var url = Onboarding.ExternalAppPasswordUrl;
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return;
+        }
+
+        await platformServices.OpenExternalUriAsync(uri, CancellationToken.None);
+    }
+
+    private ProviderProfile? ResolveQuickStartProfile(string profileId) =>
+        Onboarding.ProviderOptions.FirstOrDefault(p =>
+            string.Equals(p.Id, profileId, StringComparison.OrdinalIgnoreCase));
 
     [RelayCommand]
     private void DismissWhatsNew()

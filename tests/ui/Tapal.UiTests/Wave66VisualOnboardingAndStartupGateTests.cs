@@ -50,7 +50,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 platform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.8");
+                "0.5.9");
 
             var legacyPath = Path.Combine(platform.Paths.ConfigDirectory, "onboarding-state.json");
             File.WriteAllText(
@@ -243,7 +243,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(vm.IsMailWorkspaceVisible);
             Assert.True(vm.IsWhatsNewDialogOpen);
             Assert.Equal(InnvtStartupStage.WhatsNew, vm.ActiveStartupStage);
-            Assert.Equal("0.5.8", vm.CurrentWhatsNewRelease.AppVersion);
+            Assert.Equal("0.5.9", vm.CurrentWhatsNewRelease.AppVersion);
             Assert.Equal(3, vm.CurrentWhatsNewRelease.Highlights.Count);
 
             await vm.InitializeAsync();
@@ -258,7 +258,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
 
             var nextGate = new TapalOnboardingGateService(fixture.Platform);
-            Assert.Equal("0.5.8", nextGate.CurrentState.LastSeenAppVersion);
+            Assert.Equal("0.5.9", nextGate.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WorkspaceReady, nextGate.EvaluateStartupRoute());
 
             vm.ShowWhatsNewCommand.Execute(null);
@@ -429,11 +429,13 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
     }
 
     [Theory]
-    [InlineData("gmail")]
-    [InlineData("icloud")]
-    [InlineData("microsoft-graph")]
-    [InlineData("custom-imap-smtp")]
-    public async Task StartQuickProviderSetupCommand_OpensSetupWithMatchingProviderPreselected(string providerId)
+    [InlineData("gmail", "gmail-imap")]
+    [InlineData("icloud", "icloud")]
+    [InlineData("microsoft-graph", "microsoft-graph")]
+    [InlineData("custom-imap-smtp", "custom-imap-smtp")]
+    public async Task StartQuickProviderSetupCommand_OpensInlineStep3BWithMatchingProviderAndCleanBackToPicker(
+        string requestedProviderId,
+        string expectedProviderId)
     {
         await using var fixture = await Wave66TestFixture.CreateAsync();
 
@@ -442,11 +444,22 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             var vm = fixture.ViewModel;
             await vm.InitializeAsync();
 
-            vm.StartQuickProviderSetupCommand.Execute(providerId);
+            vm.StartQuickProviderSetupCommand.Execute(requestedProviderId);
 
-            Assert.True(vm.IsOnboardingSetupStep);
+            Assert.True(vm.IsOnboardingWizardOpen);
+            Assert.Equal(InnvtOnboardingStep.ProductQuickStart, vm.OnboardingFlowStep);
+            Assert.True(vm.IsOnboardingQuickStartFormVisible);
+            Assert.False(vm.IsOnboardingQuickStartPickerVisible);
+            Assert.False(vm.IsOnboardingSetupStep);
             Assert.NotNull(vm.Onboarding.SelectedProvider);
-            Assert.Equal(providerId, vm.Onboarding.SelectedProvider!.Id);
+            Assert.Equal(expectedProviderId, vm.Onboarding.SelectedProvider!.Id);
+
+            vm.BackToQuickStartProvidersCommand.Execute(null);
+
+            Assert.True(vm.IsOnboardingWizardOpen);
+            Assert.Equal(InnvtOnboardingStep.ProductQuickStart, vm.OnboardingFlowStep);
+            Assert.True(vm.IsOnboardingQuickStartPickerVisible);
+            Assert.False(vm.IsOnboardingQuickStartFormVisible);
         });
     }
 
@@ -491,7 +504,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtBackupProvider.CustomFolder, completed.BackupProvider);
             Assert.Equal(customFolder, completed.BackupCustomPath);
             Assert.Equal(InnvtBackupCadence.Weekly, completed.BackupCadence);
-            Assert.Equal("0.5.8", completed.LastSeenAppVersion);
+            Assert.Equal("0.5.9", completed.LastSeenAppVersion);
             AssertFileMode0600OnUnix(v1Path);
 
             await gate.WriteBackupManifestAsync(customFolder, CancellationToken.None);
@@ -501,7 +514,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(InnvtBackupLocationResolver.TryParseManifestJson(manifestJson, out var parsedManifest));
             Assert.NotNull(parsedManifest);
             Assert.Equal("com.tapal.app", parsedManifest!.ApplicationId);
-            Assert.Equal("0.5.8", parsedManifest.AppVersion);
+            Assert.Equal("0.5.9", parsedManifest.AppVersion);
             Assert.Equal(InnvtBackupProvider.CustomFolder, parsedManifest.Provider);
             Assert.Equal(InnvtBackupCadence.Weekly, parsedManifest.Cadence);
 
@@ -632,7 +645,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 seedPlatform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.8");
+                "0.5.9");
             var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
                 new TapalStoreOptions(
                     Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db"),
@@ -734,7 +747,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 seedPlatform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.8");
+                "0.5.9");
             var dbPath = Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db");
             var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
                 new TapalStoreOptions(
@@ -762,7 +775,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 {
                     schemaVersion = 1,
                     applicationId = "com.tapal.app",
-                    appVersion = "0.5.8",
+                    appVersion = "0.5.9",
                     targetSchemaVersion = 123,
                     plaintextSha384 = sha384,
                     snapshotFileName,

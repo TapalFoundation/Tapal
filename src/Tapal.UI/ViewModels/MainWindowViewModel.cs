@@ -979,7 +979,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         ITapalDavCapabilityPolicy? davCapabilityPolicy = null,
         IGraphSelectedMessageWebRouteClient? graphWebRouteClient = null,
         TapalOnboardingGateService? onboardingGateService = null,
-        TapalBackupMigrationService? backupMigrationService = null)
+        TapalBackupMigrationService? backupMigrationService = null,
+        IOAuthProviderAvailability? oauthProviderAvailability = null)
     {
         if (statusPresentationActor is not null && !statusPresentationActor.IsCurrentActor)
             throw new StatusPresentationAffinityException();
@@ -1063,6 +1064,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         this.replyDeadlineUnfinishedWorkService = replyDeadlineUnfinishedWorkService;
         this.assistantGatewayClient = assistantGatewayClient;
         this.communicationsAiService = communicationsAiService;
+        Onboarding = new OnboardingViewModel(oauthProviderAvailability);
+        InitializeQuickStartOnboardingSubscriptions();
         Folders = new(folderRows);
         InitializeSettingsIdentityRecoveryOwnership();
         composerRecoveryAttachmentConsumer = composerRecoveryService?.BindActualAttachmentConsumer(this);
@@ -1501,7 +1504,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
 
     public CalendarEditorViewModel CalendarEditor { get; } = new();
 
-    public OnboardingViewModel Onboarding { get; } = new();
+    public OnboardingViewModel Onboarding { get; }
 
     public MailClientSettingsViewModel ClientSettings { get; } = new();
 
@@ -21587,11 +21590,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         if (capability is null || !OwnsOnboardingSource(original)) return false;
         var canStart = capability.CanStartSetup;
         var displayName = capability.DisplayName;
-        var providerId = capability.SetupProviderId;
+        var providerId = string.Equals(capability.SetupProviderId, "gmail", StringComparison.OrdinalIgnoreCase) &&
+                         !Onboarding.IsGmailOAuthConfigured
+            ? "gmail-imap"
+            : capability.SetupProviderId;
         var provider = Onboarding.ProviderOptions.FirstOrDefault(item =>
             string.Equals(item.Id, providerId, StringComparison.OrdinalIgnoreCase));
+        var cardId = string.Equals(providerId, "gmail-imap", StringComparison.OrdinalIgnoreCase) &&
+                     !Onboarding.IsGmailOAuthConfigured
+            ? "gmail"
+            : provider?.Id;
         var choice = provider is null ? null : Onboarding.ProviderChoiceCards.FirstOrDefault(item =>
-            string.Equals(item.ProviderId, provider.Id, StringComparison.OrdinalIgnoreCase));
+            string.Equals(item.ProviderId, cardId, StringComparison.OrdinalIgnoreCase));
         var statusName = choice?.Title ?? provider?.DisplayName;
         if (!canStart) return PublishOnboardingHeadline(original, $"{displayName} setup is not available yet");
         if (!AddMailAccountCore(original)) return false;
@@ -24844,7 +24854,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
     [RelayCommand]
     private void ReviewAccountSetup()
     {
-        Onboarding.IsAdvancedServerSettingsOpen = true;
+        if (IsOnboardingWizardOpen && IsOnboardingQuickStartFormVisible)
+        {
+            if (IsQuickStartOtherEmailSelected)
+            {
+                IsQuickStartServerSettingsExpanded = true;
+            }
+            else if (string.Equals(Onboarding.SelectedProvider.Id, "gmail", StringComparison.OrdinalIgnoreCase) &&
+                     !Onboarding.IsGmailOAuthConfigured)
+            {
+                SwitchGmailToAppPassword();
+            }
+        }
+        else
+        {
+            Onboarding.IsAdvancedServerSettingsOpen = true;
+        }
+
         AccountSetupStatus = "Review the mail service and sign-in method, then try again when the details look right.";
         StatusText = "Reviewing account setup";
     }

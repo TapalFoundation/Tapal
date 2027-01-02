@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Tapal.Core.Contracts;
 using Tapal.Core.Domain;
 
 namespace Tapal.Providers.OAuth;
@@ -14,9 +15,12 @@ public sealed record OAuthProviderRegistration(
     IReadOnlyDictionary<string, string> AuthorizationParameters,
     bool RequiresRefreshToken);
 
-public interface IOAuthProviderRegistrationSource
+public interface IOAuthProviderRegistrationSource : IOAuthProviderAvailability
 {
     bool TryGetRegistration(string providerId, out OAuthProviderRegistration registration);
+
+    bool IOAuthProviderAvailability.IsProviderConfigured(string providerId) =>
+        TryGetRegistration(providerId, out _);
 }
 
 public sealed class EnvironmentOAuthProviderRegistrationSource : IOAuthProviderRegistrationSource
@@ -69,6 +73,9 @@ public sealed class EnvironmentOAuthProviderRegistrationSource : IOAuthProviderR
 
     public bool TryGetRegistration(string providerId, out OAuthProviderRegistration registration) =>
         registrations.TryGetValue(providerId, out registration!);
+
+    public bool IsProviderConfigured(string providerId) =>
+        TryGetRegistration(providerId, out _);
 
     private static string? ReadConfigurationValue(string name)
     {

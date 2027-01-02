@@ -88,7 +88,7 @@ public sealed record ReleaseReadinessReport(
 
 public static class TapalReleasePlan
 {
-    public const string ProductVersion = "0.5.8";
+    public const string ProductVersion = "0.5.9";
 
     // Current desktop release candidates. Mobile distribution is governed by
     // the Android and Apple release trains, not this desktop package list.

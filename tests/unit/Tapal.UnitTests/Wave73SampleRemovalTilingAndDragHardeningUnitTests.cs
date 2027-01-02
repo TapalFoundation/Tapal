@@ -16,8 +16,8 @@ public sealed class Wave73SampleRemovalTilingAndDragHardeningUnitTests
     [Fact]
     public void Wave73_Version058_Wave381Lockstep_And_TilingSafeDefaults_Hold()
     {
-        Assert.Equal("0.5.8", ProductionDefaults.ProductVersion);
-        Assert.Equal("0.5.8", TapalReleasePlan.ProductVersion);
+        Assert.Equal("0.5.9", ProductionDefaults.ProductVersion);
+        Assert.Equal("0.5.9", TapalReleasePlan.ProductVersion);
 
         var repoRoot = RepositoryRoot();
         var publicSourceJson = Path.Combine(repoRoot, "scripts", "public-source.json");
