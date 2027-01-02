@@ -664,24 +664,24 @@ public sealed class TapalOnboardingGateService
         var version = NormalizeVersion(appVersion) ?? CurrentAppVersion;
         return new InnvtWhatsNewRelease(
             appVersion: version,
-            headline: "Crisp onboarding navigation and verified live backup switching across devices and drives.",
+            headline: "Native macOS window tiling, calmer workspace onboarding, and rock-solid Back navigation.",
             highlights:
             [
                 new InnvtWhatsNewHighlight(
+                    "settings",
+                    "macOS Window Manager & Sequoia Tiling",
+                    "Resize, split, and tile Tapal cleanly with Rectangle, Raycast, Magnet, BetterSnapTool, and native macOS Sequoia shortcuts."),
+                new InnvtWhatsNewHighlight(
+                    "sparkles",
+                    "Focused Workspace Onboarding",
+                    "Streamlined setup puts Gmail, iCloud Mail, Outlook, IMAP, and direct host connection front and center without sample-mail clutter."),
+                new InnvtWhatsNewHighlight(
                     "chevron-left",
-                    "Balanced Onboarding Back & Skip Actions",
-                    "Clean split-footer Back, Set up later, and Continue controls across setup steps and responsive window widths."),
-                new InnvtWhatsNewHighlight(
-                    "save",
-                    "Live Encrypted Backup Destination Switching",
-                    "Move or keep encrypted snapshots across This Device Only, iCloud Drive, Google Drive, OneDrive, or custom drives with free-space and conflict checks."),
-                new InnvtWhatsNewHighlight(
-                    "shield",
-                    "Verified Checksums & Crash-Safe Recovery",
-                    "Every destination switch flushes SQLCipher WAL frames, verifies SHA-256 and database integrity before committing, and rolls back interrupted moves cleanly.")
+                    "Responsive Overlay Drag & Back Navigation",
+                    "Hardened onboarding drag hit-testing and Back transitions so stepping back between workspace setup and account connection stays instant.")
             ],
             technicalReleaseNotes:
-                $"Tapal v{version} adopts Innvt Framework Wave 38 (balanced split Back/Continue onboarding footer, InnvtBackupDestinationMigrationCoordinator, SQLCipher WAL-checkpointed consistent snapshots via IBackupSnapshotTransferAdapter, InnvtBackupDestinationSettingsView + InnvtBackupMigrationSheet 3-way conflict modal, and crash-safe startup migration recovery on .NET 10.0.405).");
+                $"Tapal v{version} adopts Innvt Framework Wave 38.1 (InnvtNativeSurfaceElement AX window-root forwarding, InnvtWindowChrome.ApplyDesktopWindowDefaults with 480x480 tiling floor, and hardened InnvtOverlayDragHelper visual-tree bounds), removes legacy sample-mail walkthrough scaffolding, and stabilizes onboarding Back navigation on .NET 10.0.405.");
     }
 
     private static void MigrateLegacyCompletedStateIfNeeded(

@@ -1511,15 +1511,16 @@ public partial class App : Avalonia.Application
         {
             Title = "Tapal",
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            CanResize = true,
-            Width = 1440,
-            Height = 900,
-            MinWidth = 1180,
-            MinHeight = 760,
             Content = mainView,
         };
         InnvtWindowChrome.SetEnableUnifiedChrome(window, true);
-        InnvtWindowChrome.ApplyForMaterial(window, isSolid: false);
+        InnvtWindowChrome.ApplyDesktopWindowDefaults(
+            window,
+            defaultWidth: 1440d,
+            defaultHeight: 900d,
+            minWidth: InnvtWindowChrome.DefaultTilingSafeMinWidth,
+            minHeight: InnvtWindowChrome.DefaultTilingSafeMinHeight,
+            allowTransparency: true);
 
         using var iconStream = AssetLoader.Open(AppIconUri);
         window.Icon = new WindowIcon(iconStream);

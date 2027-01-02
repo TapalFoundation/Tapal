@@ -1,7 +1,7 @@
 diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/OSX/app.mm
 --- a/native/Avalonia.Native/src/OSX/app.mm
 +++ b/native/Avalonia.Native/src/OSX/app.mm
-@@ -1,6 +1,7348 @@
+@@ -1,6 +1,7276 @@
 +#define __STDC_WANT_LIB_EXT1__ 1
  #include "common.h"
  #include "AvnString.h"
@@ -15,10 +15,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +#include "InnvtNativeSurfaceAbi.mm"
 +
 +static bool s_tapalAccessibilityGetStartedVisible = true;
-+static bool s_tapalAccessibilitySampleWalkthroughVisible = false;
-+static int s_tapalAccessibilitySampleWalkthroughStage = -1;
-+static NSString *s_tapalAccessibilitySampleWalkthroughTitle = @"";
-+static NSString *s_tapalAccessibilitySampleWalkthroughDetail = @"";
 +static bool s_tapalAccessibilitySetupVisible = false;
 +static bool s_tapalAccessibilityAccountSetupVisible = false;
 +static bool s_tapalAccessibilityHomeVisible = false;
@@ -2858,18 +2854,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +    if (_heldRulesActionToken != nil &&
 +        ![_heldRulesActionToken isEqualToString:s_tapalAccessibilityRulesHeldActionToken])
 +        return NO;
-+    if ([_actionId hasPrefix:@"sample-walkthrough-"])
-+    {
-+        if (!s_tapalAccessibilitySampleWalkthroughVisible) return NO;
-+        if ([_actionId isEqualToString:@"sample-walkthrough-summary"] ||
-+            [_actionId isEqualToString:@"sample-walkthrough-close"]) return YES;
-+        if ([_actionId isEqualToString:@"sample-walkthrough-review"]) return s_tapalAccessibilitySampleWalkthroughStage == 0;
-+        if ([_actionId isEqualToString:@"sample-walkthrough-preview"]) return s_tapalAccessibilitySampleWalkthroughStage == 1;
-+        if ([_actionId isEqualToString:@"sample-walkthrough-apply"]) return s_tapalAccessibilitySampleWalkthroughStage == 2;
-+        if ([_actionId isEqualToString:@"sample-walkthrough-undo"]) return s_tapalAccessibilitySampleWalkthroughStage == 3;
-+        if ([_actionId isEqualToString:@"sample-walkthrough-replay"]) return s_tapalAccessibilitySampleWalkthroughStage == 4;
-+        return NO;
-+    }
 +
 +    if ([_actionId hasPrefix:@"command-palette-"])
 +    {
@@ -3377,8 +3361,7 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +- (NSAccessibilityRole)accessibilityRole
 +{
 +    INNVT_SURFACE_OR_RETURN(nil);
-+    if ([_actionId isEqualToString:@"sample-walkthrough-summary"] ||
-+        [_actionId isEqualToString:@"prepared-draft-review-content"])
++    if ([_actionId isEqualToString:@"prepared-draft-review-content"])
 +        return NSAccessibilityStaticTextRole;
 +    if ([_actionId hasPrefix:@"held-send-review-text:"] ||
 +        [_actionId isEqualToString:@"settings-accounts-close-notice"])
@@ -3396,9 +3379,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +- (id)accessibilityValue
 +{
 +    INNVT_SURFACE_OR_RETURN(nil);
-+    if ([_actionId isEqualToString:@"sample-walkthrough-summary"])
-+        return [NSString stringWithFormat:@"%@. %@", s_tapalAccessibilitySampleWalkthroughTitle,
-+                s_tapalAccessibilitySampleWalkthroughDetail];
 +    if ([_actionId isEqualToString:@"prepared-draft-review-content"])
 +        return s_tapalAccessibilityPreparedDraftReviewText;
 +    if ([_actionId hasPrefix:@"held-send-review-text:"])
@@ -3604,7 +3584,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +{
 +    INNVT_SURFACE_OR_RETURN(nil);
 +    return [self accessibilityEnabled] &&
-+        ![_actionId isEqualToString:@"sample-walkthrough-summary"] &&
 +        ![_actionId isEqualToString:@"prepared-draft-review-content"] &&
 +        ![_actionId hasPrefix:@"held-send-review-text:"] &&
 +        ![_actionId isEqualToString:@"settings-accounts-close-notice"] ? @[NSAccessibilityPressAction] : @[];
@@ -3615,7 +3594,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +    INNVT_SURFACE_OR_RETURN_VOID();
 +    if (_shellLocalization != nil && !TapalShellLocalizationIsCurrent(_window, _shellLocalization)) return;
 +    if ([self accessibilityEnabled] &&
-+        ![_actionId isEqualToString:@"sample-walkthrough-summary"] &&
 +        ![_actionId isEqualToString:@"prepared-draft-review-content"] &&
 +        ![_actionId hasPrefix:@"held-send-review-text:"] &&
 +        ![_actionId isEqualToString:@"settings-accounts-close-notice"] &&
@@ -4895,11 +4873,9 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +    __weak NSWindow *_window;
 +    NSString *_accountSetupCloseNotice;
 +    TapalAccessibilityGetStartedElement *_getStartedElement;
-+    TapalAccessibilityGetStartedElement *_welcomeSampleElement;
 +    NSString *_onboardingReviewPrefix;
 +    int _onboardingReviewMode;
 +    NSArray *_onboardingReviewElements;
-+    NSArray *_sampleWalkthroughElements;
 +    NSArray *_setupElements;
 +    NSArray *_homeElements;
 +    NSArray *_dailyMailElements;
@@ -4957,7 +4933,7 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +
 +- (instancetype)initWithWindow:(NSWindow *)window original:(const std::shared_ptr<innvt::native_surface::Registration>&)original
 +{
-+    self = [super initWithOriginal:original];
++    self = [super initWithWindow:window original:original];
 +    if (self == nil) return nil;
 +    INNVT_SURFACE_OR_RETURN(nil);
 +    if (self != nil)
@@ -5046,15 +5022,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +                                                           centerXRatio:0.428
 +                                                           centerYRatio:0.535
 +                                                                  width:154
-+                                                                 height:34],
-+            [[TapalAccessibilityHomeActionElement alloc] initWithWindow:_window
-+                                                                 parent:self
-+                                                                  title:@"Try Sample Mail"
-+                                                                   help:@"Load local sample messages, contacts, files, and agenda context without connecting or changing real mail."
-+                                                               actionId:@"home-sample-mail"
-+                                                           centerXRatio:0.548
-+                                                           centerYRatio:0.535
-+                                                                  width:164
 +                                                                 height:34]
 +        ];
 +    }
@@ -6957,44 +6924,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +    return children;
 +}
 +
-+- (NSArray *)sampleWalkthroughAccessibilityChildren
-+{
-+    INNVT_SURFACE_OR_RETURN(nil);
-+    if (_sampleWalkthroughElements == nil)
-+    {
-+        _sampleWalkthroughElements = @[
-+            [[TapalAccessibilityHomeActionElement alloc] initWithWindow:_window parent:self
-+                title:@"Synthetic cleanup walkthrough" help:@"Offline sample. No real mail or account changes."
-+                actionId:@"sample-walkthrough-summary" centerXRatio:0.50 centerYRatio:0.64 width:460 height:96],
-+            [[TapalAccessibilityHomeActionElement alloc] initWithWindow:_window parent:self
-+                title:@"Review protected sample mail" help:@"Inspect the sample security alert and skipped receipt."
-+                actionId:@"sample-walkthrough-review" centerXRatio:0.38 centerYRatio:0.39 width:195 height:38],
-+            [[TapalAccessibilityHomeActionElement alloc] initWithWindow:_window parent:self
-+                title:@"Preview synthetic cleanup scope" help:@"Review eligible, protected, skipped, and affected account counts."
-+                actionId:@"sample-walkthrough-preview" centerXRatio:0.38 centerYRatio:0.39 width:195 height:38],
-+            [[TapalAccessibilityHomeActionElement alloc] initWithWindow:_window parent:self
-+                title:@"Simulate archive of two sample newsletters" help:@"Apply a preview-only decision; no mail changes."
-+                actionId:@"sample-walkthrough-apply" centerXRatio:0.38 centerYRatio:0.39 width:195 height:38],
-+            [[TapalAccessibilityHomeActionElement alloc] initWithWindow:_window parent:self
-+                title:@"Undo synthetic cleanup simulation" help:@"Return both newsletters to the synthetic preview."
-+                actionId:@"sample-walkthrough-undo" centerXRatio:0.38 centerYRatio:0.39 width:195 height:38],
-+            [[TapalAccessibilityHomeActionElement alloc] initWithWindow:_window parent:self
-+                title:@"Replay synthetic cleanup walkthrough" help:@"Restart the offline sample at grouping."
-+                actionId:@"sample-walkthrough-replay" centerXRatio:0.38 centerYRatio:0.39 width:195 height:38],
-+            [[TapalAccessibilityHomeActionElement alloc] initWithWindow:_window parent:self
-+                title:@"Close synthetic cleanup walkthrough" help:@"Return to the screen that opened this sample."
-+                actionId:@"sample-walkthrough-close" centerXRatio:0.65 centerYRatio:0.39 width:100 height:38]
-+        ];
-+    }
-+
-+    NSMutableArray *children = [NSMutableArray array];
-+    for (TapalAccessibilityHomeActionElement *element in _sampleWalkthroughElements)
-+    {
-+        if ([element isAccessibilityElement]) [children addObject:element];
-+    }
-+    return children;
-+}
-+
 +- (BOOL)setAccountSetupCloseNotice:(NSString *)caption
 +{
 +    INNVT_SURFACE_OR_RETURN(NO);
@@ -7049,10 +6978,9 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +    NSMutableArray *children = [NSMutableArray array];
 +    if (_onboardingReviewMode == 1)
 +    {
-+        // Original Connect/sample owners precede the explicit original Skip,
++        // Original Connect owners precede the explicit original Skip,
 +        // followed by presentation-only import and Privacy review entries.
 +        if (_getStartedElement != nil) [children addObject:_getStartedElement];
-+        if (_welcomeSampleElement != nil) [children addObject:_welcomeSampleElement];
 +    }
 +    [children addObjectsFromArray:_onboardingReviewElements];
 +    if (_onboardingReviewMode == 2) [children addObjectsFromArray:[self diagnosticsSettingsAccessibilityChildren]];
@@ -7070,11 +6998,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +
 +    if (_onboardingReviewMode >= 2 && _onboardingReviewMode <= 4)
 +        return [self onboardingReviewAccessibilityChildren];
-+
-+    if (s_tapalAccessibilitySampleWalkthroughVisible)
-+    {
-+        return [self sampleWalkthroughAccessibilityChildren];
-+    }
 +
 +    if (s_tapalAccessibilityCommandPaletteVisible)
 +    {
@@ -7229,22 +7152,9 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +                                                                                  width:132
 +                                                                                 height:38];
 +    }
-+    if (_welcomeSampleElement == nil)
-+    {
-+        _welcomeSampleElement = [[TapalAccessibilityGetStartedElement alloc] initWithWindow:_window
-+                                                                                    parent:self
-+                                                                                     title:@"See Tapal work"
-+                                                                                      help:@"Open an offline synthetic cleanup walkthrough with grouping, protection, preview, receipt, and undo. No real account is changed."
-+                                                                                  actionId:@"welcome-sample-mail"
-+                                                                              centerXRatio:0.680
-+                                                                              centerYRatio:0.786
-+                                                                                     width:164
-+                                                                                    height:38];
-+    }
-+
 +    if (_onboardingReviewMode == 1)
 +        return [self onboardingReviewAccessibilityChildren];
-+    return @[_welcomeSampleElement, _getStartedElement];
++    return _getStartedElement != nil ? @[_getStartedElement] : @[];
 +}
 +
 +- (id)accessibilityHitTest:(NSPoint)point
@@ -7273,8 +7183,21 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +- (NSArray<NSAccessibilityAttributeName> *)accessibilityAttributeNames
 +{
 +    INNVT_SURFACE_OR_RETURN(nil);
-+    return @[
++    NSMutableArray<NSAccessibilityAttributeName> *names = [NSMutableArray array];
++    NSArray *superNames = [super accessibilityAttributeNames];
++    if ([superNames isKindOfClass:[NSArray class]])
++    {
++        for (id item in superNames)
++        {
++            if ([item isKindOfClass:[NSString class]] && ![names containsObject:item])
++            {
++                [names addObject:item];
++            }
++        }
++    }
++    for (NSAccessibilityAttributeName attr in @[
 +        NSAccessibilityRoleAttribute,
++        NSAccessibilitySubroleAttribute,
 +        NSAccessibilityTitleAttribute,
 +        NSAccessibilityPositionAttribute,
 +        NSAccessibilitySizeAttribute,
@@ -7283,9 +7206,22 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +        NSAccessibilityTopLevelUIElementAttribute,
 +        NSAccessibilityFocusedAttribute,
 +        NSAccessibilityMainAttribute,
++        NSAccessibilityMinimizedAttribute,
++        @"AXFullScreen",
++        NSAccessibilityCloseButtonAttribute,
++        NSAccessibilityZoomButtonAttribute,
++        NSAccessibilityMinimizeButtonAttribute,
++        NSAccessibilityFullScreenButtonAttribute,
 +        NSAccessibilityEnabledAttribute,
 +        NSAccessibilityChildrenAttribute
-+    ];
++    ])
++    {
++        if (![names containsObject:attr])
++        {
++            [names addObject:attr];
++        }
++    }
++    return names;
 +}
 +
 +- (id)accessibilityAttributeValue:(NSAccessibilityAttributeName)attribute
@@ -7301,14 +7237,11 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +        return [self accessibilityTitle];
 +    }
 +
-+    if ([attribute isEqualToString:NSAccessibilityPositionAttribute])
++    if ([attribute isEqualToString:NSAccessibilityPositionAttribute] ||
++        [attribute isEqualToString:NSAccessibilitySizeAttribute] ||
++        [attribute isEqualToString:NSAccessibilityMainAttribute])
 +    {
-+        return [NSValue valueWithPoint:[self accessibilityFrame].origin];
-+    }
-+
-+    if ([attribute isEqualToString:NSAccessibilitySizeAttribute])
-+    {
-+        return [NSValue valueWithSize:[self accessibilityFrame].size];
++        return [super accessibilityAttributeValue:attribute];
 +    }
 +
 +    if ([attribute isEqualToString:NSAccessibilityParentAttribute])
@@ -7327,11 +7260,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +        return @([self accessibilityFocused]);
 +    }
 +
-+    if ([attribute isEqualToString:NSAccessibilityMainAttribute])
-+    {
-+        return @YES;
-+    }
-+
 +    if ([attribute isEqualToString:NSAccessibilityEnabledAttribute])
 +    {
 +        return @([self accessibilityEnabled]);
@@ -7342,7 +7270,7 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +        return [self accessibilityChildren];
 +    }
 +
-+    return nil;
++    return [super accessibilityAttributeValue:attribute];
 +}
 +
 +@end
@@ -7350,7 +7278,7 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
  @interface AvnAppDelegate : NSObject<NSApplicationDelegate>
  -(AvnAppDelegate* _Nonnull) initWithEvents: (IAvnApplicationEvents* _Nonnull) events;
  -(void) releaseEvents;
-@@ -38,5 +7380,1735 @@ static bool IsOSShutdown()
+@@ -38,5 +7308,1714 @@ static bool IsOSShutdown()
  }
  
 +// Thin product adapters use the ONE generic exact-origin root cache and permanent hooks.
@@ -7615,27 +7543,6 @@ diff --git a/native/Avalonia.Native/src/OSX/app.mm b/native/Avalonia.Native/src/
 +    }
 +
 +    s_tapalAccessibilityGetStartedVisible = nextVisible;
-+    for (TapalAccessibilityWindowElement *element in AvnAccessibilityWindowElements([NSApplication sharedApplication]))
-+    {
-+        NSAccessibilityPostNotification(element, NSAccessibilityLayoutChangedNotification);
-+    }
-+}
-+
-+extern "C" void TapalSetAvaloniaNativeAccessibilitySampleWalkthroughState(
-+    int visible, int stage, const char *title, const char *detail)
-+{
-+    bool nextVisible = visible != 0;
-+    NSString *nextTitle = title != nullptr ? [NSString stringWithUTF8String:title] : @"";
-+    NSString *nextDetail = detail != nullptr ? [NSString stringWithUTF8String:detail] : @"";
-+    if (s_tapalAccessibilitySampleWalkthroughVisible == nextVisible &&
-+        s_tapalAccessibilitySampleWalkthroughStage == stage &&
-+        [s_tapalAccessibilitySampleWalkthroughTitle isEqualToString:nextTitle] &&
-+        [s_tapalAccessibilitySampleWalkthroughDetail isEqualToString:nextDetail]) return;
-+
-+    s_tapalAccessibilitySampleWalkthroughVisible = nextVisible;
-+    s_tapalAccessibilitySampleWalkthroughStage = stage;
-+    s_tapalAccessibilitySampleWalkthroughTitle = [nextTitle copy];
-+    s_tapalAccessibilitySampleWalkthroughDetail = [nextDetail copy];
 +    for (TapalAccessibilityWindowElement *element in AvnAccessibilityWindowElements([NSApplication sharedApplication]))
 +    {
 +        NSAccessibilityPostNotification(element, NSAccessibilityLayoutChangedNotification);

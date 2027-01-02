@@ -9438,7 +9438,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
     public string ConnectedDailyBriefSampleBoundaryTitle => "Historical local mail under review";
 
     public string ConnectedDailyBriefSampleBoundaryDetail =>
-        "This reserved account may contain legacy sample rows, but its stored ownership is unverified. Tapal preserves it for local review while ordinary mail viewing, exports, and actions are held. The in-memory walkthrough is separate.";
+        "This reserved account may contain legacy sample rows, but its stored ownership is unverified. Tapal preserves it for local review while ordinary mail viewing, exports, and actions are held.";
 
     public string ConnectedDailyBriefSampleBoundaryAccessibilityLabel =>
         $"{ConnectedDailyBriefSampleBoundaryTitle}. {ConnectedDailyBriefSampleBoundaryDetail}";
@@ -17106,22 +17106,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IDisposable, IA
         }
         return new(true, null, completedPublication);
     }
-
-    [RelayCommand]
-    private Task OpenSampleMailboxAsync()
-    {
-        // Home and Welcome share the same offline, in-memory simulation.
-        // Historical sample rows in the active store are preserved for review;
-        // opening this walkthrough never creates or changes those rows.
-        SampleWalkthroughOpenError = string.Empty;
-        StartSampleWalkthrough();
-        StatusText = "Sample walkthrough ready";
-        return Task.CompletedTask;
-    }
-
-    [RelayCommand]
-    private Task OpenSampleMailboxFromWelcomeAsync() =>
-        HasActiveOnboardingLocalReviewRequest ? Task.CompletedTask : OpenSampleMailboxAsync();
 
     [RelayCommand]
     private void FocusGlobalSearch()

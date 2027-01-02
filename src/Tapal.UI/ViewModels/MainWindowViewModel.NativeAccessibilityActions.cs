@@ -100,8 +100,6 @@ public sealed partial class MainWindowViewModel
         // dedicated nonwaiting route. Direct/raw generic callers are held.
         if (IsNativeFilesFirstActionIdentifier(actionId)) return false;
 
-        if (TryRunNativeSampleWalkthroughAction(actionId) is { } sampleWalkthroughResult) return sampleWalkthroughResult;
-
         if (TryRunNativeCommandAction(actionId) is { } commandResult) return commandResult;
 
         if (TryRunNativePreparedDraftAction(actionId) is { } preparedDraftResult) return preparedDraftResult;
@@ -502,13 +500,6 @@ public sealed partial class MainWindowViewModel
                 OpenPrivacySettings();
                 return true;
             }
-
-            if (string.Equals(actionId, "home-sample-mail", StringComparison.OrdinalIgnoreCase))
-            {
-                QueueNativeMailAction(OpenSampleMailboxAsync, "Open sample walkthrough");
-                return true;
-            }
-
         }
 
         if (IsConnectedDailyBriefVisible && !IsFirstRunOnboardingActive)
@@ -865,23 +856,12 @@ public sealed partial class MainWindowViewModel
 
         if (string.Equals(actionId, "get-started", StringComparison.OrdinalIgnoreCase))
         {
-            if (!IsOnboardingWelcomeStep || IsSampleWalkthroughVisible)
+            if (!IsOnboardingWelcomeStep)
             {
                 return false;
             }
 
             return RunSynchronousOnboardingAction(GetStartedCore, "Guided setup started");
-        }
-
-        if (string.Equals(actionId, "welcome-sample-mail", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!IsOnboardingWelcomeStep || IsSampleWalkthroughVisible)
-            {
-                return false;
-            }
-
-            QueueNativeMailAction(OpenSampleMailboxFromWelcomeAsync, "Open sample walkthrough from Welcome");
-            return true;
         }
 
         if (!IsOnboardingSetupStep)
@@ -1085,52 +1065,6 @@ public sealed partial class MainWindowViewModel
         }
 
         return false;
-    }
-
-    private bool? TryRunNativeSampleWalkthroughAction(string actionId)
-    {
-        if (actionId.StartsWith("sample-walkthrough-", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!IsSampleWalkthroughVisible) return false;
-            if (string.Equals(actionId, "sample-walkthrough-close", StringComparison.OrdinalIgnoreCase))
-            {
-                CloseSampleWalkthrough();
-                return true;
-            }
-            if (string.Equals(actionId, "sample-walkthrough-review", StringComparison.OrdinalIgnoreCase) &&
-                CanReviewSampleProtection)
-            {
-                ReviewSampleProtection();
-                return true;
-            }
-            if (string.Equals(actionId, "sample-walkthrough-preview", StringComparison.OrdinalIgnoreCase) &&
-                CanPreviewSampleCleanup)
-            {
-                PreviewSampleCleanup();
-                return true;
-            }
-            if (string.Equals(actionId, "sample-walkthrough-apply", StringComparison.OrdinalIgnoreCase) &&
-                CanApplySampleCleanup)
-            {
-                ApplySampleCleanup();
-                return true;
-            }
-            if (string.Equals(actionId, "sample-walkthrough-undo", StringComparison.OrdinalIgnoreCase) &&
-                CanUndoSampleCleanup)
-            {
-                UndoSampleCleanup();
-                return true;
-            }
-            if (string.Equals(actionId, "sample-walkthrough-replay", StringComparison.OrdinalIgnoreCase) &&
-                CanReplaySampleCleanup)
-            {
-                ReplaySampleCleanup();
-                return true;
-            }
-            return false;
-        }
-
-        return null;
     }
 
     private bool? TryRunNativeCommandAction(string actionId)

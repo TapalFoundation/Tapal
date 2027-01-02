@@ -248,10 +248,11 @@ public sealed class MainWindowViewModelTests
                 Assert.Contains("Skip this step", xaml, StringComparison.Ordinal);
                 Assert.Contains("Name=\"QuickStartGmailButton\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("Name=\"GetStartedButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Name=\"ExploreSampleMailButton\"", xaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("Name=\"ExploreSampleMailButton\"", xaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("Try Sample Mail", xaml, StringComparison.Ordinal);
                 Assert.Contains("Name=\"ReviewOnboardingImportsButton\"", xaml, StringComparison.Ordinal);
                 Assert.Contains("Name=\"ReviewOnboardingPrivacyButton\"", xaml, StringComparison.Ordinal);
-                Assert.Contains("Command=\"{Binding OpenSampleMailboxFromWelcomeCommand}\"", xaml, StringComparison.Ordinal);
+                Assert.DoesNotContain("OpenSampleMailbox", xaml, StringComparison.Ordinal);
                 var flowHostStart = xaml.IndexOf("<innvt:InnvtOnboardingFlowHost Name=\"TapalOnboardingFlowHost\"", StringComparison.Ordinal);
                 Assert.True(flowHostStart >= 0, "The 3-step visual onboarding flow host should exist in OnboardingWorkspace.");
                 var flowHostEnd = xaml.IndexOf("</innvt:InnvtOnboardingFlowHost>", flowHostStart, StringComparison.Ordinal);
@@ -259,7 +260,8 @@ public sealed class MainWindowViewModelTests
                 var welcomeBlock = xaml[flowHostStart..flowHostEnd];
                 Assert.Contains("Name=\"QuickStartGmailButton\"", welcomeBlock, StringComparison.Ordinal);
                 Assert.Contains("Name=\"GetStartedButton\"", welcomeBlock, StringComparison.Ordinal);
-                Assert.Contains("Name=\"ExploreSampleMailButton\"", welcomeBlock, StringComparison.Ordinal);
+                Assert.DoesNotContain("Name=\"ExploreSampleMailButton\"", welcomeBlock, StringComparison.Ordinal);
+                Assert.DoesNotContain("Try Sample Mail", welcomeBlock, StringComparison.Ordinal);
                 Assert.Contains("StartQuickProviderSetupCommand", welcomeBlock, StringComparison.Ordinal);
                 Assert.Contains("CompleteVisualOnboardingCommand", welcomeBlock, StringComparison.Ordinal);
                 Assert.DoesNotContain("OnboardingCapabilityChips", welcomeBlock, StringComparison.Ordinal);
@@ -681,10 +683,9 @@ public sealed class MainWindowViewModelTests
 
         Assert.Contains("Name=\"QuickStartGmailButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Name=\"GetStartedButton\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Name=\"ExploreSampleMailButton\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Name=\"ExploreSampleMailButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("TabIndex=\"20\"", xaml, StringComparison.Ordinal);
         Assert.Contains("TabIndex=\"24\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("TabIndex=\"25\"", xaml, StringComparison.Ordinal);
 
         Assert.Contains("Name=\"OnboardingEmailTextBox\"", xaml, StringComparison.Ordinal);
         Assert.Contains("views:MainWindow.FocusWhenTrue=\"{Binding IsAccountOnboardingStep}\"", xaml, StringComparison.Ordinal);
@@ -5782,18 +5783,17 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("100,000+", xaml, StringComparison.Ordinal);
         Assert.Contains("Connect Mail", xaml, StringComparison.Ordinal);
         Assert.Contains("Privacy Choices", xaml, StringComparison.Ordinal);
-        Assert.Contains("See Tapal work", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("See Tapal work", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Connect Mail\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Privacy Choices\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"See Tapal work\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"See Tapal work\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.HelpText=\"Start by connecting the mailbox you use every day.\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.HelpText=\"Review what Tapal can read, store, clean, and automate.\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.HelpText=\"Open the offline cleanup walkthrough with grouping, protection, preview, receipt, and undo. It does not add sample data to your mailbox.\"", xaml, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(executiveHomeBlock, "Classes=\"ExecutiveHomePrimaryButton\""));
-        Assert.Equal(2, Regex.Matches(executiveHomeBlock, "Classes=\"ExecutiveHomeSecondaryButton\"").Count);
+        Assert.Single(Regex.Matches(executiveHomeBlock, "Classes=\"ExecutiveHomeSecondaryButton\""));
         Assert.Single(Regex.Matches(executiveHomeBlock, "AddMailAccountCommand"));
         Assert.Single(Regex.Matches(executiveHomeBlock, "OpenPrivacySettingsCommand"));
-        Assert.Single(Regex.Matches(executiveHomeBlock, "OpenSampleMailboxCommand"));
+        Assert.DoesNotContain("OpenSampleMailboxCommand", executiveHomeBlock, StringComparison.Ordinal);
         Assert.DoesNotContain("StartOnboardingCommand", executiveHomeBlock, StringComparison.Ordinal);
         Assert.DoesNotContain("Open guided setup", executiveHomeBlock, StringComparison.Ordinal);
         Assert.DoesNotContain("OpenCleaningWorkspaceCommand", executiveHomeBlock, StringComparison.Ordinal);
@@ -5805,7 +5805,7 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("A daily brief before the inbox", xaml, StringComparison.Ordinal);
         Assert.Contains("One decision can clean many", xaml, StringComparison.Ordinal);
         Assert.Contains("Approval before every powerful action", xaml, StringComparison.Ordinal);
-        Assert.Contains("Start with the mailbox you use every day, or preview a sample cleanup first. Tapal stays quiet until it can show a useful choice.", xaml, StringComparison.Ordinal);
+        Assert.Contains("Start with the mailbox you use every day. Tapal stays quiet until it can show a useful choice.", xaml, StringComparison.Ordinal);
         Assert.Contains("Nothing is cleaned, unsubscribed, deleted, or moved until you approve the exact scope.", xaml, StringComparison.Ordinal);
         Assert.Contains("First minute path", xaml, StringComparison.Ordinal);
         Assert.Contains("First minute", xaml, StringComparison.Ordinal);
@@ -5907,7 +5907,7 @@ public sealed class MainWindowViewModelTests
         Assert.Contains("SelectedItem=\"{Binding SelectedAccount}\"", inboxShellBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Mailbox account switcher\"", inboxShellBlock, StringComparison.Ordinal);
         Assert.Contains("LegacySampleMailboxWarning", executiveHomeBlock, StringComparison.Ordinal);
-        Assert.Contains("OpenSampleMailboxCommand", executiveHomeBlock, StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenSampleMailboxCommand", executiveHomeBlock, StringComparison.Ordinal);
         Assert.Contains("SourceListDemoBadge", theme, StringComparison.Ordinal);
         Assert.Contains("ItemsSource=\"{Binding Folders}\"", inboxShellBlock, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Mailbox filters\"", inboxShellBlock, StringComparison.Ordinal);
@@ -7079,189 +7079,22 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
-    public async Task Welcome_can_open_local_sample_mailbox_without_first_skipping_setup()
+    public void Welcome_and_home_surfaces_exclude_removed_sample_mail_walkthrough_and_seeder()
     {
-        await ViewModelFixture.RunAsync(
-            () => ViewModelFixture.CreateAsync(bindLivePresentation: true),
-            async fixture =>
-            {
-                var viewModel = fixture.ViewModel;
-                var store = fixture.Services.GetRequiredService<ILocalMailStore>();
+        var root = RepositoryRoot();
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "Tapal.UI", "Views", "MainWindow.axaml"));
+        var vmDir = Path.Combine(root, "src", "Tapal.UI");
 
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    Assert.True(viewModel.IsFirstRunOnboardingActive);
-                    Assert.True(viewModel.IsOnboardingWelcomeStep);
-                    Assert.False(viewModel.HasRealAccounts);
-
-                    Assert.True(viewModel.TryRunNativeAccessibilityAction("welcome-sample-mail"));
-                });
-                await viewModel.WaitForNativeAccessibilityActionAsync().WaitAsync(TimeSpan.FromSeconds(20));
-                await WaitUntilOnActorAsync(fixture, () => viewModel.IsSampleWalkthroughVisible, timeoutSeconds: 20);
-
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    Assert.True(viewModel.IsFirstRunOnboardingActive);
-                    Assert.False(viewModel.HasRealAccounts);
-                    Assert.True(viewModel.IsSampleWalkthroughVisible);
-                    Assert.Equal("Sample walkthrough ready", viewModel.StatusText);
-                    Assert.Equal("1. Group repeated senders", viewModel.SampleWalkthroughStepTitle);
-                    Assert.True(viewModel.CanReviewSampleProtection);
-                });
-                Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));
-                Assert.Null(await store.ReadMessageAsync("sample-001", CancellationToken.None));
-                Assert.Empty(await store.ListQueuedOperationsAsync(20, CancellationToken.None));
-            });
-    }
-
-    [Fact]
-    public async Task Welcome_sample_mail_joins_deferred_startup_before_loading_messages()
-    {
-        await ViewModelFixture.RunAsync(
-            () => ViewModelFixture.CreateAsync(initializeViewModel: false),
-            async fixture =>
-            {
-                var viewModel = fixture.ViewModel;
-                var store = fixture.Services.GetRequiredService<ILocalMailStore>();
-
-                await viewModel.InitializeStartupFoundationAsync();
-
-                Assert.False(viewModel.IsInitialized);
-                await viewModel.OpenSampleMailboxFromWelcomeCommand.ExecuteAsync(null);
-
-                Assert.True(viewModel.IsSampleWalkthroughVisible);
-                Assert.Equal("Sample walkthrough ready", viewModel.StatusText);
-                Assert.Equal("1. Group repeated senders", viewModel.SampleWalkthroughStepTitle);
-                Assert.True(viewModel.CanReviewSampleProtection);
-                Assert.Empty(viewModel.Messages);
-                Assert.Empty(viewModel.Accounts);
-                Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));
-                Assert.Null(await store.ReadMessageAsync("sample-001", CancellationToken.None));
-            });
-    }
-
-    [Fact]
-    public async Task Welcome_sample_mail_survives_bound_account_selection_reset()
-    {
-        await ViewModelFixture.RunAsync(
-            () => ViewModelFixture.CreateAsync(bindLivePresentation: true),
-            async fixture =>
-            {
-                var viewModel = fixture.ViewModel;
-                var store = fixture.Services.GetRequiredService<ILocalMailStore>();
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    viewModel.Accounts.CollectionChanged += (_, change) =>
-                    {
-                        if (change.Action == NotifyCollectionChangedAction.Reset)
-                        {
-                            // A bound Avalonia list clears SelectedItem when its items are replaced.
-                            viewModel.SelectedAccount = null;
-                        }
-                    };
-
-                    Assert.True(viewModel.TryRunNativeAccessibilityAction("welcome-sample-mail"));
-                });
-                await viewModel.WaitForNativeAccessibilityActionAsync().WaitAsync(TimeSpan.FromSeconds(20));
-
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    Assert.True(viewModel.IsSampleWalkthroughVisible);
-                    Assert.Equal("Sample walkthrough ready", viewModel.StatusText);
-                    Assert.Equal("1. Group repeated senders", viewModel.SampleWalkthroughStepTitle);
-                    Assert.False(viewModel.HasRealAccounts);
-                    Assert.Single(viewModel.Accounts, account => account.IsUnified);
-
-                    viewModel.CloseSampleWalkthroughCommand.Execute(null);
-                    Assert.False(viewModel.IsSampleWalkthroughVisible);
-                    Assert.Equal("Welcome ready", viewModel.StatusText);
-                });
-                Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));
-            });
-    }
-
-    [Fact]
-    public async Task Sample_cleanup_finishes_ready_without_phantom_provider_replay()
-    {
-        await ViewModelFixture.RunAsync(
-            () => ViewModelFixture.CreateAsync(),
-            async fixture =>
-            {
-                var viewModel = fixture.ViewModel;
-                var store = fixture.Services.GetRequiredService<ILocalMailStore>();
-
-                await viewModel.OpenSampleMailboxFromWelcomeCommand.ExecuteAsync(null);
-                Assert.True(viewModel.IsSampleWalkthroughVisible);
-                Assert.Equal("Sample walkthrough ready", viewModel.StatusText);
-                Assert.Equal("1. Group repeated senders", viewModel.SampleWalkthroughStepTitle);
-                Assert.True(viewModel.CanReviewSampleProtection);
-
-                viewModel.ReviewSampleProtectionCommand.Execute(null);
-                Assert.Equal("2. Protect and skip", viewModel.SampleWalkthroughStepTitle);
-                Assert.True(viewModel.CanPreviewSampleCleanup);
-
-                viewModel.PreviewSampleCleanupCommand.Execute(null);
-                Assert.Equal("3. Preview the exact scope", viewModel.SampleWalkthroughStepTitle);
-                Assert.True(viewModel.CanApplySampleCleanup);
-
-                viewModel.ApplySampleCleanupCommand.Execute(null);
-                Assert.Equal("4. Review the simulation receipt", viewModel.SampleWalkthroughStepTitle);
-                Assert.True(viewModel.CanUndoSampleCleanup);
-                Assert.Contains(viewModel.AuditLog, entry => entry.Action == "Synthetic cleanup simulated");
-
-                viewModel.UndoSampleCleanupCommand.Execute(null);
-                Assert.Equal("Simulation undone", viewModel.SampleWalkthroughStepTitle);
-                Assert.True(viewModel.CanReplaySampleCleanup);
-                Assert.Contains(viewModel.AuditLog, entry => entry.Action == "Synthetic cleanup simulation undone");
-
-                viewModel.CloseSampleWalkthroughCommand.Execute(null);
-                Assert.False(viewModel.IsSampleWalkthroughVisible);
-                Assert.Equal("Welcome ready", viewModel.StatusText);
-                Assert.Empty(await store.ListQueuedOperationsAsync(20, CancellationToken.None));
-                Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));
-            });
-    }
-
-    [Fact]
-    public async Task No_account_home_can_open_local_sample_mailbox_without_provider_connection()
-    {
-        await ViewModelFixture.RunAsync(
-            () => ViewModelFixture.CreateAsync(bindLivePresentation: true),
-            async fixture =>
-            {
-                var viewModel = fixture.ViewModel;
-                var store = fixture.Services.GetRequiredService<ILocalMailStore>();
-
-                await fixture.ExecuteOnPresentationActorAsync(() => viewModel.SkipOnboardingCommand);
-
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    Assert.True(viewModel.IsExecutiveHomeVisible);
-                    Assert.False(viewModel.HasRealAccounts);
-
-                    Assert.True(viewModel.TryRunNativeAccessibilityAction("home-sample-mail"));
-                });
-                await viewModel.WaitForNativeAccessibilityActionAsync().WaitAsync(TimeSpan.FromSeconds(20));
-                await WaitUntilOnActorAsync(fixture, () => viewModel.IsSampleWalkthroughVisible, timeoutSeconds: 20);
-
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    Assert.False(viewModel.HasRealAccounts);
-                    Assert.True(viewModel.IsSampleWalkthroughVisible);
-                    Assert.Equal("Sample walkthrough ready", viewModel.StatusText);
-                    Assert.Equal("1. Group repeated senders", viewModel.SampleWalkthroughStepTitle);
-                });
-                Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));
-                Assert.Null(await store.ReadMessageAsync("sample-001", CancellationToken.None));
-                Assert.Empty(await store.ListQueuedOperationsAsync(20, CancellationToken.None));
-
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    viewModel.CloseSampleWalkthroughCommand.Execute(null);
-                    Assert.False(viewModel.IsSampleWalkthroughVisible);
-                    Assert.Equal("Mailbox ready", viewModel.StatusText);
-                });
-            });
+        Assert.DoesNotContain("Try Sample Mail", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("See Tapal work", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ExploreSampleMailButton", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("SampleWalkthroughReplayButton", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("IsSampleWalkthroughVisible", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenSampleMailboxCommand", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenSampleMailboxFromWelcomeCommand", xaml, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(vmDir, "Services", "SampleMailboxSeeder.cs")));
+        Assert.False(File.Exists(Path.Combine(vmDir, "Features", "Welcome", "SampleWalkthrough", "SampleCleanupWalkthrough.cs")));
+        Assert.False(File.Exists(Path.Combine(vmDir, "Features", "Welcome", "SampleWalkthrough", "MainWindowViewModel.SampleWalkthrough.cs")));
     }
 
     [Fact]
@@ -23545,17 +23378,17 @@ public sealed class MainWindowViewModelTests
                 Assert.Contains("TapalSetAvaloniaNativeAccessibilityMailSearchState", accessibilityBridge, StringComparison.Ordinal);
                 Assert.Contains("TryUpdateRightRailAccessibilityState", accessibilityBridge, StringComparison.Ordinal);
                 Assert.Contains("var rightRailAvailable = viewModel.IsMailWorkspaceVisible &&", accessibilityBridge, StringComparison.Ordinal);
-                Assert.Contains("welcome-sample-mail", accessibilityBridge, StringComparison.Ordinal);
-                Assert.Contains("OpenSampleMailboxFromWelcomeAsync", accessibilityBridge, StringComparison.Ordinal);
-                Assert.Contains("home-sample-mail", accessibilityBridge, StringComparison.Ordinal);
-                Assert.Contains("OpenSampleMailboxAsync", accessibilityBridge, StringComparison.Ordinal);
+                Assert.DoesNotContain("welcome-sample-mail", accessibilityBridge, StringComparison.Ordinal);
+                Assert.DoesNotContain("OpenSampleMailboxFromWelcomeAsync", accessibilityBridge, StringComparison.Ordinal);
+                Assert.DoesNotContain("home-sample-mail", accessibilityBridge, StringComparison.Ordinal);
+                Assert.DoesNotContain("OpenSampleMailboxAsync", accessibilityBridge, StringComparison.Ordinal);
                 Assert.DoesNotContain("viewModel.HasRealAccounts &&\n                                 !viewModel.IsExecutiveHomeVisible", accessibilityBridge, StringComparison.Ordinal);
                 Assert.Contains("TryUpdateMailboxFilterAccessibilityState", accessibilityBridge, StringComparison.Ordinal);
                 Assert.Contains("rightRailAccessibilityChildren", nativeAccessibilityPatch, StringComparison.Ordinal);
                 Assert.Contains("arrayWithArray:[self homeAccessibilityChildren]", nativeAccessibilityPatch, StringComparison.Ordinal);
-                Assert.Contains("Try Sample Mail", nativeAccessibilityPatch, StringComparison.Ordinal);
-                Assert.Contains("welcome-sample-mail", nativeAccessibilityPatch, StringComparison.Ordinal);
-                Assert.Contains("home-sample-mail", nativeAccessibilityPatch, StringComparison.Ordinal);
+                Assert.DoesNotContain("Try Sample Mail", nativeAccessibilityPatch, StringComparison.Ordinal);
+                Assert.DoesNotContain("welcome-sample-mail", nativeAccessibilityPatch, StringComparison.Ordinal);
+                Assert.DoesNotContain("home-sample-mail", nativeAccessibilityPatch, StringComparison.Ordinal);
                 Assert.Contains("[children addObjectsFromArray:[self rightRailAccessibilityChildren]]", nativeAccessibilityPatch, StringComparison.Ordinal);
                 Assert.Contains("mailboxFilterAccessibilityChildren", nativeAccessibilityPatch, StringComparison.Ordinal);
                 Assert.Contains("mailSelectionAccessibilityChildren", nativeAccessibilityPatch, StringComparison.Ordinal);

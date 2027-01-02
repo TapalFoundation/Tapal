@@ -369,7 +369,7 @@ public sealed class Wave22PrivacyInventoryAndCleaningEndTests
     }
 
     [Fact]
-    public async Task FirstRun_onboarding_and_interactive_offline_sample_walkthrough_verify_CP001_and_CMP001()
+    public async Task FirstRun_onboarding_stays_free_of_sample_accounts_and_writes_zero_rows_until_completed()
     {
         var root = Path.Combine("/private/tmp", $"tapal-w22-onboard-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -389,16 +389,14 @@ public sealed class Wave22PrivacyInventoryAndCleaningEndTests
             var vm = await ExecuteOnActorAsync(actor, () => services.GetRequiredService<MainWindowViewModel>());
             await ExecuteOnActorAsync(actor, () => vm.InitializeAsync());
 
-            await ExecuteOnActorAsync(actor, async () =>
+            await ExecuteOnActorAsync(actor, () =>
             {
                 Assert.True(vm.IsFirstRunOnboardingActive);
                 Assert.False(vm.HasRealAccounts);
-                await vm.OpenSampleMailboxFromWelcomeCommand.ExecuteAsync(null);
-                Assert.True(vm.IsSampleWalkthroughVisible);
-                Assert.Equal("Sample walkthrough ready", vm.StatusText);
-
-                vm.CloseSampleWalkthroughCommand.Execute(null);
-                Assert.False(vm.IsSampleWalkthroughVisible);
+                Assert.False(vm.TryRunNativeAccessibilityAction("welcome-sample-mail"));
+                Assert.False(vm.TryRunNativeAccessibilityAction("home-sample-mail"));
+                Assert.True(vm.IsFirstRunOnboardingActive);
+                return Task.CompletedTask;
             });
 
             Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));

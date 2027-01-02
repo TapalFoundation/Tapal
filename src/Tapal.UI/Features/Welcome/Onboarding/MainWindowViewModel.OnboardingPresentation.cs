@@ -55,7 +55,7 @@ public sealed partial class MainWindowViewModel
     public double OnboardingSettingsWorkspaceOpacity => IsOnboardingLocalReviewVisible ? 1 : ContentWorkspaceOpacity;
     public bool IsOnboardingSettingsWorkspaceInteractive => IsOnboardingLocalReviewVisible || IsContentWorkspaceVisible;
     public bool CanOpenOnboardingLocalReview => !HasActiveOnboardingLocalReviewRequest && IsOnboardingWizardOpen && IsOnboardingWelcomeStep &&
-        !IsSampleWalkthroughVisible && !IsAccountSetupBusy && !IsCommandPaletteOpen &&
+        !IsAccountSetupBusy && !IsCommandPaletteOpen &&
         !IsShortcutOverlayOpen && !IsComposerOpen && CanCaptureOnboardingOperation();
     public bool CanReturnToOnboardingWelcome => HasActiveOnboardingLocalReviewRequest && CanCaptureOnboardingOperation();
 
@@ -327,7 +327,7 @@ public sealed partial class MainWindowViewModel
     {
         AssertNativeAccessibilityActor();
         if (!CanCaptureOnboardingOperation() || !IsFirstRunOnboardingActive ||
-            !IsOnboardingWelcomeStep || IsSampleWalkthroughVisible) return null;
+            !IsOnboardingWelcomeStep) return null;
         var mode = IsOnboardingImportReviewVisible ? 2 : IsOnboardingPrivacyReviewVisible ? 3 :
             HasActiveOnboardingLocalReviewRequest ? 4 : IsOnboardingWizardOpen ? 1 : 0;
         if (mode == 0) return null;
@@ -1058,9 +1058,17 @@ public sealed partial class MainWindowViewModel
             SetOnboardingStepOwned(original, Math.Min(1, OnboardingSteps.Length - 1));
     }
 
-    private bool PreviousOnboardingCore(OnboardingOperation original) =>
-        !HasActiveOnboardingLocalReviewRequest && original.StepIndex > 0 && SetOnboardingStepOwned(original, original.StepIndex - 1) &&
-        (original.StepIndex != 0 || RestoreWelcomeOpacityOwned(original));
+    private bool PreviousOnboardingCore(OnboardingOperation original)
+    {
+        if (HasActiveOnboardingLocalReviewRequest || original.StepIndex <= 0)
+        {
+            return false;
+        }
+
+        var targetStep = original.StepIndex - 1;
+        return SetOnboardingStepOwned(original, targetStep) &&
+            (targetStep != 0 || RestoreWelcomeOpacityOwned(original));
+    }
 
     private bool AddMailAccountCore(OnboardingOperation original) =>
         !HasActiveOnboardingLocalReviewRequest && SetOnboardingStepOwned(original, Math.Min(1, OnboardingSteps.Length - 1)) &&

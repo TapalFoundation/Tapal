@@ -88,8 +88,8 @@ public sealed class Wave72BackupMigrationAndOpenSourceParityUnitTests
     [Fact]
     public void VersionBump057_PublicSourceManifest_And_OpenSourceContractParity_Hold()
     {
-        Assert.Equal("0.5.7", ProductionDefaults.ProductVersion);
-        Assert.Equal("0.5.7", TapalReleasePlan.ProductVersion);
+        Assert.Equal("0.5.8", ProductionDefaults.ProductVersion);
+        Assert.Equal("0.5.8", TapalReleasePlan.ProductVersion);
         Assert.Equal("backup-manifest.v1.json", InnvtBackupArchiveManifest.FileName);
         Assert.Equal(1, InnvtBackupArchiveManifest.CurrentSchemaVersion);
         Assert.Equal(1.25d, InnvtBackupMigrationRequest.DefaultFreeSpaceSafetyMultiplier);
@@ -100,7 +100,7 @@ public sealed class Wave72BackupMigrationAndOpenSourceParityUnitTests
         using var publicDoc = JsonDocument.Parse(File.ReadAllText(publicSourcePath));
         Assert.Equal("tapal", publicDoc.RootElement.GetProperty("consumerId").GetString());
         Assert.Equal(
-            "2ff6ef3945684197589b3dafef1a7584f4f19f52682ffe15248fb21be9c1394a",
+            "59d52adb616d3544bdea894c5c1a2620cb8e591f0023890d19fe2a4d0b71ca13",
             publicDoc.RootElement.GetProperty("frameworkControlSha256").GetString());
 
         // When sibling Framework checkout exists (internal LocalSource dev loop), verify exact OSS contract & Wave 38 file parity.
