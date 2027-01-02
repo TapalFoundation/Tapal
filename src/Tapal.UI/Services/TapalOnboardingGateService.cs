@@ -152,8 +152,79 @@ public sealed class TapalOnboardingGateService
         }
     }
 
+    internal static string ResolveLocalBackupFallbackRoot(AppDataPaths paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var dataFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths.DataDirectory));
+        var parent = Path.GetDirectoryName(dataFull);
+        return string.IsNullOrWhiteSpace(parent)
+            ? Path.GetFullPath(Path.Combine(dataFull, "..", "backups"))
+            : Path.Combine(parent, "backups");
+    }
+
     public IReadOnlyList<InnvtDetectedBackupLocation> DetectBackupLocations() =>
-        backupLocationResolver.DetectLocations("Tapal", platformServices.Paths.DataDirectory);
+        backupLocationResolver.DetectLocations("Tapal", ResolveLocalBackupFallbackRoot(platformServices.Paths));
+
+    public string ResolveBackupDirectoryFor(InnvtBackupProvider provider, string? customFolderPath = null)
+    {
+        var normalized = provider == InnvtBackupProvider.InnvtOneFuture
+            ? InnvtBackupProvider.LocalOnly
+            : provider;
+        var resolvedCustomPath = normalized == InnvtBackupProvider.CustomFolder && !string.IsNullOrWhiteSpace(customFolderPath)
+            ? CanonicalizeCustomRootPath(customFolderPath)
+            : null;
+        return backupLocationResolver.ResolveBackupDirectory(
+            normalized,
+            "Tapal",
+            ResolveLocalBackupFallbackRoot(platformServices.Paths),
+            resolvedCustomPath);
+    }
+
+    private static string CanonicalizeCustomRootPath(string rawPath)
+    {
+        var trimmed = rawPath.Trim();
+        var probe = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
+        var suffixSegments = new Stack<string>();
+        while (!string.IsNullOrEmpty(probe) && !Directory.Exists(probe) && !File.Exists(probe))
+        {
+            var parent = Path.GetDirectoryName(probe);
+            var leaf = Path.GetFileName(probe);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, probe, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            suffixSegments.Push(leaf);
+            probe = parent;
+        }
+
+        if (Directory.Exists(probe))
+        {
+            try
+            {
+                var info = new DirectoryInfo(probe);
+                var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (resolved is not null)
+                {
+                    probe = resolved.FullName;
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        var full = probe;
+        while (suffixSegments.Count > 0)
+        {
+            full = Path.Combine(full, suffixSegments.Pop());
+        }
+
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(full));
+    }
 
     public InnvtOnboardingState CompleteOnboarding(
         InnvtBackupProvider provider,
@@ -247,7 +318,7 @@ public sealed class TapalOnboardingGateService
             directoryPath = backupLocationResolver.ResolveBackupDirectory(
                 state.BackupProvider,
                 "Tapal",
-                platformServices.Paths.DataDirectory,
+                ResolveLocalBackupFallbackRoot(platformServices.Paths),
                 state.BackupCustomPath);
             statusDetail = FormatPreferenceSummary(state.BackupProvider, directoryPath, state.BackupCadence);
             return true;
@@ -275,41 +346,61 @@ public sealed class TapalOnboardingGateService
             return true;
         }
 
+        var candidateDirs = new List<string>();
         if (TryResolveActiveBackupDirectory(out var backupDir, out _) &&
             !string.IsNullOrWhiteSpace(backupDir) &&
             Directory.Exists(backupDir))
         {
-            var manifestPath = Path.Combine(backupDir, InnvtBackupLocationResolver.ManifestFileName);
-            if (File.Exists(manifestPath))
+            candidateDirs.Add(backupDir);
+        }
+
+        if (CurrentState.BackupProvider == InnvtBackupProvider.LocalOnly)
+        {
+            var legacyLocalDir = Path.Combine(
+                platformServices.Paths.DataDirectory,
+                "Tapal",
+                InnvtBackupLocationResolver.DefaultBackupSubfolder);
+            if (Directory.Exists(legacyLocalDir))
             {
-                try
+                candidateDirs.Add(legacyLocalDir);
+            }
+        }
+
+        foreach (var candidateDir in candidateDirs)
+        {
+            var manifestPath = Path.Combine(candidateDir, InnvtBackupLocationResolver.ManifestFileName);
+            if (!File.Exists(manifestPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                var json = File.ReadAllText(manifestPath, Encoding.UTF8);
+                if (InnvtBackupLocationResolver.TryParseManifestJson(json, out var manifest) &&
+                    manifest is not null)
                 {
-                    var json = File.ReadAllText(manifestPath, Encoding.UTF8);
-                    if (InnvtBackupLocationResolver.TryParseManifestJson(json, out var manifest) &&
-                        manifest is not null)
+                    var providerLabel = manifest.Provider switch
                     {
-                        var providerLabel = manifest.Provider switch
-                        {
-                            InnvtBackupProvider.LocalOnly => "Local backup",
-                            InnvtBackupProvider.AppleICloudDrive => "iCloud Drive backup",
-                            InnvtBackupProvider.GoogleDrive => "Google Drive backup",
-                            InnvtBackupProvider.OneDrive => "OneDrive backup",
-                            InnvtBackupProvider.CustomFolder => "Custom folder backup",
-                            _ => "Encrypted backup"
-                        };
-                        backup = new TapalDetectedBackupInfo(
-                            SummaryPreview: $"{providerLabel} (v{manifest.AppVersion}, {manifest.CreatedUtc.UtcDateTime:yyyy-MM-dd HH:mm} UTC)",
-                            SnapshotFilePath: null,
-                            ExpectedSha384: null,
-                            BackupDirectoryPath: backupDir,
-                            IsPreMigrationSnapshot: false,
-                            CreatedUtc: manifest.CreatedUtc);
-                        return true;
-                    }
+                        InnvtBackupProvider.LocalOnly => "Local backup",
+                        InnvtBackupProvider.AppleICloudDrive => "iCloud Drive backup",
+                        InnvtBackupProvider.GoogleDrive => "Google Drive backup",
+                        InnvtBackupProvider.OneDrive => "OneDrive backup",
+                        InnvtBackupProvider.CustomFolder => "Custom folder backup",
+                        _ => "Encrypted backup"
+                    };
+                    backup = new TapalDetectedBackupInfo(
+                        SummaryPreview: $"{providerLabel} (v{manifest.AppVersion}, {manifest.CreatedUtc.UtcDateTime:yyyy-MM-dd HH:mm} UTC)",
+                        SnapshotFilePath: null,
+                        ExpectedSha384: null,
+                        BackupDirectoryPath: candidateDir,
+                        IsPreMigrationSnapshot: false,
+                        CreatedUtc: manifest.CreatedUtc);
+                    return true;
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-                {
-                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
             }
         }
 
@@ -573,24 +664,24 @@ public sealed class TapalOnboardingGateService
         var version = NormalizeVersion(appVersion) ?? CurrentAppVersion;
         return new InnvtWhatsNewRelease(
             appVersion: version,
-            headline: "Calm communication, guided by Ava — with smooth draggable onboarding and cleaner Terms & Privacy.",
+            headline: "Crisp onboarding navigation and verified live backup switching across devices and drives.",
             highlights:
             [
                 new InnvtWhatsNewHighlight(
-                    "mail",
-                    "Unified Communication Workspace",
-                    "Framed cleanly across Mail, Calendar, Chat, Calls, and Meetings — built as your primary everyday workspace for Ava."),
+                    "chevron-left",
+                    "Balanced Onboarding Back & Skip Actions",
+                    "Clean split-footer Back, Set up later, and Continue controls across setup steps and responsive window widths."),
+                new InnvtWhatsNewHighlight(
+                    "save",
+                    "Live Encrypted Backup Destination Switching",
+                    "Move or keep encrypted snapshots across This Device Only, iCloud Drive, Google Drive, OneDrive, or custom drives with free-space and conflict checks."),
                 new InnvtWhatsNewHighlight(
                     "shield",
-                    "Google-Style Smooth Terms & Privacy",
-                    "Calm expandable Privacy highlights with zero jarring blue check highlights and an in-app full-document reader sheet."),
-                new InnvtWhatsNewHighlight(
-                    "sparkles",
-                    "Smooth Draggable Onboarding Chrome",
-                    "Move the window freely from the top bar or empty onboarding backdrop on macOS, Windows, and Linux.")
+                    "Verified Checksums & Crash-Safe Recovery",
+                    "Every destination switch flushes SQLCipher WAL frames, verifies SHA-256 and database integrity before committing, and rolls back interrupted moves cleanly.")
             ],
             technicalReleaseNotes:
-                $"Tapal v{version} adopts Innvt Framework Wave 37.1 (post-Show reduced-motion theme stability fix, InnvtOverlayDragHelper 44px PART_WindowDragStrip and backdrop BeginMoveDrag across startup/onboarding/WhatsNew overlays, InnvtCalmDisclosureToggleTheme removing Fluent #0078D4 checked blue, structured InnvtTermsHighlight summary cards, and PART_ReadFullTermsButton -> PART_FullTermsOverlay modal sheet on .NET 10.0.405).");
+                $"Tapal v{version} adopts Innvt Framework Wave 38 (balanced split Back/Continue onboarding footer, InnvtBackupDestinationMigrationCoordinator, SQLCipher WAL-checkpointed consistent snapshots via IBackupSnapshotTransferAdapter, InnvtBackupDestinationSettingsView + InnvtBackupMigrationSheet 3-way conflict modal, and crash-safe startup migration recovery on .NET 10.0.405).");
     }
 
     private static void MigrateLegacyCompletedStateIfNeeded(

@@ -1025,6 +1025,334 @@ public sealed partial class SqliteLocalMailStore : ILocalMailStore, IFolderMetad
         }
     }
 
+    public int CurrentDatabaseSchemaVersion => SqliteSchema.Migrations.Count;
+
+    public string DatabasePath => options.DatabasePath;
+
+    public async Task<string> GetEncryptionKeyFingerprintSha256Async(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        if (!options.EncryptAtRest)
+        {
+            return "unencrypted-local-dev";
+        }
+
+        var key = await ReadEncryptionKeyAsync(cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    }
+
+    public async Task ExportConsistentEncryptedDatabaseSnapshotAsync(
+        string destinationFilePath,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationFilePath);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var fullDestinationPath = Path.GetFullPath(destinationFilePath);
+        var pathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(fullDestinationPath, options.DatabasePath, pathComparison))
+        {
+            throw new ArgumentException("Backup snapshot path must differ from the active local database path.", nameof(destinationFilePath));
+        }
+
+        var destinationDirectory = Path.GetDirectoryName(fullDestinationPath);
+        if (string.IsNullOrWhiteSpace(destinationDirectory))
+        {
+            throw new ArgumentException("Backup snapshot destination directory is invalid.", nameof(destinationFilePath));
+        }
+
+        Directory.CreateDirectory(destinationDirectory);
+
+        var lifecycleLease = await AcquireOperationLeaseAsync(cancellationToken).ConfigureAwait(false);
+        await using var profilePhysicalExport = RetainProfileSqlResource(lifecycleLease);
+        using var lifecycleLeaseExecution = profilePhysicalExport.EnterLifecycleExecution();
+        try
+        {
+            await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
+            await initializationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+                await using (var connectionScope = RetainProfileSqlResource(connection))
+                {
+                    try
+                    {
+                        await ExecuteNonQueryAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE);", cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception profileBodyFailure)
+                    {
+                        connectionScope.RecordBodyFailure(profileBodyFailure);
+                        ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure);
+                        throw;
+                    }
+                }
+
+                var tempSnapshotPath = Path.Combine(
+                    destinationDirectory,
+                    $".{Path.GetFileName(fullDestinationPath)}.{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    var writeOptions = new FileStreamOptions
+                    {
+                        Mode = FileMode.CreateNew,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        Options = FileOptions.Asynchronous | FileOptions.WriteThrough
+                    };
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        writeOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                    }
+
+                    await using (var sourceStream = new FileStream(
+                        options.DatabasePath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite,
+                        81920,
+                        FileOptions.Asynchronous | FileOptions.SequentialScan))
+                    await using (var targetStream = new FileStream(tempSnapshotPath, writeOptions))
+                    {
+                        await sourceStream.CopyToAsync(targetStream, 81920, cancellationToken).ConfigureAwait(false);
+                        await targetStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                        targetStream.Flush(flushToDisk: true);
+                    }
+
+                    // Convert the isolated snapshot header from WAL to DELETE journal mode so
+                    // backup verification or cloud mounts never spawn -wal/-shm sidecars.
+                    await NormalizeSnapshotJournalModeToDeleteAsync(tempSnapshotPath, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    File.Move(tempSnapshotPath, fullDestinationPath, overwrite: true);
+                    RestrictFilePermissions(fullDestinationPath);
+                }
+                catch
+                {
+                    TryDeleteFileQuietly(tempSnapshotPath);
+                    TryDeleteFileQuietly(tempSnapshotPath + "-wal");
+                    TryDeleteFileQuietly(tempSnapshotPath + "-shm");
+
+                    throw;
+                }
+            }
+            finally
+            {
+                initializationGate.Release();
+            }
+        }
+        catch (Exception exception) when (LocalStoreFailures.TryTranslate(exception, out var translated))
+        {
+            throw translated;
+        }
+        catch (Exception profileBodyFailure)
+        {
+            profilePhysicalExport.RecordBodyFailure(profileBodyFailure);
+            ProfileMutationDomain.RecordCurrentBodyFailure(profileBodyFailure);
+            throw;
+        }
+    }
+
+    public async Task<bool> VerifyEncryptedDatabaseSnapshotAsync(
+        string snapshotFilePath,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotFilePath))
+        {
+            return false;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var fullSnapshotPath = Path.GetFullPath(snapshotFilePath);
+        FileInfo snapshotInfo;
+        try
+        {
+            snapshotInfo = new FileInfo(fullSnapshotPath);
+            if (!snapshotInfo.Exists ||
+                snapshotInfo.Length == 0 ||
+                snapshotInfo.LinkTarget is not null ||
+                snapshotInfo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
+
+        var walSidecarPath = fullSnapshotPath + "-wal";
+        var shmSidecarPath = fullSnapshotPath + "-shm";
+        var hadWalSidecar = File.Exists(walSidecarPath);
+        var hadShmSidecar = File.Exists(shmSidecarPath);
+
+        SqliteConnection? connection = null;
+        try
+        {
+            var encryptionKey = await TryReadSnapshotEncryptionKeyAsync(cancellationToken).ConfigureAwait(false);
+            if (options.EncryptAtRest && string.IsNullOrWhiteSpace(encryptionKey))
+            {
+                return false;
+            }
+
+            SqliteRuntime.Initialize();
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = fullSnapshotPath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            }.ToString();
+
+            connection = new SqliteConnection(connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            if (options.EncryptAtRest)
+            {
+                await using var keyCmd = connection.CreateCommand();
+                keyCmd.CommandText = $"PRAGMA key = '{EscapePragmaString(encryptionKey!)}';";
+                await keyCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await using var checkCmd = connection.CreateCommand();
+            checkCmd.CommandText = "PRAGMA integrity_check(1);";
+            var scalar = await checkCmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return string.Equals(scalar?.ToString(), "ok", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (connection is not null)
+            {
+                try
+                {
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+
+                try
+                {
+                    SqliteConnection.ClearPool(connection);
+                }
+                catch
+                {
+                }
+            }
+
+            if (!hadWalSidecar && IsZeroLengthRegularFile(walSidecarPath))
+            {
+                TryDeleteFileQuietly(walSidecarPath);
+            }
+
+            if (!hadShmSidecar && !File.Exists(walSidecarPath) && File.Exists(shmSidecarPath))
+            {
+                TryDeleteFileQuietly(shmSidecarPath);
+            }
+        }
+    }
+
+    private async Task<string?> TryReadSnapshotEncryptionKeyAsync(CancellationToken cancellationToken)
+    {
+        if (!options.EncryptAtRest || secretStore is null)
+        {
+            return null;
+        }
+
+        return await secretStore.ReadAsync(options.EncryptionKeyName, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task NormalizeSnapshotJournalModeToDeleteAsync(string snapshotPath, CancellationToken cancellationToken)
+    {
+        var encryptionKey = await TryReadSnapshotEncryptionKeyAsync(cancellationToken).ConfigureAwait(false);
+        if (options.EncryptAtRest && string.IsNullOrWhiteSpace(encryptionKey))
+        {
+            throw new InvalidOperationException("Encryption key is unavailable to finalize exported SQLCipher backup snapshot.");
+        }
+
+        SqliteRuntime.Initialize();
+        var connString = new SqliteConnectionStringBuilder
+        {
+            DataSource = snapshotPath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false
+        }.ToString();
+
+        SqliteConnection? conn = null;
+        try
+        {
+            conn = new SqliteConnection(connString);
+            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            if (options.EncryptAtRest)
+            {
+                await using var keyCmd = conn.CreateCommand();
+                keyCmd.CommandText = $"PRAGMA key = '{EscapePragmaString(encryptionKey!)}';";
+                await keyCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await using var modeCmd = conn.CreateCommand();
+            modeCmd.CommandText = "PRAGMA journal_mode = DELETE;";
+            await modeCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (conn is not null)
+            {
+                try
+                {
+                    await conn.DisposeAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+
+                try
+                {
+                    SqliteConnection.ClearPool(conn);
+                }
+                catch
+                {
+                }
+            }
+
+            TryDeleteFileQuietly(snapshotPath + "-wal");
+            TryDeleteFileQuietly(snapshotPath + "-shm");
+        }
+    }
+
+    private static bool IsZeroLengthRegularFile(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists && info.Length == 0 && info.LinkTarget is null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static void TryDeleteFileQuietly(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     public Task PurgeKnownDemoDataAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

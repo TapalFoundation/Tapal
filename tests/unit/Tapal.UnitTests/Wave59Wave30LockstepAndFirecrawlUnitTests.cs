@@ -15,7 +15,7 @@ namespace Tapal.UnitTests;
 public sealed class Wave59Wave30LockstepAndFirecrawlUnitTests
 {
     private const string Wave30FrameworkPublicSourceSha256 =
-        "f6781597a657a43bbc089f5c6d05528a355ef0c3d472589bbaee26f45978679f";
+        "2ff6ef3945684197589b3dafef1a7584f4f19f52682ffe15248fb21be9c1394a";
 
     private const string Wave30DesignTokensSha256 =
         "75f6e6a4ae973c4622d500d299fe78c7809448becfc717072b198aa8029176dd";

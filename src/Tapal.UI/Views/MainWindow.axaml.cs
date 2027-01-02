@@ -12,7 +12,9 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Innvt.Framework.Abstractions.Onboarding;
 using Innvt.Framework.Avalonia.Controls;
+using Innvt.Framework.Avalonia.Controls.Onboarding;
 using Innvt.Framework.Core.Lifetime;
 using System.ComponentModel;
 using System.Windows.Input;
@@ -58,6 +60,8 @@ public partial class MainWindow : UserControl
     private object? mcpHelperDraftInputBinding;
     private long mcpHelperDraftInputAttachment;
     private AttachmentEnvelope? mcpHelperDraftInputEnvelope;
+    private InnvtBackupDestinationSettingsView? attachedBackupDestinationSettingsView;
+    private InnvtBackupTargetConflictResolution? lastBackupConflictResolutionChoice;
 
     private void RetireMcpHelperDraftInputBinding(AttachmentEnvelope? expectedEnvelope = null)
     {
@@ -1319,6 +1323,7 @@ public partial class MainWindow : UserControl
                 catch (Exception error) { first ??= error; }
             if (envelope.Bound && envelope.Owner is { } owner)
             {
+                Attempt(RetireSettingsBackupDestinationView);
                 Attempt(() => owner.PropertyChanged -= OnViewModelPropertyChanged);
                 Attempt(() => owner.MailListTransitionStarting -= OnMailListTransitionStarting);
                 Attempt(() => owner.MailListTransitionCompleted -= OnMailListTransitionCompleted);
@@ -1571,9 +1576,15 @@ public partial class MainWindow : UserControl
             nameof(MainWindowViewModel.IsCleanSection) or
             nameof(MainWindowViewModel.IsProvidersSection) or
             nameof(MainWindowViewModel.IsSettingsSection) or
+            nameof(MainWindowViewModel.IsSettingsAccountsSection) or
             nameof(MainWindowViewModel.IsCompanionInspectorOpen) or
             nameof(MainWindowViewModel.IsAiInspector))
         {
+            if (sender is MainWindowViewModel settingsOwner)
+            {
+                ObserveSettingsBackupDestinationView(settingsOwner);
+            }
+
             ArmResponsiveLayoutRefresh();
         }
     }
@@ -1714,6 +1725,11 @@ public partial class MainWindow : UserControl
 
     private void OnMainWindowLayoutUpdated(object? sender, EventArgs args)
     {
+        if (DataContext is MainWindowViewModel settingsOwner && isAttached)
+        {
+            ObserveSettingsBackupDestinationView(settingsOwner);
+        }
+
         if (OperatingSystem.IsMacOS() && DataContext is MainWindowViewModel languageOwner && isAttached &&
             languageOwner.IsMailWorkspaceVisible)
         {
@@ -2736,6 +2752,111 @@ public partial class MainWindow : UserControl
         ContextRailResizeTag => "Context Rail",
         _ => "Pane"
     };
+
+    private void ObserveSettingsBackupDestinationView(MainWindowViewModel owner)
+    {
+        if (!isAttached || nativeLanguageHostClosing || !ReferenceEquals(DataContext, owner))
+        {
+            return;
+        }
+
+        var host = FindVisualControl<DeferredContentControl>("SettingsAccountsDeferredHost");
+        var nextView = host?.GetVisualDescendants().OfType<InnvtBackupDestinationSettingsView>().FirstOrDefault();
+        if (ReferenceEquals(nextView, attachedBackupDestinationSettingsView))
+        {
+            return;
+        }
+
+        RetireSettingsBackupDestinationView();
+        attachedBackupDestinationSettingsView = nextView;
+        if (nextView is not null)
+        {
+            nextView.DestinationChangeRequested += OnSettingsBackupDestinationChangeRequested;
+            nextView.ConflictResolutionSelected += OnSettingsBackupConflictResolutionSelected;
+            nextView.PropertyChanged += OnSettingsBackupDestinationPropertyChanged;
+        }
+    }
+
+    private void RetireSettingsBackupDestinationView()
+    {
+        lastBackupConflictResolutionChoice = null;
+        if (attachedBackupDestinationSettingsView is not { } existing)
+        {
+            return;
+        }
+
+        existing.DestinationChangeRequested -= OnSettingsBackupDestinationChangeRequested;
+        existing.ConflictResolutionSelected -= OnSettingsBackupConflictResolutionSelected;
+        existing.PropertyChanged -= OnSettingsBackupDestinationPropertyChanged;
+        attachedBackupDestinationSettingsView = null;
+    }
+
+    private async void OnSettingsBackupDestinationChangeRequested(
+        object? sender,
+        InnvtBackupDestinationChangeRequestedArgs args)
+    {
+        if (sender is not InnvtBackupDestinationSettingsView view ||
+            !isAttached ||
+            !ReferenceEquals(sender, attachedBackupDestinationSettingsView) ||
+            DataContext is not MainWindowViewModel vm)
+        {
+            return;
+        }
+
+        try
+        {
+            lastBackupConflictResolutionChoice = null;
+            if (!vm.TryValidateBackupDestinationChange(args, out var invalidResult) && invalidResult is not null)
+            {
+                await vm.ApplyBackupMigrationResultAsync(invalidResult, wasRestoreFromTarget: false, CancellationToken.None);
+                return;
+            }
+
+            var request = await vm.BuildBackupMigrationRequestAsync(args, CancellationToken.None);
+            var result = await view.RunMigrationAsync(vm.BackupMigrationCoordinator, request, CancellationToken.None);
+            await vm.ApplyBackupMigrationResultAsync(result, wasRestoreFromTarget: false, CancellationToken.None);
+        }
+        catch (Exception error)
+        {
+            AppStartupTrace.WriteException("MainWindow.OnSettingsBackupDestinationChangeRequested failed", error);
+        }
+    }
+
+    private void OnSettingsBackupConflictResolutionSelected(
+        object? sender,
+        InnvtBackupTargetConflictResolution resolution)
+    {
+        if (ReferenceEquals(sender, attachedBackupDestinationSettingsView))
+        {
+            lastBackupConflictResolutionChoice = resolution;
+        }
+    }
+
+    private async void OnSettingsBackupDestinationPropertyChanged(
+        object? sender,
+        AvaloniaPropertyChangedEventArgs args)
+    {
+        if (args.Property != InnvtBackupDestinationSettingsView.StatusResultProperty ||
+            !isAttached ||
+            !ReferenceEquals(sender, attachedBackupDestinationSettingsView) ||
+            DataContext is not MainWindowViewModel vm ||
+            args.NewValue is not InnvtBackupMigrationResult nextResult ||
+            ReferenceEquals(nextResult, vm.LastAppliedBackupMigrationResult))
+        {
+            return;
+        }
+
+        var wasRestore = lastBackupConflictResolutionChoice == InnvtBackupTargetConflictResolution.RestoreFromExistingTarget;
+        lastBackupConflictResolutionChoice = null;
+        try
+        {
+            await vm.ApplyBackupMigrationResultAsync(nextResult, wasRestoreFromTarget: wasRestore, CancellationToken.None);
+        }
+        catch (Exception error)
+        {
+            AppStartupTrace.WriteException("MainWindow.OnSettingsBackupDestinationPropertyChanged failed", error);
+        }
+    }
 
     private async void OnBackupFolderPickerRequested(object? sender, EventArgs e)
     {

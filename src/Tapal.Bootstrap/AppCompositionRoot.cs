@@ -675,6 +675,13 @@ public static partial class AppCompositionRoot
         services.AddSingleton<SubscriptionsImapAndProfileP3CustodyService>();
         services.AddSingleton<TapalPresentationAndHelperCustodyService>();
         services.AddSingleton<TapalFrameworkWave30AdoptionService>();
+        services.AddSingleton<TapalBackupSnapshotTransferAdapter>();
+        services.AddSingleton(serviceProvider => new TapalBackupMigrationService(
+            serviceProvider.GetRequiredService<IPlatformServices>(),
+            serviceProvider.GetRequiredService<SqliteLocalMailStore>(),
+            serviceProvider.GetRequiredService<TapalOnboardingGateService>(),
+            serviceProvider.GetRequiredService<AccountSettingsBackupService>(),
+            serviceProvider.GetRequiredService<TapalBackupSnapshotTransferAdapter>()));
         services.AddSingleton<MainWindowViewModel>();
 
         var provider = services.BuildServiceProvider(validateScopes: true);
