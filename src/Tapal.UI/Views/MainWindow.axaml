@@ -7774,10 +7774,10 @@
                                         <TextBlock Text="{Binding BackupPreferenceSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
                                         <WrapPanel ItemSpacing="8" LineSpacing="8">
                                             <Button Name="ShowWhatsNewButton"
-                                                    Content="What's New in Tapal v0.5.5"
+                                                    Content="What's New in Tapal v0.5.6"
                                                     Classes="InlineMailButton"
                                                     Command="{Binding ShowWhatsNewCommand}"
-                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.5"/>
+                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.6"/>
                                             <Button Name="ReplayWelcomeSetupButton"
                                                     Content="Replay Welcome &amp; Backup Setup"
                                                     Classes="InlineMailButton"

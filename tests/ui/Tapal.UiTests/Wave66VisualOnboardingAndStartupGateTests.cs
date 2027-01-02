@@ -50,7 +50,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 platform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.5");
+                "0.5.6");
 
             var legacyPath = Path.Combine(platform.Paths.ConfigDirectory, "onboarding-state.json");
             File.WriteAllText(
@@ -243,7 +243,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(vm.IsMailWorkspaceVisible);
             Assert.True(vm.IsWhatsNewDialogOpen);
             Assert.Equal(InnvtStartupStage.WhatsNew, vm.ActiveStartupStage);
-            Assert.Equal("0.5.5", vm.CurrentWhatsNewRelease.AppVersion);
+            Assert.Equal("0.5.6", vm.CurrentWhatsNewRelease.AppVersion);
             Assert.Equal(3, vm.CurrentWhatsNewRelease.Highlights.Count);
 
             await vm.InitializeAsync();
@@ -258,7 +258,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtStartupStage.Workspace, vm.ActiveStartupStage);
 
             var nextGate = new TapalOnboardingGateService(fixture.Platform);
-            Assert.Equal("0.5.5", nextGate.CurrentState.LastSeenAppVersion);
+            Assert.Equal("0.5.6", nextGate.CurrentState.LastSeenAppVersion);
             Assert.Equal(InnvtStartupRouteDecision.WorkspaceReady, nextGate.EvaluateStartupRoute());
 
             vm.ShowWhatsNewCommand.Execute(null);
@@ -491,7 +491,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.Equal(InnvtBackupProvider.CustomFolder, completed.BackupProvider);
             Assert.Equal(customFolder, completed.BackupCustomPath);
             Assert.Equal(InnvtBackupCadence.Weekly, completed.BackupCadence);
-            Assert.Equal("0.5.5", completed.LastSeenAppVersion);
+            Assert.Equal("0.5.6", completed.LastSeenAppVersion);
             AssertFileMode0600OnUnix(v1Path);
 
             await gate.WriteBackupManifestAsync(customFolder, CancellationToken.None);
@@ -501,7 +501,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
             Assert.True(InnvtBackupLocationResolver.TryParseManifestJson(manifestJson, out var parsedManifest));
             Assert.NotNull(parsedManifest);
             Assert.Equal("com.tapal.app", parsedManifest!.ApplicationId);
-            Assert.Equal("0.5.5", parsedManifest.AppVersion);
+            Assert.Equal("0.5.6", parsedManifest.AppVersion);
             Assert.Equal(InnvtBackupProvider.CustomFolder, parsedManifest.Provider);
             Assert.Equal(InnvtBackupCadence.Weekly, parsedManifest.Cadence);
 
@@ -632,7 +632,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 seedPlatform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.5");
+                "0.5.6");
             var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
                 new TapalStoreOptions(
                     Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db"),
@@ -734,7 +734,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 seedPlatform.Paths.ConfigDirectory,
                 InnvtBackupProvider.LocalOnly,
                 InnvtBackupCadence.Daily,
-                "0.5.5");
+                "0.5.6");
             var dbPath = Path.Combine(seedPlatform.Paths.DataDirectory, "tapal.db");
             var seedStore = new Tapal.Data.Store.Sqlite.SqliteLocalMailStore(
                 new TapalStoreOptions(
@@ -762,7 +762,7 @@ public sealed class Wave66VisualOnboardingAndStartupGateTests
                 {
                     schemaVersion = 1,
                     applicationId = "com.tapal.app",
-                    appVersion = "0.5.5",
+                    appVersion = "0.5.6",
                     targetSchemaVersion = 123,
                     plaintextSha384 = sha384,
                     snapshotFileName,

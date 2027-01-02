@@ -590,7 +590,7 @@ public sealed class TapalOnboardingGateService
                     "Move the window freely from the top bar or empty onboarding backdrop on macOS, Windows, and Linux.")
             ],
             technicalReleaseNotes:
-                $"Tapal v{version} adopts Innvt Framework Wave 37 (InnvtOverlayDragHelper 44px PART_WindowDragStrip and backdrop BeginMoveDrag across startup/onboarding/WhatsNew overlays, InnvtCalmDisclosureToggleTheme removing Fluent #0078D4 checked blue, structured InnvtTermsHighlight summary cards, and PART_ReadFullTermsButton -> PART_FullTermsOverlay modal sheet on .NET 10.0.405).");
+                $"Tapal v{version} adopts Innvt Framework Wave 37.1 (post-Show reduced-motion theme stability fix, InnvtOverlayDragHelper 44px PART_WindowDragStrip and backdrop BeginMoveDrag across startup/onboarding/WhatsNew overlays, InnvtCalmDisclosureToggleTheme removing Fluent #0078D4 checked blue, structured InnvtTermsHighlight summary cards, and PART_ReadFullTermsButton -> PART_FullTermsOverlay modal sheet on .NET 10.0.405).");
     }
 
     private static void MigrateLegacyCompletedStateIfNeeded(

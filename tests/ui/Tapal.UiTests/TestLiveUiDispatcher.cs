@@ -51,27 +51,6 @@ internal static class TestLiveUiDispatcher
                 registerParsers?.Invoke(null, null);
                 return assetLoader;
             });
-
-        EnsureRegistered(
-            current,
-            currentMutable,
-            getService,
-            bindMethod,
-            typeof(Avalonia.Platform.ICursorFactory),
-            static () => DispatchProxy.Create<Avalonia.Platform.ICursorFactory, NoopCursorFactoryProxy>());
-
-        var globalClockType = typeof(Avalonia.Animation.Animatable).Assembly
-            .GetType("Avalonia.Animation.IGlobalClock");
-        if (globalClockType is not null)
-        {
-            EnsureRegistered(
-                current,
-                currentMutable,
-                getService,
-                bindMethod,
-                globalClockType,
-                () => DispatchProxy.Create(globalClockType, typeof(NoopGlobalClockProxy)));
-        }
     }
 
     private static void EnsureRegistered<TService>(
@@ -190,40 +169,6 @@ internal static class TestLiveUiDispatcher
     {
         EnsureInitialized();
         return Dispatcher.UIThread.InvokeAsync(action);
-    }
-
-    private class NoopCursorFactoryProxy : DispatchProxy
-    {
-        private static readonly object? SharedCursor = Create<Avalonia.Platform.ICursorImpl, NoopCursorImplProxy>();
-
-        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
-            targetMethod?.ReturnType == typeof(Avalonia.Platform.ICursorImpl) ? SharedCursor : null;
-    }
-
-    private class NoopCursorImplProxy : DispatchProxy
-    {
-        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => null;
-    }
-
-    private class NoopGlobalClockProxy : DispatchProxy
-    {
-        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
-        {
-            var returnType = targetMethod?.ReturnType;
-            if (returnType is null || returnType == typeof(void))
-                return null;
-            if (returnType == typeof(IDisposable))
-                return NoopDisposable.Instance;
-            if (returnType.IsValueType)
-                return Activator.CreateInstance(returnType);
-            return null;
-        }
-    }
-
-    private sealed class NoopDisposable : IDisposable
-    {
-        internal static readonly NoopDisposable Instance = new();
-        public void Dispose() { }
     }
 
     private sealed class NoopInputProvider : ManagedDispatcherImpl.IManagedDispatcherInputProvider
