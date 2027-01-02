@@ -338,9 +338,35 @@ public sealed class Wave64PureLocalMacClosureIntegrationTests
             }
         }
         const string ownedDotnet = "/Users/jp/Organization/Innvt/Development/Toolchains/dotnet/dotnet";
-        if (File.Exists(ownedDotnet))
+        if (psi.Environment.TryGetValue("TAPAL_DOTNET", out var existingDotnet)
+            && !string.IsNullOrWhiteSpace(existingDotnet)
+            && File.Exists(existingDotnet))
         {
-            psi.Environment["TAPAL_DOTNET"] = ownedDotnet;
+            psi.Environment["TAPAL_DOTNET"] = existingDotnet;
+        }
+        else if (Environment.ProcessPath is { Length: > 0 } currentHost
+            && string.Equals(Path.GetFileNameWithoutExtension(currentHost), "dotnet", StringComparison.OrdinalIgnoreCase)
+            && File.Exists(currentHost))
+        {
+            psi.Environment["TAPAL_DOTNET"] = currentHost;
+        }
+        else
+        {
+            var frameworkArtifacts = Path.GetFullPath(Path.Combine(workingDirectory, "..", "..", "..", "Framework", ".artifacts"));
+            var staged100405 = Directory.Exists(frameworkArtifacts)
+                ? Directory.GetDirectories(frameworkArtifacts, "sdk-c1448-common-10.0.405-*")
+                    .OrderByDescending(static p => p, StringComparer.Ordinal)
+                    .Select(static dir => Path.Combine(dir, "sdkroot", "dotnet"))
+                    .FirstOrDefault(File.Exists)
+                : null;
+            if (!string.IsNullOrWhiteSpace(staged100405))
+            {
+                psi.Environment["TAPAL_DOTNET"] = staged100405;
+            }
+            else if (File.Exists(ownedDotnet))
+            {
+                psi.Environment["TAPAL_DOTNET"] = ownedDotnet;
+            }
         }
         foreach (var arg in arguments)
         {

@@ -30,125 +30,37 @@ public sealed class Wave50PureSoftwareBacklogUiTests
     }
 
     [Fact]
-    public async Task L2469_welcome_sample_walkthrough_enforces_in_memory_lifecycle_stage_guards_zero_writes_ax_and_restart_replay()
+    public async Task L2469_welcome_and_native_ax_exclude_removed_sample_mail_walkthrough_zero_writes()
     {
         var root = Path.Combine(AppContext.BaseDirectory, ".w50-scratch", $"tapal-w50-welcome-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
         try
         {
-            // Confirm MainWindowViewModelTests no longer retains superseded active-store sample seeding or completion expectations.
-            var testsPath = Path.Combine(AppRoot(), "tests", "ui", "Tapal.UiTests", "MainWindowViewModelTests.cs");
-            var welcomeTestsSource = await File.ReadAllTextAsync(testsPath);
-            var sampleStart = welcomeTestsSource.IndexOf("public async Task Welcome_can_open_local_sample_mailbox_without_first_skipping_setup", StringComparison.Ordinal);
-            Assert.True(sampleStart >= 0);
-            var sampleEnd = welcomeTestsSource.IndexOf("private sealed class TestCommandObserver", sampleStart, StringComparison.Ordinal);
-            var sampleSlice = sampleEnd > sampleStart
-                ? welcomeTestsSource[sampleStart..sampleEnd]
-                : welcomeTestsSource[sampleStart..Math.Min(welcomeTestsSource.Length, sampleStart + 12_000)];
-            Assert.DoesNotContain("Assert.NotNull(await store.ReadMessageAsync(\"sample-001\"", sampleSlice, StringComparison.Ordinal);
-            Assert.DoesNotContain("Assert.NotEmpty(await store.ListAccountsAsync", sampleSlice, StringComparison.Ordinal);
+            var vmSourcePath = Path.Combine(AppRoot(), "src", "Tapal.UI", "ViewModels", "MainWindowViewModel.cs");
+            var vmSource = await File.ReadAllTextAsync(vmSourcePath);
+            Assert.DoesNotContain("OpenSampleMailboxFromWelcomeCommand", vmSource, StringComparison.Ordinal);
+            Assert.DoesNotContain("Try Sample Mail", File.ReadAllText(Path.Combine(AppRoot(), "src", "Tapal.UI", "Views", "MainWindow.axaml")), StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(AppRoot(), "src", "Tapal.UI", "Services", "SampleMailboxSeeder.cs")));
 
-            // First session: Welcome active -> stage guards -> full in-memory progression -> Close -> zero disk/DB writes.
-            await using (var fixture = await WelcomeSessionFixture.CreateAsync(root))
+            await using var fixture = await WelcomeSessionFixture.CreateAsync(root);
+            var vm = fixture.ViewModel;
+            var store = fixture.Services.GetRequiredService<ILocalMailStore>();
+            var onboardingStore = fixture.Services.GetRequiredService<OnboardingStateStore>();
+
+            await fixture.OnPresentationActorAsync(() =>
             {
-                var vm = fixture.ViewModel;
-                var store = fixture.Services.GetRequiredService<ILocalMailStore>();
-                var onboardingStore = fixture.Services.GetRequiredService<OnboardingStateStore>();
+                Assert.True(vm.IsFirstRunOnboardingActive);
+                Assert.True(vm.IsOnboardingWelcomeStep);
+                Assert.False(vm.HasRealAccounts);
+                Assert.False(vm.TryRunNativeAccessibilityAction("welcome-sample-mail"));
+                Assert.False(vm.TryRunNativeAccessibilityAction("sample-walkthrough-close"));
+                Assert.True(vm.IsFirstRunOnboardingActive);
+                Assert.True(vm.IsOnboardingWelcomeStep);
+            });
 
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    Assert.True(vm.IsFirstRunOnboardingActive);
-                    Assert.True(vm.IsOnboardingWelcomeStep);
-                    Assert.False(vm.IsSampleWalkthroughVisible);
-                    Assert.False(vm.HasRealAccounts);
-                    Assert.False(vm.CanReviewSampleProtection);
-                    Assert.False(vm.CanPreviewSampleCleanup);
-                    Assert.False(vm.CanApplySampleCleanup);
-                    Assert.False(vm.CanUndoSampleCleanup);
-                    Assert.False(vm.CanReplaySampleCleanup);
-
-                    Assert.True(vm.TryRunNativeAccessibilityAction("welcome-sample-mail"));
-                });
-                await vm.WaitForNativeAccessibilityActionAsync().WaitAsync(TimeSpan.FromSeconds(20));
-
-                await fixture.OnPresentationActorAsync(() =>
-                {
-                    Assert.True(vm.IsSampleWalkthroughVisible);
-                    Assert.Equal("1. Group repeated senders", vm.SampleWalkthroughStepTitle);
-                    Assert.True(vm.CanReviewSampleProtection);
-                    Assert.False(vm.CanPreviewSampleCleanup);
-                    Assert.False(vm.CanApplySampleCleanup);
-                    Assert.False(vm.CanUndoSampleCleanup);
-                    Assert.False(vm.CanReplaySampleCleanup);
-
-                    // Stage guards must ignore out-of-order advancement.
-                    vm.PreviewSampleCleanupCommand.Execute(null);
-                    vm.ApplySampleCleanupCommand.Execute(null);
-                    vm.UndoSampleCleanupCommand.Execute(null);
-                    vm.ReplaySampleCleanupCommand.Execute(null);
-                    Assert.Equal("1. Group repeated senders", vm.SampleWalkthroughStepTitle);
-                    Assert.True(vm.CanReviewSampleProtection);
-
-                    vm.ReviewSampleProtectionCommand.Execute(null);
-                    Assert.Equal("2. Protect and skip", vm.SampleWalkthroughStepTitle);
-                    Assert.True(vm.CanPreviewSampleCleanup);
-
-                    vm.PreviewSampleCleanupCommand.Execute(null);
-                    Assert.Equal("3. Preview the exact scope", vm.SampleWalkthroughStepTitle);
-                    Assert.True(vm.CanApplySampleCleanup);
-
-                    vm.ApplySampleCleanupCommand.Execute(null);
-                    Assert.Equal("4. Review the simulation receipt", vm.SampleWalkthroughStepTitle);
-                    Assert.True(vm.CanUndoSampleCleanup);
-
-                    vm.UndoSampleCleanupCommand.Execute(null);
-                    Assert.Equal("Simulation undone", vm.SampleWalkthroughStepTitle);
-                    Assert.True(vm.CanReplaySampleCleanup);
-
-                    vm.ReplaySampleCleanupCommand.Execute(null);
-                    Assert.Equal("1. Group repeated senders", vm.SampleWalkthroughStepTitle);
-                    Assert.True(vm.CanReviewSampleProtection);
-
-                    vm.CloseSampleWalkthroughCommand.Execute(null);
-                    Assert.False(vm.IsSampleWalkthroughVisible);
-                    Assert.Equal("Welcome ready", vm.StatusText);
-                    Assert.True(vm.IsFirstRunOnboardingActive);
-                    Assert.True(vm.IsOnboardingWelcomeStep);
-                    Assert.False(vm.HasRealAccounts);
-                });
-
-                Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));
-                Assert.Null(await store.ReadMessageAsync("sample-001", CancellationToken.None));
-                Assert.Empty(await store.ListQueuedOperationsAsync(20, CancellationToken.None));
-                Assert.Null(await onboardingStore.ReadAsync(CancellationToken.None));
-            }
-
-            // Restart session on the same root: Welcome onboarding remains active and sample walkthrough replays cleanly with zero persisted accounts.
-            await using (var restarted = await WelcomeSessionFixture.CreateAsync(root))
-            {
-                var vm = restarted.ViewModel;
-                var store = restarted.Services.GetRequiredService<ILocalMailStore>();
-
-                await restarted.OnPresentationActorAsync(() =>
-                {
-                    Assert.True(vm.IsFirstRunOnboardingActive);
-                    Assert.True(vm.IsOnboardingWelcomeStep);
-                    Assert.False(vm.IsSampleWalkthroughVisible);
-                    Assert.True(vm.TryRunNativeAccessibilityAction("welcome-sample-mail"));
-                });
-                await vm.WaitForNativeAccessibilityActionAsync().WaitAsync(TimeSpan.FromSeconds(20));
-
-                await restarted.OnPresentationActorAsync(() =>
-                {
-                    Assert.True(vm.IsSampleWalkthroughVisible);
-                    Assert.Equal("1. Group repeated senders", vm.SampleWalkthroughStepTitle);
-                    vm.CloseSampleWalkthroughCommand.Execute(null);
-                    Assert.False(vm.IsSampleWalkthroughVisible);
-                });
-
-                Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));
-                Assert.Null(await store.ReadMessageAsync("sample-001", CancellationToken.None));
-            }
+            Assert.Empty(await store.ListAccountsAsync(CancellationToken.None));
+            Assert.Empty(await store.ListQueuedOperationsAsync(20, CancellationToken.None));
+            Assert.Null(await onboardingStore.ReadAsync(CancellationToken.None));
         }
         finally
         {

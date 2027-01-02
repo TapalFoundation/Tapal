@@ -889,7 +889,7 @@
                                            SelectedBackupCadence="{Binding SelectedBackupCadence, Mode=TwoWay}"
                                            BrowseFolderCommand="{Binding BrowseBackupFolderCommand}"
                                            QuickStartTitle="Connect your workspace"
-                                           QuickStartSubtitle="Link an account now, explore the guided offline sample workspace, or open Tapal directly."
+                                           QuickStartSubtitle="Link an account now or open Tapal directly."
                                            FinishButtonText="Start Empty"
                                            CompleteCommand="{Binding CompleteVisualOnboardingCommand}"
                                            IsSolid="{Binding IsCanonicalSolidSurfaceRequired}"
@@ -955,29 +955,16 @@
                                     CommandParameter="custom-imap-smtp"
                                     AutomationProperties.Name="Connect IMAP account"/>
                         </Grid>
-                        <Grid ColumnDefinitions="*,*"
-                              ColumnSpacing="10"
-                              IsVisible="{Binding IsOnboardingMainNavigationVisible}">
-                            <Button Name="GetStartedButton"
-                                    Content="Connect another host"
-                                    Classes="OnboardingSecondaryButton"
-                                    MinWidth="0"
-                                    HorizontalAlignment="Stretch"
-                                    TabIndex="24"
-                                    AutomationProperties.Name="Connect mail"
-                                    AutomationProperties.HelpText="Open guided account setup for any mail host."
-                                    Command="{Binding GetStartedCommand}"/>
-                            <Button Name="ExploreSampleMailButton"
-                                    Grid.Column="1"
-                                    Content="Try Sample Mail"
-                                    Classes="OnboardingSecondaryButton"
-                                    MinWidth="0"
-                                    HorizontalAlignment="Stretch"
-                                    TabIndex="25"
-                                    AutomationProperties.Name="Try Sample Mail"
-                                    AutomationProperties.HelpText="Open an offline synthetic cleanup walkthrough with grouping, protection, preview, receipt, and undo. No real account is changed."
-                                    Command="{Binding OpenSampleMailboxFromWelcomeCommand}"/>
-                        </Grid>
+                        <Button Name="GetStartedButton"
+                                Content="Connect another host"
+                                Classes="OnboardingSecondaryButton"
+                                MinWidth="0"
+                                HorizontalAlignment="Stretch"
+                                IsVisible="{Binding IsOnboardingMainNavigationVisible}"
+                                TabIndex="24"
+                                AutomationProperties.Name="Connect mail"
+                                AutomationProperties.HelpText="Open guided account setup for any mail host."
+                                Command="{Binding GetStartedCommand}"/>
                         <WrapPanel HorizontalAlignment="Center"
                                    ItemSpacing="14"
                                    LineSpacing="4">
@@ -1002,11 +989,6 @@
                                     Command="{Binding ReturnToOnboardingWelcomeCommand}"
                                     AutomationProperties.HelpText="Return after an incomplete page entry. Current input and entered local work remain retained."/>
                         </WrapPanel>
-                        <TextBlock Text="{Binding SampleWalkthroughOpenError}"
-                                   IsVisible="{Binding HasSampleWalkthroughOpenError}"
-                                   Classes="SetupCheckText"
-                                   TextWrapping="Wrap"
-                                   AutomationProperties.Name="{Binding SampleWalkthroughOpenError}"/>
                     </StackPanel>
                 </innvt:InnvtOnboardingFlowHost.ProductQuickStartContent>
             </innvt:InnvtOnboardingFlowHost>
@@ -1743,18 +1725,9 @@
                                 <TextBlock Text="Privacy Choices"/>
                             </StackPanel>
                         </Button>
-                        <Button Classes="ExecutiveHomeSecondaryButton"
-                                AutomationProperties.Name="See Tapal work"
-                                AutomationProperties.HelpText="Open the offline cleanup walkthrough with grouping, protection, preview, receipt, and undo. It does not add sample data to your mailbox."
-                                Command="{Binding OpenSampleMailboxCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <innvt:IconView Classes="TapalIcon TapalIconSpecializedPalette ExecutiveHomeSecondaryButtonIcon" IconId="menu" IconSize="15" Width="15" Height="15"/>
-                                <TextBlock Text="See Tapal work"/>
-                            </StackPanel>
-                        </Button>
                     </StackPanel>
 
-                    <TextBlock Text="Start with the mailbox you use every day, or preview a sample cleanup first. Tapal stays quiet until it can show a useful choice."
+                    <TextBlock Text="Start with the mailbox you use every day. Tapal stays quiet until it can show a useful choice."
                                Classes="ExecutiveHomeNote"
                                TextWrapping="Wrap"/>
                     <TextBlock Text="{Binding LegacySampleMailboxWarning}"
@@ -2196,14 +2169,6 @@
                                                        Classes="ConnectedDailyBriefDemoDetail CompactDailyBriefSecondary"
                                                        IsVisible="{Binding IsAdaptiveDailyBriefSecondaryVisible}"
                                                        TextWrapping="Wrap"/>
-                                            <Button Name="SampleWalkthroughReplayButton"
-                                                    Content="Replay sample walkthrough"
-                                                    Classes="InlineMailButton"
-                                                    HorizontalAlignment="Left"
-                                                    Margin="0,6,0,0"
-                                                    AutomationProperties.Name="Replay synthetic cleanup walkthrough"
-                                                    AutomationProperties.HelpText="Restart the offline group, protect, preview, receipt, and undo simulation without changing stored mail."
-                                                    Command="{Binding OpenSampleMailboxCommand}"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -7784,10 +7749,10 @@
                                         <TextBlock Text="{Binding BackupPreferenceSummary}" Classes="InspectorRowDetail" TextWrapping="Wrap"/>
                                         <WrapPanel ItemSpacing="8" LineSpacing="8">
                                             <Button Name="ShowWhatsNewButton"
-                                                    Content="What's New in Tapal v0.5.7"
+                                                    Content="What's New in Tapal v0.5.8"
                                                     Classes="InlineMailButton"
                                                     Command="{Binding ShowWhatsNewCommand}"
-                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.7"/>
+                                                    AutomationProperties.Name="Show What's New in Tapal v0.5.8"/>
                                             <Button Name="ReplayWelcomeSetupButton"
                                                     Content="Replay Welcome &amp; Backup Setup"
                                                     Classes="InlineMailButton"
@@ -12048,79 +12013,6 @@
         </innvt:DeferredContentControl>
             </innvtOnb:InnvtStartupGateOverlayHost.WorkspaceContent>
         </innvtOnb:InnvtStartupGateOverlayHost>
-        <Grid Grid.Row="0"
-              ZIndex="20"
-              Background="{StaticResource TapalBrushModalScrim}"
-              IsVisible="{Binding IsSampleWalkthroughVisible}"
-              AutomationProperties.Name="See Tapal work, synthetic cleanup walkthrough"
-              AutomationProperties.HelpText="Offline sample only. This walkthrough never changes mail, accounts, or providers.">
-            <Border Classes="TopLevelCard SetupPanel"
-                    KeyboardNavigation.TabNavigation="Cycle"
-                    MaxWidth="560"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Margin="16"
-                    Padding="24">
-                <ScrollViewer MaxHeight="640"
-                              HorizontalScrollBarVisibility="Disabled"
-                              VerticalScrollBarVisibility="Auto">
-                    <StackPanel Spacing="14">
-                        <TextBlock Text="See Tapal work" Classes="PanelTitle"/>
-                        <TextBlock Text="This is a local, synthetic cleanup simulation. Nothing is sent, unsubscribed, moved, deleted, or changed in a real account. AI and network access are not required."
-                                   Classes="InspectorRowDetail" TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding SampleWalkthroughStepTitle}"
-                                   Classes="InspectorRowTitle"
-                                   AutomationProperties.Name="{Binding SampleWalkthroughStepTitle}"/>
-                        <TextBlock Text="{Binding SampleWalkthroughStepDetail}"
-                                   Classes="InspectorRowDetail"
-                                   TextWrapping="Wrap"
-                                   AutomationProperties.Name="{Binding SampleWalkthroughStepDetail}"/>
-                        <WrapPanel Orientation="Horizontal">
-                            <Button Content="Review protected mail"
-                                    Classes="InlineMailButton AccentInlineButton"
-                                    Margin="0,0,8,8"
-                                    IsVisible="{Binding CanReviewSampleProtection}"
-                                    views:MainWindow.FocusWhenTrue="{Binding CanReviewSampleProtection}"
-                                    AutomationProperties.Name="Review protected sample mail"
-                                    Command="{Binding ReviewSampleProtectionCommand}"/>
-                            <Button Content="Preview exact scope"
-                                    Classes="InlineMailButton AccentInlineButton"
-                                    Margin="0,0,8,8"
-                                    IsVisible="{Binding CanPreviewSampleCleanup}"
-                                    views:MainWindow.FocusWhenTrue="{Binding CanPreviewSampleCleanup}"
-                                    AutomationProperties.Name="Preview synthetic cleanup scope"
-                                    Command="{Binding PreviewSampleCleanupCommand}"/>
-                            <Button Content="Simulate archive"
-                                    Classes="InlineMailButton AccentInlineButton"
-                                    Margin="0,0,8,8"
-                                    IsVisible="{Binding CanApplySampleCleanup}"
-                                    views:MainWindow.FocusWhenTrue="{Binding CanApplySampleCleanup}"
-                                    AutomationProperties.Name="Simulate archive of two sample newsletters"
-                                    Command="{Binding ApplySampleCleanupCommand}"/>
-                            <Button Content="Undo simulation"
-                                    Classes="InlineMailButton AccentInlineButton"
-                                    Margin="0,0,8,8"
-                                    IsVisible="{Binding CanUndoSampleCleanup}"
-                                    views:MainWindow.FocusWhenTrue="{Binding CanUndoSampleCleanup}"
-                                    AutomationProperties.Name="Undo synthetic cleanup simulation"
-                                    Command="{Binding UndoSampleCleanupCommand}"/>
-                            <Button Content="Replay sample"
-                                    Classes="InlineMailButton"
-                                    Margin="0,0,8,8"
-                                    IsVisible="{Binding CanReplaySampleCleanup}"
-                                    views:MainWindow.FocusWhenTrue="{Binding CanReplaySampleCleanup}"
-                                    AutomationProperties.Name="Replay synthetic cleanup walkthrough"
-                                    Command="{Binding ReplaySampleCleanupCommand}"/>
-                            <Button Content="Close"
-                                    Classes="InlineMailButton"
-                                    Margin="0,0,8,8"
-                                    AutomationProperties.Name="Close synthetic cleanup walkthrough"
-                                    Command="{Binding CloseSampleWalkthroughCommand}"/>
-                        </WrapPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-        </Grid>
         <!-- Recovery export remains reachable while the composer is disabled or closed. -->
         <Border Name="ComposerRecoveryExportFooter"
                 Grid.Row="1"

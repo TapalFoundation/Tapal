@@ -885,10 +885,6 @@ internal static partial class MacNativeAccessibilityBridge
     private const int MailboxFilterArchiveMask = 1 << 3;
     private const int MailboxFilterJunkMask = 1 << 4;
     private const int MailboxFilterTrashMask = 1 << 5;
-    private const string WelcomeSampleMailActionId = "welcome-sample-mail";
-    private const string HomeSampleMailActionId = "home-sample-mail";
-    // Native patch action ids above route through MainWindowViewModel.TryRunNativeAccessibilityAction
-    // to OpenSampleMailboxFromWelcomeAsync and OpenSampleMailboxAsync.
 
     public static void TryInstallForStartupTrace(string stage, MainWindowViewModel viewModel, Window originalHost)
     {
@@ -1415,8 +1411,6 @@ internal static partial class MacNativeAccessibilityBridge
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.CanChangeInterfaceLanguage), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsFirstRunOnboardingActive), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsOnboardingWelcomeStep), StringComparison.Ordinal) ||
-            string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsSampleWalkthroughVisible), StringComparison.Ordinal) ||
-            string.Equals(args.PropertyName, nameof(MainWindowViewModel.SampleWalkthroughStepTitle), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsOnboardingSetupStep), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsAccountOnboardingStep), StringComparison.Ordinal) ||
             string.Equals(args.PropertyName, nameof(MainWindowViewModel.IsFinishOnboardingStep), StringComparison.Ordinal) ||
@@ -2138,15 +2132,8 @@ internal static partial class MacNativeAccessibilityBridge
         try
         {
             var onboardingReviewMode = PublishOnboardingReviewState(viewModel);
-            var sampleWalkthroughVisible = viewModel.IsSampleWalkthroughVisible;
-            var sampleWalkthroughStage = viewModel.CanReviewSampleProtection ? 0 :
-                viewModel.CanPreviewSampleCleanup ? 1 :
-                viewModel.CanApplySampleCleanup ? 2 :
-                viewModel.CanUndoSampleCleanup ? 3 :
-                viewModel.CanReplaySampleCleanup ? 4 : -1;
             var getStartedVisible = viewModel.IsOnboardingWizardOpen &&
-                                    !viewModel.IsOnboardingLocalReviewRequested && viewModel.IsOnboardingWelcomeStep &&
-                                    !sampleWalkthroughVisible;
+                                    !viewModel.IsOnboardingLocalReviewRequested && viewModel.IsOnboardingWelcomeStep;
             var setupVisible = viewModel.IsOnboardingWizardOpen && viewModel.IsOnboardingSetupStep;
             var accountSetupVisible = setupVisible && viewModel.IsAccountOnboardingStep;
             var finishSetupVisible = setupVisible && viewModel.IsFinishOnboardingStep;
@@ -2189,11 +2176,6 @@ internal static partial class MacNativeAccessibilityBridge
                     $"save={dailyMailAccessibilityState.CanSaveCorrection}; " +
                     $"undo={dailyMailAccessibilityState.CanUndoCorrection}.");
             }
-            TapalSetAvaloniaNativeAccessibilitySampleWalkthroughState(
-                sampleWalkthroughVisible ? 1 : 0,
-                sampleWalkthroughStage,
-                viewModel.SampleWalkthroughStepTitle,
-                viewModel.SampleWalkthroughStepDetail);
             TapalSetAvaloniaNativeAccessibilityGetStartedVisible(getStartedVisible ? 1 : 0);
             TapalSetAvaloniaNativeAccessibilitySetupVisible(setupVisible ? 1 : 0);
             TapalSetAvaloniaNativeAccessibilityAccountSetupVisible(accountSetupVisible ? 1 : 0);
@@ -3404,13 +3386,6 @@ internal static partial class MacNativeAccessibilityBridge
 
     [DllImport("libAvaloniaNative", EntryPoint = "TapalSetAvaloniaNativeAccessibilityGetStartedVisible", CallingConvention = CallingConvention.Cdecl)]
     private static extern void TapalSetAvaloniaNativeAccessibilityGetStartedVisible(int visible);
-
-    [DllImport("libAvaloniaNative", EntryPoint = "TapalSetAvaloniaNativeAccessibilitySampleWalkthroughState", CallingConvention = CallingConvention.Cdecl)]
-    private static extern void TapalSetAvaloniaNativeAccessibilitySampleWalkthroughState(
-        int visible,
-        int stage,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string title,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string detail);
 
     [DllImport("libAvaloniaNative", EntryPoint = "TapalSetAvaloniaNativeAccessibilitySetupVisible", CallingConvention = CallingConvention.Cdecl)]
     private static extern void TapalSetAvaloniaNativeAccessibilitySetupVisible(int visible);

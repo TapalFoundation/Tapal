@@ -64,21 +64,18 @@ public sealed class ImapMoveUndoTests
     }
 
     [Fact]
-    public async Task Undo_sample_move_restores_folder_without_provider_queue()
+    public async Task Reserved_sample_account_id_remains_quarantined_without_sample_mail_walkthrough()
     {
         await using var fixture = await Fixture.CreateAsync(MailProviderKind.Maildir, "local-archive");
         var holdError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             fixture.Store.UpsertAccountAsync(
-                new MailAccount(SampleMailboxSeeder.AccountId, "Sample", "you@sample.tapal", MailProviderKind.Maildir, true),
+                new MailAccount(LegacySampleMailboxIdentity.AccountId, "Sample", "you@sample.tapal", MailProviderKind.Maildir, true),
                 CancellationToken.None));
         Assert.Contains("held for recovery review", holdError.Message, StringComparison.OrdinalIgnoreCase);
 
-        await fixture.ExecuteOnActorAsync(() => fixture.ViewModel.OpenSampleMailboxCommand);
-        Assert.True(fixture.ViewModel.IsSampleWalkthroughVisible);
-        Assert.Equal("Sample walkthrough ready", fixture.ViewModel.StatusText);
         Assert.DoesNotContain(
             await fixture.Store.ListAccountsAsync(CancellationToken.None),
-            account => account.Id == SampleMailboxSeeder.AccountId);
+            account => account.Id == LegacySampleMailboxIdentity.AccountId);
         Assert.Empty(await fixture.Store.ListQueuedOperationsAsync(10, CancellationToken.None));
     }
 

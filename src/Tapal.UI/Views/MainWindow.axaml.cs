@@ -1542,14 +1542,10 @@ public partial class MainWindow : UserControl
             ClearViewportBeforeAllMail();
 
         if (args.PropertyName is nameof(MainWindowViewModel.IsCommandPaletteOpen) or
-            nameof(MainWindowViewModel.IsShortcutOverlayOpen) or
-            nameof(MainWindowViewModel.IsSampleWalkthroughVisible) &&
+            nameof(MainWindowViewModel.IsShortcutOverlayOpen) &&
             sender is MainWindowViewModel overlayViewModel)
         {
-            UpdateOverlayReturnFocus(
-                overlayViewModel,
-                sampleWalkthroughClosed: args.PropertyName == nameof(MainWindowViewModel.IsSampleWalkthroughVisible) &&
-                    !overlayViewModel.IsSampleWalkthroughVisible);
+            UpdateOverlayReturnFocus(overlayViewModel);
         }
 
         if (args.PropertyName == nameof(MainWindowViewModel.IsStartupComplete) &&
@@ -1589,12 +1585,9 @@ public partial class MainWindow : UserControl
         }
     }
 
-    private void UpdateOverlayReturnFocus(
-        MainWindowViewModel viewModel,
-        bool sampleWalkthroughClosed = false)
+    private void UpdateOverlayReturnFocus(MainWindowViewModel viewModel)
     {
-        if (viewModel.IsCommandPaletteOpen || viewModel.IsShortcutOverlayOpen ||
-            viewModel.IsSampleWalkthroughVisible)
+        if (viewModel.IsCommandPaletteOpen || viewModel.IsShortcutOverlayOpen)
         {
             if (overlayReturnFocus is null &&
                 TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is InputElement focused)
@@ -1611,14 +1604,12 @@ public partial class MainWindow : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             if (!isAttached || !ReferenceEquals(DataContext, viewModel) ||
-                viewModel.IsCommandPaletteOpen || viewModel.IsShortcutOverlayOpen ||
-                viewModel.IsSampleWalkthroughVisible)
+                viewModel.IsCommandPaletteOpen || viewModel.IsShortcutOverlayOpen)
             {
                 return;
             }
 
-            if (!sampleWalkthroughClosed &&
-                TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is InputElement current &&
+            if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is InputElement current &&
                 CanRestoreWorkspaceFocus(current))
             {
                 return;
@@ -1628,18 +1619,6 @@ public partial class MainWindow : UserControl
                 CanRestoreWorkspaceFocus(previous))
             {
                 previous.Focus(NavigationMethod.Tab);
-            }
-            else if (sampleWalkthroughClosed &&
-                     FindVisualControl<Button>("SampleWalkthroughReplayButton") is { } replay &&
-                     CanRestoreWorkspaceFocus(replay))
-            {
-                replay.Focus(NavigationMethod.Tab);
-            }
-            else if (sampleWalkthroughClosed &&
-                     FindVisualControl<ListBox>("ConversationMessageList") is { } messageList &&
-                     CanRestoreWorkspaceFocus(messageList))
-            {
-                messageList.Focus(NavigationMethod.Tab);
             }
             else
             {
@@ -2608,8 +2587,8 @@ public partial class MainWindow : UserControl
     {
         if (e.Handled ||
             !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed ||
-            !IsWindowDragBackground(e.Source as Control, sender as Control) ||
-            IsFromInteractiveElement(e.Source as Control))
+            InnvtOverlayDragHelper.IsFromInteractiveDescendant(e.Source as Visual) ||
+            !IsWindowDragBackground(e.Source as Control, sender as Control))
         {
             return;
         }
@@ -3017,9 +2996,11 @@ public partial class MainWindow : UserControl
 
     internal static bool IsWindowDragBackground(Control? control, Control? boundary = null)
     {
-        for (var current = control; current is not null; current = (current.GetVisualParent() as Control) ?? current.Parent as Control)
+        Visual? current = control;
+        for (var depth = 0; current is not null && depth < InnvtOverlayDragHelper.MaxVisualAncestorDepth; depth++)
         {
-            if (string.Equals(current.Tag as string, WindowDragBackgroundTag, StringComparison.Ordinal))
+            if (current is Control currentControl &&
+                string.Equals(currentControl.Tag as string, WindowDragBackgroundTag, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -3028,22 +3009,13 @@ public partial class MainWindow : UserControl
             {
                 break;
             }
+
+            current = current.GetVisualParent();
         }
 
         return false;
     }
 
-    internal static bool IsFromInteractiveElement(Control? control)
-    {
-        for (var current = control; current is not null; current = (current.GetVisualParent() as Control) ?? current.Parent as Control)
-        {
-            if (current is Button or ToggleButton or TextBox or SelectableTextBlock or ComboBox or SelectingItemsControl or
-                ScrollBar or GridSplitter or Thumb or Slider or Expander)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    internal static bool IsFromInteractiveElement(Control? control) =>
+        InnvtOverlayDragHelper.IsFromInteractiveDescendant(control);
 }

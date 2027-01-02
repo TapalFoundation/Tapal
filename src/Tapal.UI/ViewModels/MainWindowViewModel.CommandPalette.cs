@@ -397,12 +397,10 @@ public sealed partial class MainWindowViewModel
             CloseObservedMailingLists();
             return;
         }
-        var returningToWelcome = IsFirstRunOnboardingActive && IsSampleWalkthroughVisible;
-        IsSampleWalkthroughVisible = false;
         IsCommandPaletteOpen = false;
         IsShortcutOverlayOpen = false;
         CommandPaletteQuery = string.Empty;
-        StatusText = returningToWelcome ? "Welcome ready" : "Mailbox ready";
+        StatusText = IsFirstRunOnboardingActive ? "Welcome ready" : "Mailbox ready";
     }
 
     [RelayCommand(CanExecute = nameof(CanRunSelectedCommandPaletteAction))]
