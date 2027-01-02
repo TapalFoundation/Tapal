@@ -39,13 +39,13 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
         if (MobileOAuthAdmission.IsUnavailable)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Failure(MobileOAuthAdmission.UnavailableMessage);
+            return Failure(MobileOAuthAdmission.UnavailableMessage, noLocalCredentialWritten: true);
         }
 
         var validationError = Validate(request, out var registration, out var scopes);
         if (validationError is not null)
         {
-            return Failure(validationError);
+            return Failure(validationError, noLocalCredentialWritten: true);
         }
 
         var state = RandomBase64Url(32);
@@ -62,6 +62,7 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
         using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutSource.CancelAfter(timeout);
 
+        var exchangeStarted = false;
         try
         {
             await using var callbackSession = await loopbackReceiver.StartAsync(timeoutSource.Token);
@@ -79,20 +80,21 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
                 : await callbackSession.WaitForCallbackAsync(timeoutSource.Token);
             if (!FixedTimeEquals(state, callback.State))
             {
-                return Failure("Secure sign-in returned an invalid state value. No account was connected.");
+                return Failure("Secure sign-in returned an invalid state value. No account was connected.", noLocalCredentialWritten: true);
             }
 
             if (!string.IsNullOrWhiteSpace(callback.Error))
             {
-                return Failure(SafeAuthorizationError(registration!, callback.Error));
+                return Failure(SafeAuthorizationError(registration!, callback.Error), noLocalCredentialWritten: true);
             }
 
             if (string.IsNullOrWhiteSpace(callback.Code))
             {
-                return Failure("Secure sign-in did not return an authorization code. No account was connected.");
+                return Failure("Secure sign-in did not return an authorization code. No account was connected.", noLocalCredentialWritten: true);
             }
 
             MicrosoftOAuthPrincipal? microsoftPrincipal = null;
+            exchangeStarted = true;
             var token = await credentialStore.ExchangeAndStoreCredentialAsync(
                 registration!,
                 request.CredentialSecretName,
@@ -120,23 +122,23 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return Failure("Secure sign-in timed out. Review the account state before retrying.");
+            return Failure("Secure sign-in timed out. Review the account state before retrying.", noLocalCredentialWritten: !exchangeStarted);
         }
         catch (OAuthReconnectRequiredException)
         {
-            return Failure($"{registration!.DisplayName} sign-in needs renewal. Review the account before retrying.");
+            return Failure($"{registration!.DisplayName} sign-in needs renewal. Review the account before retrying.", noLocalCredentialWritten: !exchangeStarted);
         }
         catch (OAuthConfigurationException)
         {
-            return Failure($"{registration!.DisplayName} sign-in configuration needs attention. Review the account before retrying.");
+            return Failure($"{registration!.DisplayName} sign-in configuration needs attention. Review the account before retrying.", noLocalCredentialWritten: !exchangeStarted);
         }
         catch (HttpRequestException)
         {
-            return Failure($"{registration!.DisplayName} sign-in could not reach the provider. Check the connection and try again.");
+            return Failure($"{registration!.DisplayName} sign-in could not reach the provider. Check the connection and try again.", noLocalCredentialWritten: !exchangeStarted);
         }
         catch (InvalidOperationException)
         {
-            return Failure(SafeOperationalMessage(registration!));
+            return Failure(SafeOperationalMessage(registration!), noLocalCredentialWritten: !exchangeStarted);
         }
     }
 
@@ -328,8 +330,8 @@ public sealed class OAuthAuthorizationService : IOAuthAuthorizationService
         .Order(StringComparer.Ordinal)
         .ToArray();
 
-    private static OAuthAuthorizationResult Failure(string message) =>
-        new(false, null, null, null, message, []);
+    private static OAuthAuthorizationResult Failure(string message, bool noLocalCredentialWritten = false) =>
+        new(false, null, null, null, message, [], null, noLocalCredentialWritten);
 
     private static string SafeAuthorizationError(
         OAuthProviderRegistration registration,

@@ -260,9 +260,10 @@ public sealed partial class AccountSetupService : IAccountProvisioningService
 
         using var provisioning = await configurationStore.BeginImapProvisioningAsync(stored, owner, cancellationToken);
         stored = provisioning.Account;
+        var secretToSave = NormalizeSetupSecret(request.ProviderProfileId, request.AuthenticationKind, request.Secret);
         try
         {
-            await secretStore.SaveAsync(secretName, request.Secret, cancellationToken);
+            await secretStore.SaveAsync(secretName, secretToSave, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -518,11 +519,12 @@ public sealed partial class AccountSetupService : IAccountProvisioningService
         // Publish a replacement under a new key first. The old credential remains
         // referenced until the account configuration atomically switches keys.
         var replacementSecretName = $"mail.account.{account.AccountId}.credential.{Guid.NewGuid():N}";
+        var replacementSecret = NormalizeSetupSecret(account.ProviderProfileId, account.AuthenticationKind, request.Secret);
         try
         {
-            await secretStore.SaveAsync(replacementSecretName, request.Secret, cancellationToken);
+            await secretStore.SaveAsync(replacementSecretName, replacementSecret, cancellationToken);
             var stagedSecret = await secretStore.ReadAsync(replacementSecretName, cancellationToken);
-            if (!string.Equals(stagedSecret, request.Secret, StringComparison.Ordinal))
+            if (!string.Equals(stagedSecret, replacementSecret, StringComparison.Ordinal))
             {
                 var cleanupWarning = RetainedReplacementSecretWarning;
                 return new AccountReconnectResult(false,
@@ -862,6 +864,13 @@ public sealed partial class AccountSetupService : IAccountProvisioningService
         }
         if (!authorization.Succeeded)
         {
+            if (authorization.NoLocalCredentialWritten)
+            {
+                return new AccountReconnectResult(false,
+                    authorization.ErrorMessage ?? "Secure Microsoft sign-in did not complete. The previous credential remains selected.",
+                    account.Health);
+            }
+
             var candidateRemoved = await TryDeleteLocalGraphCredentialAsync(candidateName);
             return new AccountReconnectResult(false,
                 (authorization.ErrorMessage ?? "Secure Microsoft sign-in did not complete. The previous credential remains selected.") +
@@ -1310,6 +1319,15 @@ public sealed partial class AccountSetupService : IAccountProvisioningService
             }
             if (!authorization.Succeeded)
             {
+                if (authorization.NoLocalCredentialWritten)
+                {
+                    return new AccountProvisioningResult(
+                        false,
+                        null,
+                        null,
+                        authorization.ErrorMessage ?? "Secure sign-in did not complete.");
+                }
+
                 var candidateRemoved = isGraph
                     ? await TryDeleteLocalGraphCredentialAsync(secretName)
                     : !isGmail || await TryDeleteLocalGmailCredentialAsync(secretName);
@@ -1815,4 +1833,13 @@ public sealed partial class AccountSetupService : IAccountProvisioningService
 
         return null;
     }
+
+    internal static string NormalizeSetupSecret(
+        string? providerProfileId,
+        MailAuthenticationKind authenticationKind,
+        string secret) =>
+        string.Equals(providerProfileId, "gmail-imap", StringComparison.OrdinalIgnoreCase) &&
+        authenticationKind == MailAuthenticationKind.AppPassword
+            ? string.Concat(secret.Where(static character => character != ' '))
+            : secret;
 }

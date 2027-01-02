@@ -664,24 +664,24 @@ public sealed class TapalOnboardingGateService
         var version = NormalizeVersion(appVersion) ?? CurrentAppVersion;
         return new InnvtWhatsNewRelease(
             appVersion: version,
-            headline: "Native macOS window tiling, calmer workspace onboarding, and rock-solid Back navigation.",
+            headline: "One calm glass onboarding flow and instant Gmail setup.",
             highlights:
             [
                 new InnvtWhatsNewHighlight(
-                    "settings",
-                    "macOS Window Manager & Sequoia Tiling",
-                    "Resize, split, and tile Tapal cleanly with Rectangle, Raycast, Magnet, BetterSnapTool, and native macOS Sequoia shortcuts."),
+                    "mail",
+                    "Unified Glass Onboarding",
+                    "Welcome, backup setup, and connecting your first account now stay inside one calm, uncluttered flow without legacy wizard steps."),
                 new InnvtWhatsNewHighlight(
-                    "sparkles",
-                    "Focused Workspace Onboarding",
-                    "Streamlined setup puts Gmail, iCloud Mail, Outlook, IMAP, and direct host connection front and center without sample-mail clutter."),
+                    "lock-filled",
+                    "Instant Gmail & iCloud Connect",
+                    "Connect Gmail right away with a Google App Password and one-click security setup link, or use Google sign-in in OAuth-enabled builds."),
                 new InnvtWhatsNewHighlight(
-                    "chevron-left",
-                    "Responsive Overlay Drag & Back Navigation",
-                    "Hardened onboarding drag hit-testing and Back transitions so stepping back between workspace setup and account connection stays instant.")
+                    "verified-user-filled",
+                    "Honest Setup & Clean Settings",
+                    "Server details stay tucked out of sight unless needed, with clear guidance if an external sign-in method isn't configured in your build.")
             ],
             technicalReleaseNotes:
-                $"Tapal v{version} adopts Innvt Framework Wave 38.1 (InnvtNativeSurfaceElement AX window-root forwarding, InnvtWindowChrome.ApplyDesktopWindowDefaults with 480x480 tiling floor, and hardened InnvtOverlayDragHelper visual-tree bounds), removes legacy sample-mail walkthrough scaffolding, and stabilizes onboarding Back navigation on .NET 10.0.405.");
+                $"Tapal v{version} retires the legacy GET STARTED 2-of-4 onboarding wizard into InnvtOnboardingFlowHost Step 3A/3B, fixes pre-exchange OAuth validation classification and false local-credential cleanup warnings, and enables dual-mode Gmail connection (gmail-imap App Password fallback + native Gmail OAuth when registered) on .NET 10.0.405.");
     }
 
     private static void MigrateLegacyCompletedStateIfNeeded(

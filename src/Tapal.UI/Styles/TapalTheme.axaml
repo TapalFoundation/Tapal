@@ -301,13 +301,6 @@
     <Setter Property="IsVisible" Value="False" />
   </Style>
 
-  <Style Selector="Grid.OnboardingWorkspace.CompactViewport Border.OnboardingActionPane">
-    <Setter Property="Margin" Value="0" />
-    <Setter Property="Padding" Value="20,22,20,16" />
-    <Setter Property="CornerRadius" Value="0" />
-    <Setter Property="BoxShadow" Value="none" />
-  </Style>
-
   <Style Selector="Grid.OnboardingWorkspace.CompactViewport ScrollViewer.OnboardingStepScroller">
     <Setter Property="Padding" Value="0,0,4,16" />
   </Style>
@@ -319,16 +312,6 @@
     <Setter Property="CornerRadius" Value="8" />
     <Setter Property="Margin" Value="8,8,0,8" />
     <Setter Property="Padding" Value="52,44,52,38" />
-    <Setter Property="BoxShadow" Value="0 3 12 0 #12000000" />
-  </Style>
-
-  <Style Selector="Border.OnboardingActionPane">
-    <Setter Property="Background" Value="{StaticResource TapalBrushSurfaceRaised}" />
-    <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Margin" Value="0,8,8,8" />
-    <Setter Property="Padding" Value="58,34,62,30" />
     <Setter Property="BoxShadow" Value="0 3 12 0 #12000000" />
   </Style>
 
@@ -5081,10 +5064,6 @@
     <Setter Property="Background" Value="{StaticResource TapalBrushDarkSurface}" />
   </Style>
 
-  <Style Selector="Grid.AppRoot.DarkTheme Border.OnboardingActionPane">
-    <Setter Property="Background" Value="{StaticResource TapalBrushDarkRaised}" />
-  </Style>
-
   <Style Selector="Grid.AppRoot.DarkTheme Border.AppleMailToolbar">
     <Setter Property="Background" Value="{StaticResource TapalBrushDarkRaised}" />
     <Setter Property="BorderBrush" Value="Transparent" />
@@ -6728,13 +6707,6 @@
   </Style>
 
   <Style Selector="Grid.AppRoot.HighContrast Border.OnboardingIllustrationPane">
-    <Setter Property="Background" Value="{StaticResource TapalBrushHighContrastSurface}" />
-    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushHighContrastBorder}" />
-    <Setter Property="BorderThickness" Value="2" />
-    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
-  </Style>
-
-  <Style Selector="Grid.AppRoot.HighContrast Border.OnboardingActionPane">
     <Setter Property="Background" Value="{StaticResource TapalBrushHighContrastSurface}" />
     <Setter Property="BorderBrush" Value="{StaticResource TapalBrushHighContrastBorder}" />
     <Setter Property="BorderThickness" Value="2" />
@@ -9440,22 +9412,6 @@
     <Setter Property="BoxShadow" Value="0 14 38 0 #26000000" />
   </Style>
 
-  <Style Selector="Grid.AppRoot:not(.HighContrast) Border.OnboardingActionPane.LiquidWelcomeActionCard">
-    <Setter Property="Background" Value="{StaticResource TapalBrushLiquidLightGlass}" />
-    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushLiquidLightHairline}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="16" />
-    <Setter Property="Margin" Value="0,16,16,16" />
-    <Setter Property="Padding" Value="38,24,38,22" />
-    <Setter Property="BoxShadow" Value="0 10 30 0 #12000000" />
-  </Style>
-
-  <Style Selector="Grid.AppRoot.DarkTheme:not(.HighContrast) Border.OnboardingActionPane.LiquidWelcomeActionCard">
-    <Setter Property="Background" Value="{StaticResource TapalBrushLiquidDarkGlass}" />
-    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushLiquidDarkHairline}" />
-    <Setter Property="BoxShadow" Value="0 14 38 0 #26000000" />
-  </Style>
-
   <Style Selector="Grid.AppRoot:not(.HighContrast) Border.LiquidBirdAuraRing">
     <Setter Property="Background" Value="{StaticResource TapalBrushLiquidRustSubtle}" />
     <Setter Property="BorderBrush" Value="{StaticResource TapalBrushLiquidRustBorder}" />
@@ -9606,22 +9562,6 @@
   </Style>
 
   <Style Selector="Grid.AppRoot.DarkTheme:not(.HighContrast) Grid.OnboardingWorkspace.LiquidWelcomeWorkspace Border.OnboardingIllustrationPane">
-    <Setter Property="Background" Value="{StaticResource TapalBrushLiquidDarkGlass}" />
-    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushLiquidDarkHairline}" />
-    <Setter Property="BoxShadow" Value="0 14 38 0 #26000000" />
-  </Style>
-
-  <Style Selector="Grid.AppRoot:not(.HighContrast) Grid.OnboardingWorkspace.LiquidWelcomeWorkspace Border.OnboardingActionPane">
-    <Setter Property="Background" Value="{StaticResource TapalBrushLiquidLightGlass}" />
-    <Setter Property="BorderBrush" Value="{StaticResource TapalBrushLiquidLightHairline}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="16" />
-    <Setter Property="Margin" Value="0,16,16,16" />
-    <Setter Property="Padding" Value="38,24,38,22" />
-    <Setter Property="BoxShadow" Value="0 10 30 0 #12000000" />
-  </Style>
-
-  <Style Selector="Grid.AppRoot.DarkTheme:not(.HighContrast) Grid.OnboardingWorkspace.LiquidWelcomeWorkspace Border.OnboardingActionPane">
     <Setter Property="Background" Value="{StaticResource TapalBrushLiquidDarkGlass}" />
     <Setter Property="BorderBrush" Value="{StaticResource TapalBrushLiquidDarkHairline}" />
     <Setter Property="BoxShadow" Value="0 14 38 0 #26000000" />

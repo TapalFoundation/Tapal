@@ -60,6 +60,13 @@ public sealed partial class AccountSetupService
         }
         if (!authorization.Succeeded)
         {
+            if (authorization.NoLocalCredentialWritten)
+            {
+                return new AccountReconnectResult(false,
+                    authorization.ErrorMessage ?? "Secure Gmail sign-in did not complete. The previous credential remains selected.",
+                    account.Health);
+            }
+
             var candidateRemoved = await TryDeleteLocalGmailCredentialAsync(candidateName);
             return new AccountReconnectResult(false,
                 (authorization.ErrorMessage ?? "Secure Gmail sign-in did not complete. The previous credential remains selected.") +

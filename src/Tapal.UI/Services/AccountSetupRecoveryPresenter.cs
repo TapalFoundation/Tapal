@@ -81,6 +81,24 @@ public static class AccountSetupRecoveryPresenter
 
         if (ContainsAny(
                 normalized,
+                "is not configured",
+                "not configured for",
+                "not configured in",
+                "sign-in configuration"))
+        {
+            return new AccountSetupRecoveryPresentation(
+                AccountSetupRecoveryKind.Configuration,
+                $"Secure sign-in isn't enabled for {provider} in this build",
+                "Nothing was connected or changed. Use an app password or another mail setup option instead.",
+                "Sign-in setup unavailable",
+                "Try again",
+                CanRetry: false,
+                CanReviewSetup: true,
+                AuditCode: "configuration");
+        }
+
+        if (ContainsAny(
+                normalized,
                 "authentication",
                 "credential",
                 "password",

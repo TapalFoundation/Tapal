@@ -864,7 +864,7 @@ public sealed partial class MainWindowViewModel
             return RunSynchronousOnboardingAction(GetStartedCore, "Guided setup started");
         }
 
-        if (!IsOnboardingSetupStep)
+        if (!IsOnboardingSetupStep && !IsOnboardingQuickStartFormVisible)
         {
             return false;
         }
@@ -878,11 +878,18 @@ public sealed partial class MainWindowViewModel
             return true;
         }
 
+        var accountStepActive = IsAccountOnboardingStep || IsOnboardingQuickStartFormVisible;
+
         if (string.Equals(actionId, "setup-open-service-options", StringComparison.OrdinalIgnoreCase))
         {
-            if (!IsAccountOnboardingStep || !Onboarding.IsProviderSelectionVisible)
+            if (!accountStepActive || !Onboarding.IsProviderSelectionVisible)
             {
                 return false;
+            }
+
+            if (IsOnboardingQuickStartFormVisible)
+            {
+                IsQuickStartServerSettingsExpanded = true;
             }
 
             if (Onboarding.IsAdvancedServerSettingsOpen)
@@ -898,7 +905,7 @@ public sealed partial class MainWindowViewModel
 
         if (actionId.StartsWith("setup-provider:", StringComparison.OrdinalIgnoreCase))
         {
-            if (!IsAccountOnboardingStep || !Onboarding.IsProviderChoiceCardsVisible)
+            if (!accountStepActive || !Onboarding.IsProviderChoiceCardsVisible)
             {
                 return false;
             }
@@ -984,12 +991,18 @@ public sealed partial class MainWindowViewModel
 
         if (string.Equals(actionId, "setup-back", StringComparison.OrdinalIgnoreCase))
         {
+            if (IsOnboardingQuickStartFormVisible)
+            {
+                BackToQuickStartProviders();
+                return true;
+            }
+
             return RunSynchronousOnboardingAction(PreviousOnboardingCore, "Previous setup step");
         }
 
         if (string.Equals(actionId, "setup-next", StringComparison.OrdinalIgnoreCase))
         {
-            var continuedWithoutMail = IsAccountOnboardingStep && !HasRealAccounts;
+            var continuedWithoutMail = accountStepActive && !HasRealAccounts;
             StartNativeOnboardingNavigation(OnboardingNavigationAction.Next,
                 continuedWithoutMail ? "Continuing without mail" : "Next setup step");
             return true;
@@ -1032,7 +1045,7 @@ public sealed partial class MainWindowViewModel
 
         if (string.Equals(actionId, "setup-connect-account", StringComparison.OrdinalIgnoreCase))
         {
-            if (!IsAccountOnboardingStep ||
+            if (!accountStepActive ||
                 (!Onboarding.IsRecommendedOAuthActionVisible && !Onboarding.IsManualConnectActionVisible))
             {
                 return false;
